@@ -1487,11 +1487,18 @@ class TestFiveSteps(unittest.TestCase):
 
 class TestM10Leftovers(unittest.TestCase):
     def test_both_material_folders_are_git_ignored(self):
-        import shutil, subprocess
+        import shutil, subprocess, tempfile
         git = shutil.which("git")
         if not git:
             self.skipTest("git isn't installed here")
         root = STATIC.parents[2]
+        if subprocess.run([git, "rev-parse", "--git-dir"], cwd=str(root), capture_output=True).returncode != 0:
+            # Installed from the ZIP, so not a git folder: check the same .gitignore in a scratch one
+            scratch = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, scratch, True)
+            subprocess.run([git, "init", "-q", scratch], check=True)
+            shutil.copy(str(root / ".gitignore"), scratch)
+            root = Path(scratch)
         for p in (".factory/tmp/onboarding-material/book.pdf", "Client/maple-and-main/Inputs/Material/book.pdf",
                   "Client/example-company/Inputs/Material/book.pdf", "Client/example-person/Inputs/Material/book.pdf",
                   "Client/some-new-brand/Inputs/Material/book.pdf", "Client/maple-and-main/_state/inventory.json",
