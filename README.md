@@ -9,8 +9,11 @@ material, shows you everything before anything goes out, and never makes up a fa
 
 Built by Spearleaf. Free to use. Not to be resold. Agencies may use it for their own clients.
 
-**New here?** In your Social Media Factory folder, open `guides/start-here.html` (double-click it) for
-setup and your first week. Every tool, with what to type, is in `guides/playbook.html`.
+**New here? Start with the setup guide:
+[How to Set Up and Run the Social Media Factory (PDF)](How%20to%20Set%20Up%20and%20Run%20the%20Social%20Media%20Factory.pdf).**
+Every step comes with the words to type, from installing to your first approved post. It's also in
+your Social Media Factory folder: double-click it. The same steps open in your browser from
+`guides/start-here.html`, and every tool, with what to type, is in `guides/playbook.html`.
 
 ---
 
