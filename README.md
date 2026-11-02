@@ -9,6 +9,9 @@ material, shows you everything before anything goes out, and never makes up a fa
 
 Built by Spearleaf. Free to use. Not to be resold. Agencies may use it for their own clients.
 
+**New here?** In your Social Media Factory folder, open `guides/start-here.html` (double-click it) for
+setup and your first week. Every tool, with what to type, is in `guides/playbook.html`.
+
 ---
 
 ## What it does

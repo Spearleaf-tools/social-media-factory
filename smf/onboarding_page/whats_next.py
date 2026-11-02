@@ -99,16 +99,37 @@ def paid_services(ids):
     return out
 
 
-def _costs(ids):
+def _costs(ids, other=None):
+    """What the option's paid services cost; with `other` (its other way to work), what that way uses."""
     got = paid_services(ids)
-    return "".join('<p class="small cost"><b>Uses %s:</b> %s</p>' % (_e(n), _e(c)) for n, c in got)
+    out = "".join('<p class="small cost"><b>Uses %s:</b> %s</p>' % (_e(n), _e(c)) for n, c in got)
+    if other:
+        names = {f["id"]: f["name"] for f in status.load_features()["features"]}
+        way = " and ".join(names.get(i, i)[:1].lower() + names.get(i, i)[1:] for i in other)
+        paid = paid_services(other)
+        out += ('<p class="small cost"><b>Or, with no paid service:</b> %s.</p>' % _e(way) if not paid else
+                "".join('<p class="small cost"><b>Or %s, using %s:</b> %s</p>' % (_e(way), _e(n), _e(c)) for n, c in paid))
+    return out
+
+
+ORDER = ["not built yet", "blocked", "needs setup", "needs input", "unverified", "ready"]
 
 
 def worst(ids, ready):
     """The least ready of the features an option relies on."""
-    order = ["not built yet", "blocked", "needs setup", "needs input", "unverified", "ready"]
     states = [ready.get(i, ("not built yet", ""))[0] for i in ids] or ["not built yet"]
-    return min(states, key=lambda s: order.index(s) if s in order else 0)
+    return min(states, key=lambda s: ORDER.index(s) if s in ORDER else 0)
+
+
+def option_state(it, ready):
+    """An option's readiness: its `implements`, or its other way to work (`or`) when that is readier.
+    `also` (optional extras) never changes it."""
+    if it.get("limit"):
+        return "not built yet"
+    st = worst(it["implements"], ready)
+    if it.get("or"):
+        st = max(st, worst(it["or"], ready), key=lambda s: ORDER.index(s) if s in ORDER else 0)
+    return st
 
 
 def video_ideas(brand):
@@ -203,7 +224,7 @@ def menu_html(brand=None, ready=None, when=None):
             it = by_id.get(i)
             if not it:
                 continue
-            st = "not built yet" if it.get("limit") else worst(it["implements"], ready)
+            st = option_state(it, ready)
             text = " ".join(str(it.get(k, "")) for k in ("label", "when", "input", "output", "name")).lower()
             text += " " + " ".join(names[p] for p in it.get("platforms", [])).lower()
             where = ('<p class="small"><span class="k">For</span> %s</p>' % _e(", ".join(names[p] for p in it["platforms"]))
@@ -215,7 +236,7 @@ def menu_html(brand=None, ready=None, when=None):
                 '<p class="small"><b>Useful to know:</b> %s</p>%s</details></article>'
                 % (_e(text), _e(" ".join(it.get("platforms", []))), _e(it["label"]), _chip(st), where,
                    _e(it["input"]), _e(it["output"]),
-                   ('<p class="limit">%s</p>' % _e(it["limit"])) if it.get("limit") else "", _costs(it["implements"]),
+                   ('<p class="limit">%s</p>' % _e(it["limit"])) if it.get("limit") else "", _costs(it["implements"], it.get("or")),
                    _e(it["work"]), _e(it["format"]), _e(it["kind"]), _e(it["note"]),
                    _copy(it["prompt"].replace("[brand]", name))))
         body.append('<section class="kind-block" id="%s"><h2>%s</h2><p class="small">%s</p><div class="cards">%s</div></section>'

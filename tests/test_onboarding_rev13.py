@@ -1140,7 +1140,7 @@ class TestPhaseHTheEndAndTheSmallItems(unittest.TestCase):
                 if not svc["keys"] or svc["id"] not in text:
                     continue
                 used = set()
-                for f in it["implements"] + it.get("also", []):
+                for f in it["implements"] + it.get("also", []) + it.get("or", []):
                     nd = feats[f].get("needs", {})
                     used |= set(nd.get("keys", [])) | set(nd.get("any_key", [])) | set((nd.get("optional_keys") or {}))
                 self.assertTrue(set(svc["keys"]) & used, "%s names %s but relies on no feature that uses it" % (it["id"], svc["id"]))

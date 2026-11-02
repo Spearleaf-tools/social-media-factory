@@ -1,6 +1,6 @@
 {
  "version": 1,
- "about": "What the Social Media Factory can make, from the Full Content Reference (Oct 17), using the full name \"Social Media Factory\" throughout. Each option lists the features it relies on (smf/features.json) in `implements`; an empty list carries a `limit`. `also` lists optional extras an option can use (they don't change whether it's ready). The menu page groups options by `kinds` (what you want to make) and filters them by `platforms`; an option with an empty `platforms` list is for every platform. `stages` keeps the order of the work.",
+ "about": "What the Social Media Factory can make, from the Full Content Reference (Oct 17), using the full name \"Social Media Factory\" throughout. Each option lists the features it relies on (smf/features.json) in `implements`; an empty list carries a `limit`. `also` lists optional extras an option can use (they don't change whether it's ready). `or` lists another way the option works: it's ready when either way is. The menu page groups options by `kinds` (what you want to make) and filters them by `platforms`; an option with an empty `platforms` list is for every platform. `stages` keeps the order of the work.",
  "internal": [
   "setup",
   "status"
@@ -1521,14 +1521,14 @@
    "group": "Workflow",
    "name": "Results report & script audit",
    "when": "Use actual performance to choose the next test.",
-   "needs": "Published content and available network results or supplied script performance data.",
+   "needs": "Published content and available network results, the links and numbers of posts from your ready-to-post folder that you put up by hand, or supplied script performance data.",
    "gives": "Publication status, saved metrics, strong and weak posts; a script audit can suggest one next test.",
    "kind": "Workflow output",
    "route": "Results",
-   "note": "Missing metrics remain missing. Scheduler acceptance is not proof of publication.",
+   "note": "Missing metrics remain missing. Scheduler acceptance is not proof of publication. Numbers you type in for posts put up by hand are marked as typed in, and nothing is estimated.",
    "prompt": "For [brand], check what actually published, show the available results and suggest one supported thing to test next.",
    "label": "Check results & improve",
-   "input": "Posts sent through the connected service, or script performance data you supply.",
+   "input": "Posts sent through the connected service, posts from your ready-to-post folder that you put up by hand, with their links and numbers, or script performance data you supply.",
    "work": "Checks what actually published, explains available metrics and suggests a supported next test.",
    "format": "Conversation + saved reports",
    "output": "Publication status and metrics explained in the conversation, with data saved locally. A script audit produces a Markdown text report. There is no automatic visual analytics dashboard promised here.",
@@ -1536,7 +1536,7 @@
     "check-results"
    ],
    "platforms": [],
-   "also": [
+   "or": [
     "results-by-hand"
    ]
   },

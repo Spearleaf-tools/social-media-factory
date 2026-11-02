@@ -1,0 +1,610 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- The live copy of this page is on claude.ai. Edit there first, then copy it here. -->
+<style>body{margin:0}[hidden]{display:none!important}</style>
+<title>Social Media Factory Start Here</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500&display=swap">
+<style>
+/* Layout: one calm reading column, a step rail for the one-time setup, phrase rows with copy buttons for daily use. */
+:root {
+  --bg: #FAFAFB;
+  --surface: #FFFFFF;
+  --fg: #18181B;
+  --soft: #52525B;
+  --line: #E4E4E7;
+  --tint: #F4F4F5;
+  --accent: #1D4ED8;
+  --accent-tint: #EFF6FF;
+  --warn: #C2410C;
+  --warn-tint: #FFF7ED;
+  --edge: #8A8A93;
+  --type-tint: #DBEAFE;
+  --sans: "IBM Plex Sans", -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111114; --surface: #1A1A1F; --fg: #F4F4F5; --soft: #A1A1AA; --line: #2E2E35; --tint: #23232A;
+    --accent: #8AB4FF; --accent-tint: #172036; --warn: #FDBA74; --warn-tint: #2A1D12; --edge: #6B6B75; --type-tint: #1E2B47; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111114; --surface: #1A1A1F; --fg: #F4F4F5; --soft: #A1A1AA; --line: #2E2E35; --tint: #23232A;
+  --accent: #8AB4FF; --accent-tint: #172036; --warn: #FDBA74; --warn-tint: #2A1D12; --edge: #6B6B75; --type-tint: #1E2B47; color-scheme: dark;
+}
+body { background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 16px; line-height: 1.55; }
+.wrap { max-width: 720px; margin: 0 auto; padding-block: 40px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 40px; }
+header { display: flex; flex-direction: column; gap: 12px; }
+.todo { background: var(--warn-tint); color: var(--warn); font-weight: 600; border-radius: 6px; padding: 1px 6px; }
+h1 { font-size: 34px; line-height: 1.15; margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
+h2 { font-size: 21px; margin: 0; text-wrap: balance; }
+h3 { font-size: 15px; margin: 0; text-transform: uppercase; letter-spacing: 0.06em; color: var(--soft); font-weight: 600; }
+p { margin: 0; }
+.lede { font-size: 18px; color: var(--soft); max-width: 62ch; }
+section { display: flex; flex-direction: column; gap: 16px; }
+.sub { color: var(--soft); }
+a { color: var(--accent); }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.door { background: var(--accent-tint); border-radius: 14px; padding: 20px; display: flex; flex-direction: column; gap: 10px; }
+.door p { max-width: 60ch; }
+
+ul.plain { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+
+ol.steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+ol.steps li { display: grid; grid-template-columns: 36px 1fr; gap: 14px; padding-bottom: 20px; position: relative; }
+ol.steps li:not(:last-child)::before { content: ""; position: absolute; left: 17px; top: 36px; bottom: 4px; width: 2px; background: var(--line); }
+.num { width: 36px; height: 36px; border-radius: 50%; background: var(--surface); border: 2px solid var(--accent); color: var(--accent);
+  display: grid; place-items: center; font-weight: 700; font-size: 15px; font-variant-numeric: tabular-nums; }
+.step { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding-top: 5px; }
+.step strong { font-size: 17px; }
+.opt .num { border-style: dashed; font-size: 20px; }
+.tag { display: inline-block; font-size: 13px; font-weight: 700; color: var(--accent); background: var(--accent-tint); border-radius: 999px; padding: 1px 9px; margin-right: 6px; vertical-align: 2px; }
+.note { font-size: 14px; color: var(--soft); }
+
+.say { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 12px 16px; }
+.row + .row { border-top: 1px solid var(--line); }
+.row .what { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+code, .phrase { font-family: var(--mono); font-size: 14.5px; }
+.phrase { color: var(--fg); background: var(--type-tint); border-left: 3px solid var(--accent); border-radius: 4px; padding: 1px 8px; font-weight: 600;
+  -webkit-box-decoration-break: clone; box-decoration-break: clone; width: fit-content; max-width: 100%; overflow-wrap: anywhere; }
+code { background: var(--tint); border-radius: 5px; padding: 1px 5px; }
+.gets { font-size: 14px; color: var(--soft); }
+button.copy { font: 600 13px var(--sans); color: var(--accent); background: transparent; border: 1px solid var(--line); border-radius: 8px;
+  min-height: 44px; padding: 0 14px; cursor: pointer; white-space: nowrap; }
+button.copy:hover { background: var(--accent-tint); }
+button.copy.done { color: var(--soft); }
+
+.costs { overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 14.5px; }
+th, td { text-align: left; padding: 10px 16px; vertical-align: top; }
+th { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--soft); font-weight: 600; border-bottom: 1px solid var(--line); }
+tr + tr td { border-top: 1px solid var(--line); }
+.costs tr + tr { border-top: 1px solid var(--line); }
+
+.promises { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.promise { border-left: 3px solid var(--accent); padding: 4px 0 4px 12px; display: flex; flex-direction: column; gap: 2px; }
+.promise strong { font-size: 15px; }
+.promise span { font-size: 14px; color: var(--soft); }
+
+.stuck { border: 1px solid var(--line); border-radius: 14px; padding: 20px; display: flex; flex-direction: column; gap: 12px; background: var(--surface); }
+footer code { font-size: inherit; }
+footer { font-size: 13px; color: var(--soft); border-top: 1px solid var(--line); padding-top: 16px; display: flex; flex-direction: column; gap: 4px; }
+
+@media (max-width: 560px) {
+  .costs table, .costs tbody, .costs tr, .costs td { display: block; }
+  .costs thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .costs tr { padding: 12px 16px; display: grid; gap: 2px; }
+  .costs td { padding: 0; border: 0 !important; }
+  .costs td:first-child { font-weight: 600; }
+  .costs td[data-label]::before { content: attr(data-label) ": "; color: var(--soft); font-weight: 400; }
+}
+@media (max-width: 480px) {
+  h1 { font-size: 28px; }
+  .row { grid-template-columns: 1fr; }
+  button.copy { justify-self: start; }
+}
+/* From the SOP: a "Done when" check on each step, the long brand prompt, and the process at a glance */
+.check { font-size: 14px; color: var(--soft); }
+.check b { color: var(--fg); }
+details.long { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+details.long summary { cursor: pointer; font-weight: 600; padding: 10px 14px; min-height: 24px; }
+.long-in { display: flex; flex-direction: column; gap: 10px; padding: 0 14px 14px; }
+.prompt { font-family: var(--mono); font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--tint);
+  border-radius: 8px; padding: 12px; margin: 0; max-height: 420px; overflow: auto; }
+/* The flowchart uses solid lines in the text color: it follows the theme on screen and prints black on white. */
+.flow { background: var(--surface); color: var(--fg); border: 1px solid var(--fg); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.flow h3 { color: var(--fg); }
+.flow ol { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.flow li { display: flex; align-items: center; gap: 8px; }
+.flow li + li::before { content: "\2192"; font-weight: 700; color: var(--fg); }
+.flow .box { border: 1.5px solid var(--fg); border-radius: 8px; padding: 6px 10px; background: var(--surface); color: var(--fg); display: flex; flex-direction: column; font-size: 14px; font-weight: 600; }
+.flow .box small { font-family: var(--mono); font-size: 12.5px; font-weight: 500; }
+.flow .box.maybe { border-style: dashed; }
+.flow p { font-size: 14px; color: var(--fg); }
+ul.never { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+/* Tabs layout, after the Social Media Factory onboarding page: a top bar, a row of tabs, one section at a time */
+.bar { position: sticky; top: 0; z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line);
+  padding: env(safe-area-inset-top, 0px) max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px)); }
+.bar-in { max-width: 720px; margin: 0 auto; }
+.bar-top { display: flex; align-items: center; gap: 12px; min-height: 56px; }
+.logo { width: 26px; height: 26px; border-radius: 7px; background: var(--accent); flex: none; }
+.bar-title { font-size: 17px; font-weight: 700; margin: 0; min-width: 0; line-height: 1.2; }
+.bar-top .grow { flex: 1; }
+.menu-btn { flex-shrink: 0; display: none; font: 600 15px var(--sans); color: var(--fg); background: var(--surface); border: 1px solid var(--line);
+  border-radius: 8px; padding: 0 14px; min-height: 44px; cursor: pointer; }
+.tabs { display: flex; flex-wrap: wrap; gap: 5px; padding: 4px 4px 12px; margin: 0 -4px; }
+.tabs button { font: 600 15px var(--sans); color: var(--fg); background: var(--surface); border: 1px solid var(--edge);
+  border-bottom-width: 2px; border-radius: 10px; padding: 0 9px; min-height: 44px; cursor: pointer; white-space: nowrap;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .06); }
+.tabs button:hover { border-color: var(--accent); color: var(--accent); }
+.tabs button[aria-current="page"] { color: var(--surface); background: var(--accent); border-color: var(--accent); font-weight: 700; }
+.menu-btn .burger { margin-right: 8px; font-size: 17px; line-height: 1; }
+.menu-btn:focus-visible, .tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.view { display: flex; flex-direction: column; gap: 40px; }
+[hidden] { display: none !important; }
+h2[id] { scroll-margin-top: calc(var(--bar-h, 72px) + 16px); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.wrap { padding-block: 32px 64px; }
+@media (max-width: 900px) {
+  .menu-btn { display: inline-flex; align-items: center; }
+  .tabs { display: none; flex-direction: column; gap: 6px; padding-bottom: 12px; }
+  .tabs.open { display: flex; }
+  .tabs button { text-align: left; }
+  .wrap { padding-block: 20px 48px; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+/* Printing (or saving as a PDF) gives the whole guide, every tab in order, in black on white: this is the printed SOP. */
+@media print {
+  :root, :root:not([data-theme="light"]), :root[data-theme="dark"] {
+    --bg: #fff; --surface: #fff; --fg: #000; --soft: #333; --line: #bbb; --tint: #f4f4f5; --accent: #000; --accent-tint: #fff;
+    --type-tint: #fff; --edge: #666; color-scheme: light;
+  }
+  .bar, button.copy, .menu-btn { display: none !important; }
+  .view[hidden] { display: flex !important; }
+  .wrap { padding: 0; }
+  .prompt { max-height: none; overflow: visible; }
+  h2 { break-after: avoid; }
+  .row, tr, ol.steps li:not(:has(.prompt)), .flow, .promise { break-inside: avoid; }
+}
+</style>
+
+<header class="bar">
+  <div class="bar-in">
+    <div class="bar-top">
+      <span class="logo" aria-hidden="true"></span>
+      <p class="bar-title">Social Media Factory Start Here</p>
+      <span class="grow"></span>
+      <button type="button" class="menu-btn" id="menu-btn" aria-expanded="false" aria-controls="tabs"><span aria-hidden="true" class="burger">&#9776;</span><span class="mlabel">Menu</span></button>
+    </div>
+    <nav class="tabs" id="tabs" aria-label="Sections"><button type="button" data-go="start">Every time</button><button type="button" data-go="setup">Set up once</button><button type="button" data-go="week">Your week</button><button type="button" data-go="costs">Costs and API keys</button><button type="button" data-go="promises">What it always does</button><button type="button" data-go="help">Get help</button></nav>
+  </div>
+</header>
+<div class="wrap">
+
+<section id="v-start" class="view">
+<header>
+  <h1>Start Here: the Social Media Factory</h1>
+  <p class="lede">The Social Media Factory writes posts, makes visuals and keeps track of results for your brand, in your own voice. Claude runs it on your computer. You ask in plain words, and nothing goes out without your yes.</p>
+</header>
+
+<div class="door">
+  <h2>Already set up? Do this every time</h2>
+  <p>Open the Claude app, go to the <strong>Code</strong> tab, open your Social Media Factory folder, and type:</p>
+  <div class="say">
+    <div class="row">
+      <div class="what"><span class="phrase">start</span><span class="gets">Claude checks everything is ready, says which brand it's using, and asks what you want to make today.</span></div>
+      <button class="copy" type="button" data-copy="start">Copy</button>
+    </div>
+  </div>
+</div>
+<p class="note">New here? <a href="#setup" data-go="setup">Set up once</a> first. It takes about 25 minutes.</p>
+
+<section aria-labelledby="glance">
+  <h2 id="glance">The whole process at a glance</h2>
+  <div class="flow">
+    <h3>Once</h3>
+    <ol>
+      <li><span class="box">Install<small>set this up</small></span></li>
+      <li><span class="box">Set up your brand<small>start</small></span></li>
+      <li><span class="box maybe">API keys, only for optional tools<small>walk me through …</small></span></li>
+    </ol>
+    <h3>Every week</h3>
+    <ol>
+      <li><span class="box">Plan<small>plan my week</small></span></li>
+      <li><span class="box">Write<small>write this week's posts</small></span></li>
+      <li><span class="box">Visuals<small>make visuals for these posts</small></span></li>
+      <li><span class="box">Review<small>let me review</small></span></li>
+      <li><span class="box">Post<small>ready-to-post folder, or schedule</small></span></li>
+      <li><span class="box">Results<small>I posted these by hand</small><small>or: did my posts go out</small></span></li>
+    </ol>
+    <p>Not approved in review? Edit it or ask for a remake, and it comes back for another look. What did best shapes next week's plan.</p>
+  </div>
+</section>
+</section>
+
+<section id="v-setup" class="view" hidden>
+<section aria-labelledby="need">
+  <h2 id="need">What you need</h2>
+  <ul class="plain">
+    <li>A Windows or Mac computer.</li>
+    <li>A paid Claude plan (Claude Pro is about $20 a month before tax), in the Claude desktop app.</li>
+    <li>The Social Media Factory folder, a free download (step 2 below).</li>
+    <li>About ten minutes to install, and fifteen to tell it about your brand.</li>
+    <li>Optional: accounts with Metricool, Apify or ElevenLabs, only for the tools that need them. See <a href="#costs" data-go="costs">Costs and API keys</a>.</li>
+  </ul>
+</section>
+
+<section aria-labelledby="setup">
+  <h2 id="setup">Set up once</h2>
+  <ol class="steps" role="list">
+    <li><span class="num" aria-hidden="true">1</span><div class="step"><strong>Get Claude</strong><p>Install the Claude desktop app from <a href="https://claude.ai/download" target="_blank" rel="noopener">claude.ai/download</a> and sign in.</p><p class="check"><b>Done when:</b> the app opens and shows a Code tab.</p></div></li>
+    <li><span class="num" aria-hidden="true">2</span><div class="step"><strong>Download the Social Media Factory</strong><p>Open the <a href="https://github.com/Spearleaf-tools/social-media-factory/releases/latest" target="_blank" rel="noopener">latest Social Media Factory release</a>. Under <strong>Assets</strong>, download the file whose name starts with <code>social-media-factory</code>. It's free, and you don't need a GitHub account.</p><p class="check"><b>Done when:</b> a ZIP file whose name starts with <code>social-media-factory</code> is in your Downloads.</p></div></li>
+    <li><span class="num" aria-hidden="true">3</span><div class="step"><strong>Take the folder out of the ZIP</strong><p>Open the ZIP file you downloaded and save the <code>social-media-factory</code> folder inside it to your Documents folder.</p><p class="note">On Windows, keep it near the top, for example <code>Documents\social-media-factory</code>. Putting it inside too many other folders can cause trouble.</p><p class="check"><b>Done when:</b> the <code>social-media-factory</code> folder is in Documents.</p></div></li>
+    <li><span class="num" aria-hidden="true">4</span><div class="step"><strong>Open it in Claude</strong><p>In the Claude app, go to the <strong>Code</strong> tab, choose <strong>Open folder</strong>, and pick that folder. If it asks whether you trust the folder, say yes.</p><p class="check"><b>Done when:</b> Claude shows the folder's name.</p></div></li>
+    <li><span class="num" aria-hidden="true">5</span><div class="step"><strong>Type <span class="phrase">set this up</span></strong><p>Claude installs what the Social Media Factory needs and checks that it works. The first time takes a few minutes.</p><p>When Claude asks permission to set something up, click Allow. If it mentions deleting anything, ask what it does first.</p><p>When it's done, each part says ready. A tool still waiting for an optional API key is fine. "Unverified" means a key is there but hasn't been checked yet.</p><p class="note">On a Mac, a pop-up may offer "command line developer tools". Click Cancel: the Social Media Factory doesn't need them.</p><p class="check"><b>Done when:</b> Claude says setup is finished. Optional tools may still say "needs a key" or "unverified", and that's fine. To check again later, type <span class="phrase">check my setup</span>.</p></div></li>
+    <li><span class="num" aria-hidden="true">6</span><div class="step"><strong>Gather your material</strong><p>Put whatever you have in one folder: your website address, logo, brand colors, past posts, what you sell and roughly what it costs, and who your best customers are. A website alone is enough to start, and you can add more later.</p><p>Leave private files out. If only part of a file is private, take that part out first, or leave the whole file out. Before Claude reads anything, it asks which files are private, and it never reads a file you name.</p><p class="note">Your files stay on your computer. What Claude reads is sent to the AI service that runs the chat.</p><p class="check"><b>Done when:</b> your material is in one folder, with private files left out.</p></div></li>
+    <li class="opt"><span class="num" aria-hidden="true">+</span><div class="step"><strong><span class="tag">Optional</span> A head start from the AI you already use</strong><p>If you've talked to ChatGPT, Claude or Gemini about your business and it can see your past chats, it already knows a lot. Open a new chat there (not in the Social Media Factory), paste the brand information prompt below and send it. It writes down what it knows, labelled and sourced, and leaves private matters out. It is told never to invent anything.</p><p>If it asks which business, answer. If it stops partway, type <span class="phrase">continue</span>. Save its answer as a file, read it, correct anything wrong, and put it in your folder from step 6.</p>
+      <details class="long"><summary>The brand information prompt</summary><div class="long-in">
+        <button class="copy" type="button" data-copy-from="brand-prompt" data-label="the brand information prompt">Copy the whole prompt</button>
+<pre class="prompt" id="brand-prompt">I'm setting up the Social Media Factory, a tool that writes social media content for my brand. Fill in the template below with everything you already know about me and my business: from our past chats, your memory of me, my projects and any files I've shared with you.
+
+FIRST, WHICH BUSINESS? If I've only talked to you about one business, use it. If I've talked about more than one, list them and ask me which one before you write anything. Leave every other business and client out.
+
+RULES (these matter more than filling every heading):
+1. Never make anything up: no guessed facts, numbers, results, names, testimonials, quotes or stories. If you don't know, write "Not known." Empty is fine.
+2. Start every line with one label:
+   SAID: from my own words, in your summary
+   QUOTE: my exact words, in quote marks
+   INFERRED: your reading of things (keep these few)
+   AI WROTE: something you drafted for me that I used or approved
+3. QUOTE means exact. If you only remember the gist, use SAID instead. Never rebuild a quote from memory.
+4. Your writing is never my voice. Under "Your own words", put only text I wrote or said myself.
+5. End every line with where it came from (which chat and roughly when, or which file). Add "MAY BE OUT OF DATE" if it's old or I changed it later.
+6. For any result, number, client or customer story, add "PUBLIC: yes", "PUBLIC: no" or "PUBLIC: not said", based only on what I told you.
+7. Leave out anything private (personal or business finances, health, family, deals, anything I called confidential). The public prices of my offers are fine to include. Don't write it anywhere in the file. Just say at the top what kinds of things you left out.
+8. Headings marked (my exact words only) take QUOTE lines and nothing else.
+9. Keep every heading, in order, even when it's "Not known." If the answer is long, split it across messages and tell me to say "continue". Never shorten to fit.
+
+HOW TO GIVE IT TO ME: if you can make a downloadable file, make one called "Brand notes from &lt;your name, e.g. ChatGPT&gt;.md". If not, put the whole thing in a single code block so I can copy it in one go.
+
+TEMPLATE:
+
+# Brand notes for the Social Media Factory
+Brand:
+Written by: (ChatGPT, Claude, Gemini...) from memory and past chats
+Date:
+Left out as private: (kinds only, e.g. "two things about money")
+Status: DRAFT. Nothing here counts until the owner confirms it.
+
+## A. What the setup page asks first
+### A1. Your brand's name, exactly as people say it
+### A2. The website or @handle to put on your pictures
+### A3. What you do, for whom, and how you help them
+### A4. Who you reach
+Who buys: businesses, people, or both
+Where they buy: in person, online, or both
+### A5. What's in their way
+### A6. The questions they really ask you, in their words
+### A7. Your main offer: where most of your business comes from
+### A8. Who speaks in your posts
+(you, the company account, or both; each person's name, role and handle, spelled exactly)
+### A9. What you want social media to do for you, and where you'll post
+### A10. Your own words (my exact words only)
+(5 to 10 passages I wrote or said myself: messages, posts, emails, transcripts. Each one as a block quote, with where it came from underneath.)
+### A11. Rules your posts must follow
+(anything regulated in my industry, claims I can't make, topics, words or competitors to keep out, who has to sign off)
+
+## B. Audience
+### B1. Objections you hear, and how you answer each one
+### B2. How people find you today
+### B3. Where your customers spend time, and what makes them trust you
+### B4. What they'd do instead if you didn't exist
+
+## C. You and your voice
+### C1. Why you started, in a few sentences
+### C2. Who's on camera, and where you'd film
+### C3. How you sound, what you always do, what you never do
+(include every writing instruction I've given you: words I dislike, punctuation, tone)
+### C4. Phrases you're known for
+### C5. Comparisons you like to use, and your own names for your ideas or methods
+### C6. Who inspires you, and what you like about them (only people I named myself)
+### C7. Examples you've approved: a bio, a post, an email (AI WROTE lines go here)
+
+## D. What you stand for
+### D1. What people should think of first when they hear your name
+### D2. What you believe about your industry that most in it don't (my exact words only)
+### D3. Two things you're for, two you're against, and the common enemy
+### D4. What others in your space do that you disagree with, and what you do instead (my exact words only)
+### D5. Three to five things every piece of content must show (my exact words only)
+### D6. Your story: what you saw that others didn't, what you believe, how you've proved it
+### D7. Your values, your turning points, and what you'd never compromise on
+### D8. Where you want to be in three to five years
+
+## E. What you teach
+### E1. Myths your audience believes
+### E2. Mistakes they make
+### E3. The steps to the result you help them get
+### E4. The dream result
+
+## F. Offers
+### F1. Free: what people get for free
+### F2. Entry: the smallest thing they can buy
+### F3. Premium: the biggest thing you sell
+(for every offer, the main one too: price and what's included, if known)
+### F4. How someone goes from stranger to customer, and the tool you use for messages
+
+## G. Content
+### G1. Where you're most at home now, and roughly how big your audience is on each platform
+### G2. How much you can keep up: hours a week, who helps, posts a week
+### G3. Formats you could repeat often, and ones you enjoy
+### G4. The one piece a week you'd most want your audience to see
+### G5. Topics close to your core that serve the same buyer
+### G6. People, places and interests outside work that keep coming up
+### G7. What people compliment you on
+
+## H. Look
+### H1. Your colors (hex codes if known): background, main text, the one accent
+### H2. Fonts, the line under your name, styles you like and dislike
+
+## I. Proof and stories
+### I1. Things you can show: real work, photos, examples
+### I2. Proof, one block per piece:
+What it is / Who and what was going on / The real problem / What changed your thinking / What you did / What happened / The lesson / Where it's from / PUBLIC
+### I3. Stories, as I told them: why I started, a failure, a success (before and after), a customer story, a shift I've seen in my industry
+
+## Gaps
+(the most important things you don't know that a content writer would need)
+
+## Questions to ask me
+(most important first)</pre>
+      </div></details>
+      <p class="check"><b>Done when:</b> the "Brand notes from …" file is in your folder, read and corrected. Or skip this: it's optional.</p></div></li>
+    <li><span class="num" aria-hidden="true">7</span><div class="step"><strong>Type <span class="phrase">start</span></strong><p>Claude asks about your brand (skip anything you like), shows you your first visuals in your own colors, and asks what you want to make.</p><p class="check"><b>Done when:</b> your first visuals look like your brand, and Claude asks what you want to make. If anything looks off, say so and Claude changes it.</p></div></li>
+    <li class="opt"><span class="num" aria-hidden="true">+</span><div class="step"><strong><span class="tag">Optional</span> Back up your work</strong><p>Inside your Social Media Factory folder, open <code>Client</code> and find your brand's folder. Once a week, copy it (don't move it) to Google Drive, iCloud Drive (Mac) or OneDrive (Windows). Their free plans have limited space. An external drive works too.</p><p>Keep working from the original. Never copy your <code>keys.env</code> file to the cloud.</p></div></li>
+  </ol>
+</section>
+
+<section aria-labelledby="extras">
+  <h2 id="extras">Optional tools and accounts</h2>
+  <p class="sub">Only when you want a tool that needs one. Claude walks you through each. What each one costs: <a href="#costs" data-go="costs">Costs and API keys</a>.</p>
+  <ol class="steps" role="list">
+    <li class="opt"><span class="num" aria-hidden="true">+</span><div class="step"><strong><span class="tag">Optional</span> Metricool, to schedule posts and see results</strong><p>Sign up at <a href="https://metricool.com" target="_blank" rel="noopener">metricool.com</a>. To connect it to the Social Media Factory you need the Advanced plan or higher. Type <span class="phrase">walk me through Metricool</span> and Claude connects it with you.</p></div></li>
+    <li class="opt"><span class="num" aria-hidden="true">+</span><div class="step"><strong><span class="tag">Optional</span> Apify, to research what's working</strong><p>Sign up at <a href="https://apify.com" target="_blank" rel="noopener">apify.com</a>. The free plan includes $5 of research credit each month. Type <span class="phrase">walk me through Apify</span>.</p></div></li>
+    <li class="opt"><span class="num" aria-hidden="true">+</span><div class="step"><strong><span class="tag">Optional</span> ElevenLabs, for clips from your recordings</strong><p>Sign up at <a href="https://elevenlabs.io" target="_blank" rel="noopener">elevenlabs.io</a>. The free plan may not cover business use, so for clips choose the cheapest paid plan, about $6 a month. Type <span class="phrase">walk me through ElevenLabs</span>.</p></div></li>
+    <li class="opt"><span class="num" aria-hidden="true">+</span><div class="step"><strong><span class="tag">Optional</span> OpenAI, for AI-made pictures</strong><p>Sign up at <a href="https://platform.openai.com" target="_blank" rel="noopener">platform.openai.com</a>. It's a separate account from ChatGPT. Type <span class="phrase">walk me through AI pictures</span>.</p></div></li>
+  </ol>
+</section>
+</section>
+
+<section id="v-week" class="view" hidden>
+<section aria-labelledby="routine">
+  <h2 id="routine">Your first week, then every week</h2>
+  <p class="sub">Once Claude has learned about your brand, add a few things you've really written or said. Then follow these steps once a week. Plain words work too, and add your brand's name if you have more than one.</p>
+
+  <div class="say">
+    <div class="row"><div class="what"><span class="phrase">plan my week</span><span class="gets">Topics from your own brand. You approve them before anything is written.</span></div><button class="copy" type="button" data-copy="plan my week">Copy</button></div>
+    <div class="row"><div class="what"><span class="phrase">write this week's posts</span><span class="gets">A different version for each social media site, in your voice, checked against your rules.</span></div><button class="copy" type="button" data-copy="write this week's posts">Copy</button></div>
+    <div class="row"><div class="what"><span class="phrase">make visuals for these posts</span><span class="gets">For posts that need a picture: swipe-through posts (carousels) and picture cards in your colors and fonts. Instagram posts always need one. Skip it for posts that are just words on other sites.</span></div><button class="copy" type="button" data-copy="make visuals for these posts">Copy</button></div>
+    <div class="row"><div class="what"><span class="phrase">let me review</span><span class="gets">A page on your computer to approve, edit, turn down or ask for a remake of each post.</span></div><button class="copy" type="button" data-copy="let me review">Copy</button></div>
+    <div class="row"><div class="what"><span class="phrase">make me a ready-to-post folder</span><span class="gets">Each approved post's words and pictures, with a note on where to paste what. You upload them yourself.</span></div><button class="copy" type="button" data-copy="make me a ready-to-post folder">Copy</button></div>
+    <div class="row"><div class="what"><span class="phrase">I posted these by hand</span><span class="gets">Give Claude each post's link. Two days later, give the exact numbers from your Insights, Analytics or YouTube Studio (1,234, not 1.2K). They count in your results, marked as typed in.</span></div><button class="copy" type="button" data-copy="I posted these by hand">Copy</button></div>
+  </div>
+  <p class="sub">Then use what did best to choose one thing to try next week.</p>
+
+  <h3>When you add Metricool's Advanced plan or higher</h3>
+  <div class="say">
+    <div class="row"><div class="what"><span class="phrase">schedule the approved ones</span><span class="gets">Instead of the folder. Shows a preview that sends nothing, and schedules only after your yes.</span></div><button class="copy" type="button" data-copy="schedule the approved ones">Copy</button></div>
+    <div class="row"><div class="what"><span class="phrase">did my posts go out</span><span class="gets">Instead of typing your numbers. Two days or more later: anything the networks refused, and your numbers.</span></div><button class="copy" type="button" data-copy="did my posts go out">Copy</button></div>
+  </div>
+
+  <div class="door">
+    <h2>Everything else it can do</h2>
+    <p>Video clips, scripts, YouTube packages, research and more, stage by stage, each with the words to type and whether it's ready: <a href="playbook.html" target="_blank" rel="noopener">the Social Media Factory Playbook</a>. Or ask Claude <span class="phrase">what's ready</span> for the live answer on your computer.</p>
+  </div>
+</section>
+</section>
+
+<section id="v-costs" class="view" hidden>
+<section aria-labelledby="costs">
+  <h2 id="costs">What it costs</h2>
+  <p class="sub">The Social Media Factory is free. Beyond your Claude plan, you need no other paid service to write posts, make visuals, review them and post by hand. Claude tells you the cost before any paid step runs.</p>
+  <div class="costs">
+    <table role="table">
+      <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">To do this</th><th scope="col" role="columnheader">You need</th><th scope="col" role="columnheader">Cost</th></tr></thead>
+      <tbody role="rowgroup">
+        <tr role="row"><td role="cell">Use the Social Media Factory at all</td><td role="cell" data-label="You need">Claude</td><td role="cell" data-label="Cost">A paid Claude plan</td></tr>
+        <tr role="row"><td role="cell">Write, make visuals, review, post by hand</td><td role="cell" data-label="You need">Nothing else</td><td role="cell" data-label="Cost">Free</td></tr>
+        <tr role="row"><td role="cell">Post or schedule your posts yourself, in Metricool's own app</td><td role="cell" data-label="You need">Metricool</td><td role="cell" data-label="Cost">Free plan, up to 20 posts a month</td></tr>
+        <tr role="row"><td role="cell">Schedule posts from the Social Media Factory, and see results</td><td role="cell" data-label="You need">Metricool</td><td role="cell" data-label="Cost">Advanced plan or higher: about $67 a month, or $636 a year ($53 a month), before tax</td></tr>
+        <tr role="row"><td role="cell">Turn recordings into clips</td><td role="cell" data-label="You need">ElevenLabs</td><td role="cell" data-label="Cost">Paid plan about $6 a month. The free plan may not cover business use</td></tr>
+        <tr role="row"><td role="cell">Research what's working</td><td role="cell" data-label="You need">Apify</td><td role="cell" data-label="Cost">Free plan with $5 of credit each month</td></tr>
+        <tr role="row"><td role="cell">AI-made pictures (optional)</td><td role="cell" data-label="You need">OpenAI</td><td role="cell" data-label="Cost">Roughly 1 to 20 cents per picture</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="note">API keys for these services go in a file Claude opens for you, called <code>keys.env</code>. Paste each key after its equals sign, save, and say "done". Never paste a password or API key into the chat.</p>
+</section>
+
+<section aria-labelledby="keys">
+  <h2 id="keys">Where each API key comes from</h2>
+  <p class="sub">Type <span class="phrase">walk me through</span> and the service's name, and Claude takes you through these steps and tells you the cost first. Sign up with an email your business controls, and turn on two-step login.</p>
+  <div class="costs">
+    <table role="table">
+      <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Service</th><th scope="col" role="columnheader">Where to find the key</th><th scope="col" role="columnheader">Paste it after</th></tr></thead>
+      <tbody role="rowgroup">
+        <tr role="row"><td role="cell">Metricool</td><td role="cell" data-label="Where">In Metricool, Account settings, then API. Copy the token, and the user id on the same page.</td><td role="cell" data-label="Paste after"><code>METRICOOL_USER_TOKEN=</code> <code>METRICOOL_USER_ID=</code></td></tr>
+        <tr role="row"><td role="cell">Apify</td><td role="cell" data-label="Where">In the Apify console, Settings, then API and Integrations. Copy the personal API token.</td><td role="cell" data-label="Paste after"><code>APIFY_API_TOKEN=</code></td></tr>
+        <tr role="row"><td role="cell">ElevenLabs</td><td role="cell" data-label="Where">Your profile, then API keys, then Create. If it asks which permissions to give, allow speech to text.</td><td role="cell" data-label="Paste after"><code>ELEVENLABS_API_KEY=</code></td></tr>
+        <tr role="row"><td role="cell">OpenAI</td><td role="cell" data-label="Where">At platform.openai.com, API keys, then Create new secret key. Copy it straight away: it's only shown once.</td><td role="cell" data-label="Paste after"><code>OPENAI_API_KEY=</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="check"><b>Done when:</b> after you say "done", the tool says ready, or "unverified". Unverified means the key is there but hasn't been checked yet: it gets checked when you first use it, or now if you type <span class="phrase">check my keys online</span>. OpenAI shows unverified in "check my setup", because checking it isn't free.</p>
+</section>
+
+<section aria-labelledby="spend">
+  <h2 id="spend">Control spending</h2>
+  <ul class="plain">
+    <li>Paid plans renew until you cancel them, in each service's own billing settings.</li>
+    <li>In ElevenLabs, leave usage-based billing off.</li>
+    <li>In OpenAI, add a small prepaid credit and turn automatic top-up off. A picture can still go slightly over the credit before it stops.</li>
+  </ul>
+</section>
+
+<section aria-labelledby="leak">
+  <h2 id="leak">If an API key leaks</h2>
+  <p>If a key ever ends up in a chat, an email or a screenshot, act now. Type this, and say which service, never the key itself:</p>
+  <div class="say">
+    <div class="row"><div class="what"><span class="phrase">An API key leaked. Use HELP.md to help me replace it.</span><span class="gets">Claude walks you through making a new key and deleting the old one. If Metricool's key leaked, replace it first: it can post.</span></div><button class="copy" type="button" data-copy="An API key leaked. Use HELP.md to help me replace it.">Copy</button></div>
+  </div>
+</section>
+</section>
+
+<section id="v-promises" class="view" hidden>
+<section aria-labelledby="promises">
+  <h2 id="promises">What it always does</h2>
+  <div class="promises">
+    <div class="promise"><strong>Never makes things up</strong><span>No invented facts, numbers, quotes or customers.</span></div>
+    <div class="promise"><strong>Waits for your yes</strong><span>You approve the exact words and pictures before anything goes out. Change one, and you approve it again.</span></div>
+    <div class="promise"><strong>Saves your brand on your computer</strong><span>Your brand files stay there. What Claude reads goes to the AI service that runs the chat.</span></div>
+    <div class="promise"><strong>Tells you the cost first</strong><span>Before any paid step runs.</span></div>
+  </div>
+</section>
+
+<section aria-labelledby="never">
+  <h2 id="never">What you never do</h2>
+  <ul class="never">
+    <li>Paste a key or password into the chat, an email or a screenshot.</li>
+    <li>Approve a post with a fact you can't stand behind.</li>
+    <li>Upload or share a brand folder unless you mean to.</li>
+    <li>Use an AI that posts through your browser. Platforms can ban the account.</li>
+    <li>Sign up for a paid service before Claude has told you the cost.</li>
+  </ul>
+</section>
+</section>
+
+<section id="v-help" class="view" hidden>
+<section aria-labelledby="stuck">
+  <h2 id="stuck">If something goes wrong</h2>
+  <div class="stuck">
+    <div class="say">
+      <div class="row"><div class="what"><span class="phrase">check my setup</span><span class="gets">A self-test that finds and fixes common problems.</span></div><button class="copy" type="button" data-copy="check my setup">Copy</button></div>
+      <div class="row"><div class="what"><span class="phrase">Something isn't working. Use HELP.md to troubleshoot it with me.</span><span class="gets">Claude works it out with you, one question at a time.</span></div><button class="copy" type="button" data-copy="Something isn't working. Use HELP.md to troubleshoot it with me.">Copy</button></div>
+    </div>
+    <p>If it still isn't fixed, Claude saves a short report in the <code>Feedback</code> folder, to use when you ask for help. Reports never contain your keys.</p>
+  </div>
+</section>
+
+<section aria-labelledby="problems">
+  <h2 id="problems">Common problems</h2>
+  <div class="costs">
+    <table role="table">
+      <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">If this happens</th><th scope="col" role="columnheader">Do this</th></tr></thead>
+      <tbody role="rowgroup">
+        <tr role="row"><td role="cell">Claude asks permission to use the internet</td><td role="cell" data-label="Do this">Expected for setup, research, transcripts and posting. Approve that one step. Never switch on full access.</td></tr>
+        <tr role="row"><td role="cell">Downloads are blocked on a work computer</td><td role="cell" data-label="Do this">Claude names the websites your IT team needs to allow. Send them that list.</td></tr>
+        <tr role="row"><td role="cell">A key says "not working"</td><td role="cell" data-label="Do this">Copy it again from the service, check for spaces, and check the account has credit. Then type <span class="phrase">check my setup</span> again.</td></tr>
+        <tr role="row"><td role="cell">The review page seems stuck</td><td role="cell" data-label="Do this">It's meant to stay open while you review. Type <span class="phrase">the review page didn't open, what's the address?</span></td></tr>
+        <tr role="row"><td role="cell">A post says something untrue</td><td role="cell" data-label="Do this">Edit it or turn it down in review, and tell Claude. It must never invent facts.</td></tr>
+        <tr role="row"><td role="cell">Claude says a brand file or post record is damaged</td><td role="cell" data-label="Do this">Stop. Don't delete anything. Ask Claude for a report and send it on.</td></tr>
+        <tr role="row"><td role="cell">Windows "protected your PC", or a Mac says it "can't be opened"</td><td role="cell" data-label="Do this">Don't change security settings. Type <span class="phrase">check my setup</span>. If it's still blocked, send the report.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="update">
+  <h2 id="update">Getting the newest version</h2>
+  <p>Download the newest file from the <a href="https://github.com/Spearleaf-tools/social-media-factory/releases/latest" target="_blank" rel="noopener">latest release</a>, as in step 2, and unzip it. Copy your <code>Client</code> folder and your <code>keys.env</code> file from the old folder into the new one. Open the new folder in Claude and type <span class="phrase">set this up</span> once.</p>
+</section>
+</section>
+
+<p class="sr" id="copy-status" role="status" aria-live="polite" aria-atomic="true"></p>
+
+<footer>
+  <span>Social Media Factory, built by Spearleaf. Free to use, not to be resold.</span>
+  <span>Every tool, stage by stage: <a href="playbook.html" target="_blank" rel="noopener">Social Media Factory Playbook</a>.</span>
+  <span>Standard operating procedure SOP-SMF-01, version 2.0. Effective October 31, 2026. Next review February 2027. To print it or save it as a PDF, open <code>start-here.html</code> in the <code>guides</code> folder inside your Social Media Factory folder, and use your browser's Print: every section prints, in order.</span>
+  <span>Version history: 1.0 (October 28, 2026), the first SOP, as a separate PDF. 2.0 (October 31, 2026), the SOP merged into this page, which replaces it.</span>
+</footer>
+
+</div>
+
+<script>
+document.querySelectorAll("button.copy").forEach(function (b) {
+  b.addEventListener("click", function () {
+    // A long text (the brand prompt) is copied from the element data-copy-from names, not from the attribute.
+    var from = b.getAttribute("data-copy-from") && document.getElementById(b.getAttribute("data-copy-from"));
+    var text = from ? from.textContent : b.getAttribute("data-copy");
+    // The button's own label is kept once, so quick repeat clicks never leave it saying "Copied".
+    if (!b.dataset.orig) b.dataset.orig = b.textContent;
+    var label = b.dataset.orig;
+    function done() { status("Copied: " + (b.getAttribute("data-label") || text)); b.textContent = "Copied"; b.classList.add("done"); clearTimeout(b._reset); b._reset = setTimeout(function () { b.textContent = label; b.classList.remove("done"); }, 1600); }
+    function fallback() {
+      var phrase = from || b.parentElement.querySelector(".phrase");
+      if (!phrase) return;
+      var r = document.createRange(); r.selectNodeContents(phrase);
+      var s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+      b.textContent = "Selected";
+      status("Text selected. Copy it (Ctrl+C on Windows, ⌘C on a Mac, or tap Copy on a phone), then paste it into Claude.");
+    }
+    try {
+      navigator.clipboard.writeText(text).then(done, fallback);
+    } catch (e) { fallback(); }
+  });
+});
+// Printing shows the long prompt too, even if it was closed, then puts it back as it was.
+var wasOpen = [];
+window.addEventListener("beforeprint", function () { wasOpen = []; document.querySelectorAll("details").forEach(function (d) { wasOpen.push(d.open); d.open = true; }); });
+window.addEventListener("afterprint", function () { document.querySelectorAll("details").forEach(function (d, i) { if (i < wasOpen.length) d.open = wasOpen[i]; }); });
+var TABV = ["start", "setup", "week", "costs", "promises", "help"];
+function status(t) { var el = document.getElementById("copy-status"); el.textContent = ""; setTimeout(function () { el.textContent = t; }, 50); }
+function menu(open) { var t = document.getElementById("tabs"), b = document.getElementById("menu-btn"); t.classList.toggle("open", open); b.setAttribute("aria-expanded", open ? "true" : "false"); b.querySelector(".mlabel").textContent = open ? "Close" : "Menu"; }
+// Headings clear the sticky bar, whatever its height (taller on desktop, where it holds the tab row).
+function barHeight() { document.documentElement.style.setProperty("--bar-h", document.querySelector(".bar").offsetHeight + "px"); }
+barHeight();
+if (window.ResizeObserver) new ResizeObserver(barHeight).observe(document.querySelector(".bar"));
+else window.addEventListener("resize", barHeight);
+// Links to a heading inside a tab (including links to the old one-page version) open the tab that holds it.
+var OLD = { need: "setup", routine: "week", stuck: "help", update: "help", glance: "start", keys: "costs", never: "promises", problems: "help" };
+function show(view, push) {
+  var anchor = OLD[view] ? view : null;
+  if (anchor) view = OLD[view];
+  if (TABV.indexOf(view) < 0) view = "start";
+  TABV.forEach(function (v) { document.getElementById("v-" + v).hidden = v !== view; });
+  document.querySelectorAll("#tabs [data-go]").forEach(function (b) { if (b.dataset.go === view) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
+  menu(false);
+  var want = anchor || view;
+  try { if (location.hash.slice(1) !== want) history[push ? "pushState" : "replaceState"](null, "", "#" + want); } catch (e) {}
+  var target = anchor && document.getElementById(anchor);
+  if (target) target.scrollIntoView();
+  else window.scrollTo(0, 0);
+}
+function focusHeading() { var h = document.querySelector(".view:not([hidden]) h1, .view:not([hidden]) h2"); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } }
+document.addEventListener("click", function (e) {
+  if (e.target.closest("#menu-btn")) { menu(!document.getElementById("tabs").classList.contains("open")); return; }
+  var go = e.target.closest("[data-go]"); if (!go) return;
+  e.preventDefault();
+  var wasMenu = document.getElementById("tabs").classList.contains("open");
+  show(go.dataset.go, true);
+  if (wasMenu || !go.closest("#tabs")) focusHeading();
+});
+document.addEventListener("keydown", function (e) { if (e.key === "Escape" && document.getElementById("tabs").classList.contains("open")) { menu(false); document.getElementById("menu-btn").focus(); } });
+window.addEventListener("popstate", function () {
+  show(location.hash.slice(1) || "start");
+  var a = document.activeElement;
+  if (a && a !== document.body && !a.offsetParent && !a.closest(".bar")) focusHeading();
+});
+show(location.hash.slice(1) || "start");
+</script>
+</html>

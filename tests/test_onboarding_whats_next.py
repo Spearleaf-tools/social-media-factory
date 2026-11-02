@@ -40,13 +40,13 @@ class TestTheCatalogue(unittest.TestCase):
 
     def test_every_option_is_backed_or_says_its_limit(self):
         for it in self.cat["items"]:
-            for f in it["implements"] + it.get("also", []):
+            for f in it["implements"] + it.get("also", []) + it.get("or", []):
                 self.assertIn(f, self.features, it["id"])
             if not it["implements"]:
                 self.assertTrue(it.get("limit"), it["id"])
 
     def test_every_user_facing_feature_is_covered_or_internal(self):
-        used = {f for it in self.cat["items"] for f in it["implements"] + it.get("also", [])} | set(self.cat["internal"])
+        used = {f for it in self.cat["items"] for f in it["implements"] + it.get("also", []) + it.get("or", [])} | set(self.cat["internal"])
         self.assertEqual(self.features - used, set())
 
     def test_it_says_social_media_factory_never_bare_factory(self):
@@ -118,6 +118,25 @@ class TestThePages(unittest.TestCase):
         ready = dict(READY, **{"make-clips": ("needs setup", "")})
         self.assertEqual(whats_next.worst(["make-clips", "write-posts"], ready), "needs setup")
         self.assertEqual(whats_next.worst([], ready), "not built yet")
+
+    def test_results_by_hand_make_check_results_ready_without_a_scheduling_service(self):
+        # No Metricool key: posts put up by hand still make "Check results & improve" usable, and free.
+        items = {i["id"]: i for i in whats_next.catalogue()["items"]}
+        no_key = dict(READY, **{"check-results": ("needs input", "")})
+        self.assertEqual(whats_next.option_state(items["O06"], no_key), "ready")
+        costs = whats_next._costs(items["O06"]["implements"], items["O06"].get("or"))
+        self.assertIn("Uses Metricool:", costs)
+        self.assertIn("Or, with no paid service:</b> results for posts you put up by hand.", costs)
+        self.assertIn("put up by hand", items["O06"]["input"])
+        both_missing = dict(no_key, **{"results-by-hand": ("needs setup", "")})
+        self.assertEqual(whats_next.option_state(items["O06"], both_missing), "needs input")
+
+    def test_optional_extras_never_change_readiness(self):
+        items = {i["id"]: i for i in whats_next.catalogue()["items"]}
+        film_not_set_up = dict(READY, **{"narrated-film": ("needs setup", "")})
+        self.assertEqual(whats_next.option_state(items["V06"], film_not_set_up), "needs setup")
+        no_titles = dict(READY, **{"motion-titles": ("needs setup", "")})
+        self.assertEqual(whats_next.option_state(items["V06"], no_titles), "ready")
 
     def test_pack_ideas_are_possible_topics(self):
         self.brand.data.setdefault("business", {})["starter_pack"] = {"id": "auto-repair", "version": 1}

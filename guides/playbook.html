@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- The live copy of this page is on claude.ai. Edit there first, then copy it here. -->
+<style>body{margin:0}[hidden]{display:none!important}</style>
+<title>Social Media Factory Playbook</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap">
+<style>
+/* Layout: a production line. One column of stations in the order work flows, each feature a work order with "say this" lines to copy. */
+:root {
+  --bg: #FAFAFB;
+  --surface: #FFFFFF;
+  --ink: #18181B;
+  --muted: #52525B;
+  --line: #E4E4E7;
+  --accent: #1D4ED8;
+  --accent-soft: #EFF6FF;
+  --ok: #1E7A3D;
+  --ok-soft: #E3F3E8;
+  --warn: #C2410C;
+  --warn-soft: #FFF7ED;
+  --soon: #5B5F9E;
+  --soon-soft: #ECEDF8;
+  --edge: #8A8A93;
+  --type-tint: #DBEAFE;
+  --display: "IBM Plex Sans", -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --body: "IBM Plex Sans", -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --mono: "IBM Plex Mono", Consolas, "Courier New", monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111114; --surface: #1A1A1F; --ink: #F4F4F5; --muted: #A1A1AA; --line: #2E2E35;
+    --accent: #8AB4FF; --accent-soft: #172036; --ok: #6FD08F; --ok-soft: #16301F;
+    --warn: #FDBA74; --warn-soft: #2A1D12; --soon: #A9ADEB; --soon-soft: #23253F; --edge: #6B6B75; --type-tint: #1E2B47; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111114; --surface: #1A1A1F; --ink: #F4F4F5; --muted: #A1A1AA; --line: #2E2E35;
+  --accent: #8AB4FF; --accent-soft: #172036; --ok: #6FD08F; --ok-soft: #16301F;
+  --warn: #FDBA74; --warn-soft: #2A1D12; --soon: #A9ADEB; --soon-soft: #23253F; --edge: #6B6B75; --type-tint: #1E2B47; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 16px; line-height: 1.55;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.wrap { max-width: 752px; margin: 0 auto; padding-block: 40px 64px; display: grid; gap: 40px; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; line-height: 1.55; }
+h1 { line-height: 1.15; }
+@media (max-width: 480px) { h1 { font-size: 28px; } }
+h1 { font-size: 34px; overflow-wrap: anywhere; font-weight: 700; letter-spacing: -0.01em; }
+h2 { font-size: 21px; font-weight: 700; }
+h3 { font-size: 1.12rem; font-weight: 700; }
+p { margin: 0; }
+.eyebrow { font-family: var(--mono); font-size: .8125rem; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+.lead { font-size: 1.12rem; color: var(--muted); max-width: 62ch; }
+header { display: grid; gap: 14px; }
+
+/* How to use */
+.how { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.how div { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; display: grid; gap: 6px; }
+.how b { font-family: var(--display); font-size: 1.02rem; }
+.how p { color: var(--muted); font-size: .95rem; }
+
+/* Controls */
+.controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5;
+  background: var(--bg); padding-block: 10px; border-bottom: 1px solid var(--line); }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--bg); }
+.filter { display: flex; flex-wrap: wrap; gap: 6px; }
+.filter button { font: 500 .92rem var(--body); color: var(--ink); background: var(--surface); border: 1px solid var(--line);
+  border-radius: 999px; padding: 8px 14px; min-height: 44px; cursor: pointer; }
+.filter button[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.search { flex: 1 1 220px; min-width: 0; }
+.search input { width: 100%; font: 400 1rem var(--body); color: var(--ink); background: var(--surface); border: 1px solid var(--line);
+  border-radius: 8px; padding: 9px 12px; min-height: 44px; }
+button:focus-visible, input:focus-visible, a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.count { font-size: .9rem; color: var(--muted); }
+
+/* Stations */
+.station { display: grid; gap: 14px; }
+.station-head { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; align-items: baseline; }
+.station-no { font-family: var(--mono); font-size: .9rem; color: var(--accent); grid-row: span 2; padding-top: 4px; }
+.station-head p { color: var(--muted); max-width: 70ch; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 12px; }
+.card-top h3 { min-width: 0; }
+.sr-status { font-size: .9rem; color: var(--muted); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; display: grid; gap: 10px; align-content: start; min-width: 0; }
+.card-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 10px; align-items: start; }
+.chip { font: 600 .8125rem var(--mono); letter-spacing: .04em; text-transform: uppercase; border-radius: 999px; padding: 4px 9px; white-space: nowrap; }
+.chip.ready { background: var(--ok-soft); color: var(--ok); }
+.chip.setup, .chip.key { background: var(--warn-soft); color: var(--warn); }
+.chip.soon { background: var(--soon-soft); color: var(--soon); }
+.what { color: var(--muted); font-size: .95rem; }
+.says { display: grid; gap: 6px; }
+.say { display: flex; gap: 8px; align-items: center; justify-content: space-between; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 6px 6px 6px 12px; min-width: 0; }
+code { font-family: var(--mono); font-size: .88rem; font-weight: 600; color: var(--ink); background: var(--type-tint); border-left: 3px solid var(--accent);
+  border-radius: 4px; padding: 1px 7px; overflow-wrap: anywhere; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.say code { min-width: 0; }
+.say button { font: 600 13px var(--body); background: transparent; color: var(--accent); border: 1px solid var(--line); border-radius: 8px;
+  padding: 6px 12px; min-height: 44px; cursor: pointer; flex: none; }
+.say.later { background: var(--soon-soft); }
+.say.later span { font-size: .8125rem; color: var(--soon); flex: none; padding-right: 4px; }
+.view { display: grid; gap: 40px; }
+.pick { display: grid; gap: 14px; }
+.pick-head { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; justify-content: space-between; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); gap: 10px; }
+.tile { text-align: left; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+  padding: 14px; min-height: 96px; cursor: pointer; display: grid; gap: 6px; align-content: start; }
+.tile:hover { border-color: var(--accent); }
+.tile .no { font: 500 .8125rem var(--mono); color: var(--accent); letter-spacing: .06em; }
+.tile b { font-family: var(--display); font-size: 1.05rem; }
+.tile .sum { font-size: .85rem; color: var(--muted); }
+.pager { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+.pager button { font: 500 .95rem var(--body); border-radius: 8px; padding: 10px 16px; min-height: 44px; cursor: pointer; }
+.pager .back { background: var(--surface); color: var(--ink); border: 1px solid var(--line); }
+.pager .main { background: var(--accent); color: var(--surface); border: 1px solid var(--accent); font-weight: 600; }
+.pager .pos { font: 500 .8125rem var(--mono); color: var(--muted); letter-spacing: .06em; text-transform: uppercase; }
+.pager.bottom { border-top: 1px solid var(--line); padding-top: 16px; }
+.st-head { display: grid; gap: 8px; }
+.st-head p { color: var(--muted); max-width: 70ch; }
+.start { display: grid; gap: 14px; }
+/* numbered steps, as on Start Here */
+.steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; }
+.steps li { display: grid; grid-template-columns: 36px 1fr; gap: 14px; padding-bottom: 20px; position: relative; }
+.steps li:last-child { padding-bottom: 0; }
+.steps li:not(:last-child)::before { content: ""; position: absolute; left: 17px; top: 36px; bottom: 4px; width: 2px; background: var(--line); }
+.num { width: 36px; height: 36px; border-radius: 50%; background: var(--surface); border: 2px solid var(--accent); color: var(--accent);
+  display: grid; place-items: center; font: 700 15px var(--body); position: relative; }
+.step { display: grid; gap: 6px; min-width: 0; padding-top: 5px; }
+.step strong { font-size: 17px; }
+.step p { margin: 0; color: var(--muted); }
+.step .say { max-width: 420px; }
+.opt .num { border-style: dashed; font-size: 20px; }
+h3.anytime { margin: 8px 0 0; font-size: 15px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; }
+.keynote { font-size: .88rem; color: var(--muted); }
+.next { font-size: .9rem; border-top: 1px dashed var(--line); padding-top: 8px; display: grid; gap: 6px; }
+.next b { color: var(--warn); }
+.empty { color: var(--muted); }
+.know { display: grid; gap: 8px; background: var(--accent-soft); border-radius: 14px; padding: 16px 20px; }
+.know .say { max-width: 420px; }
+.know details summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 600; color: var(--accent); }
+.know details .says { max-width: 420px; }
+.know summary::-webkit-details-marker { display: none; }
+.know summary::before { content: "\25B8"; margin-right: 8px; }
+.know details[open] summary::before { content: "\25BE"; }
+footer { color: var(--muted); font-size: .88rem; display: grid; gap: 6px; border-top: 1px solid var(--line); padding-top: 16px; }
+@media (prefers-reduced-motion: no-preference) { .say button { transition: background .15s; } }
+[hidden] { display: none !important; }
+/* Tabs layout, after the Social Media Factory onboarding page: a top bar, a row of tabs, one section at a time */
+body { padding: 0; margin: 0; }
+.bar { position: sticky; top: 0; z-index: 20; background: var(--surface); border-bottom: 1px solid var(--line);
+  padding: env(safe-area-inset-top, 0px) max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px)); }
+.bar-in { max-width: 720px; width: 100%; margin: 0 auto; }
+.bar-top { display: flex; align-items: center; gap: 12px; min-height: 56px; }
+.logo { width: 26px; height: 26px; border-radius: 7px; background: var(--accent); flex: none; }
+.bar-title { font-weight: 700; font-size: 17px; margin: 0; min-width: 0; line-height: 1.2; }
+.bar-sub { color: var(--muted); font-size: .9rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar-top .grow { flex: 1; }
+.menu-btn { flex-shrink: 0; display: none; font: 600 .95rem var(--body); color: var(--ink); background: var(--surface); border: 1px solid var(--line);
+  border-radius: 8px; padding: 0 14px; min-height: 44px; cursor: pointer; }
+.tabs { display: flex; flex-wrap: wrap; gap: 5px; padding: 4px 4px 12px; margin: 0 -4px; }
+.tabs button { font: 600 .95rem var(--body); color: var(--ink); background: var(--surface); border: 1px solid var(--edge);
+  border-bottom-width: 2px; border-radius: 10px; padding: 0 9px; min-height: 44px; cursor: pointer; white-space: nowrap;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .06); }
+.tabs button:hover { border-color: var(--accent); color: var(--accent); }
+.tabs button[aria-current="page"] { color: var(--surface); background: var(--accent); border-color: var(--accent); font-weight: 700; }
+.menu-btn .burger { margin-right: 8px; font-size: 17px; line-height: 1; }
+.wrap { padding: 32px max(16px, env(safe-area-inset-right, 0px)) 64px max(16px, env(safe-area-inset-left, 0px)); gap: 32px; }
+.view-head { display: grid; gap: 10px; }
+
+@media (max-width: 900px) {
+  .bar-sub { display: none; }
+  .menu-btn { display: inline-flex; align-items: center; }
+  .tabs { display: none; flex-direction: column; gap: 6px; padding-bottom: 12px; }
+  .tabs.open { display: flex; }
+  .tabs button { text-align: left; }
+  .wrap { padding-top: 20px; }
+}
+.newhere a { color: var(--accent); font-weight: 600; }
+.view-head .newhere { background: var(--accent-soft); border-radius: 14px; padding: 16px 20px; }
+</style>
+
+<header class="bar">
+  <div class="bar-in">
+    <div class="bar-top">
+      <span class="logo" aria-hidden="true"></span>
+      <h1 class="bar-title">Social Media Factory Playbook</h1>
+      <span class="grow"></span>
+      <button type="button" class="menu-btn" id="menu-btn" aria-expanded="false" aria-controls="tabs"><span aria-hidden="true" class="burger">&#9776;</span><span class="mlabel">Menu</span></button>
+    </div>
+    <nav class="tabs" id="tabs" aria-label="Sections"><button type="button" data-go="week">Your first week</button><button type="button" data-go="stages">All stages</button><button type="button" data-go="how">How it works</button></nav>
+  </div>
+</header>
+<div class="wrap">
+
+  <main id="app">
+    <section id="v-week" class="view">
+      <div class="view-head"><p class="newhere"><b>New here?</b> Begin with <a href="start-here.html" target="_blank" rel="noopener">Start Here</a>: setting up, your first week, what it costs, and what to do if something goes wrong.</p></div>
+<div class="start" aria-labelledby="start-h">
+    <h2 id="start-h">Your first week</h2>
+    <p class="lead">First, tell Claude about your brand and add a few things you've really written or said. Then follow these steps once a week.</p>
+    <ol class="steps" role="list">
+      <li><span class="num" aria-hidden="true">1</span><div class="step"><strong>Plan your week</strong><p>Topics from your own brand. You approve them before anything is written.</p><div class="say"><code>plan my week</code><button type="button" data-copy="plan my week" aria-label="Copy: plan my week">Copy</button></div></div></li>
+      <li><span class="num" aria-hidden="true">2</span><div class="step"><strong>Write the posts</strong><p>A different version for each social media site, in your voice, checked against your rules.</p><div class="say"><code>write this week's posts</code><button type="button" data-copy="write this week's posts" aria-label="Copy: write this week's posts">Copy</button></div></div></li>
+      <li><span class="num" aria-hidden="true">3</span><div class="step"><strong>Make visuals</strong><p>For posts that need a picture: swipe-through posts (carousels) and picture cards in your colors and fonts. Instagram posts always need one. Skip it for posts that are just words on other sites.</p><div class="say"><code>make visuals for these posts</code><button type="button" data-copy="make visuals for these posts" aria-label="Copy: make visuals for these posts">Copy</button></div></div></li>
+      <li><span class="num" aria-hidden="true">4</span><div class="step"><strong>Review</strong><p>A page on your computer to approve, edit, turn down or ask for a remake of each post.</p><div class="say"><code>let me review</code><button type="button" data-copy="let me review" aria-label="Copy: let me review">Copy</button></div></div></li>
+      <li><span class="num" aria-hidden="true">5</span><div class="step"><strong>Save for posting</strong><p>Each approved post's words and pictures, with a note on where to paste what. You upload them yourself.</p><div class="say"><code>make me a ready-to-post folder</code><button type="button" data-copy="make me a ready-to-post folder" aria-label="Copy: make me a ready-to-post folder">Copy</button></div></div></li>
+      <li><span class="num" aria-hidden="true">6</span><div class="step"><strong>Check results</strong><p>Give Claude each post's link. Two days later, give the exact numbers from your Insights, Analytics or YouTube Studio (1,234, not 1.2K). They count in your results, marked as typed in. With Metricool, ask how last week did instead.</p><div class="say"><code>I posted these by hand</code><button type="button" data-copy="I posted these by hand" aria-label="Copy: I posted these by hand">Copy</button></div><div class="say"><code>how did last week do</code><button type="button" data-copy="how did last week do" aria-label="Copy: how did last week do">Copy</button></div><p>Then use what did best to choose one thing to try next week.</p></div></li>
+    </ol>
+    <h3 class="anytime">Any time</h3>
+    <ul class="steps" role="list">
+      <li class="opt"><span class="num" aria-hidden="true">+</span><div class="step"><strong>Teach it your voice</strong><p>Copy this, then type the word to avoid. It's saved as a brand rule for future posts.</p><div class="say"><code>never use the word …</code><button type="button" data-copy="never use the word " aria-label="Copy: never use the word">Copy</button></div></div></li>
+      <li class="opt"><span class="num" aria-hidden="true">+</span><div class="step"><strong>Add more material</strong><p>New posts, documents, photos or a recording.</p><div class="say"><code>add more to my brand</code><button type="button" data-copy="add more to my brand" aria-label="Copy: add more to my brand">Copy</button></div></div></li>
+    </ul>
+    <p class="keynote">Some tools need an API key (a private access code) from Apify, ElevenLabs, OpenAI or Metricool. Type <code>walk me through</code> and the service's name, for example <code>walk me through Apify</code>. Claude explains the cost and shows you where to put the API key yourself. Never paste a password or API key into the chat, and make sure none shows in a screenshot you send.</p>
+  </div>
+    </section>
+
+    <section id="v-stages" class="view" hidden>
+      <div class="pick">
+        <div class="pick-head"><h2>Pick a stage</h2><span class="keynote">These labels may not match your computer. Type <code>what's ready</code> to check.</span></div>
+        <p class="lead">Everything the Social Media Factory can do, one stage at a time. Pick a stage to see its tools, what you get, and the exact words to type to Claude.</p>
+        <div class="know"><p><b>Know what you want?</b> In Claude, type it, and replace … with your topic:</p><div class="say"><code>make a carousel about …</code><button type="button" data-copy="make a carousel about " aria-label="Copy: make a carousel about">Copy</button></div>
+          <details><summary>More ways</summary><div class="says"><div class="say"><code>write a LinkedIn post about …</code><button type="button" data-copy="write a LinkedIn post about " aria-label="Copy: write a LinkedIn post about">Copy</button></div><div class="say"><code>what should I film this week?</code><button type="button" data-copy="what should I film this week?" aria-label="Copy: what should I film this week?">Copy</button></div></div></details></div>
+        <div class="tiles" id="tiles"></div>
+        <label class="search"><input id="q" type="search" placeholder="Or search: carousel, schedule, video…" aria-label="Search the tools"></label>
+        <div id="results" class="cards" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <section id="v-how" class="view" hidden>
+      <h2>How it works</h2>
+<div class="how" aria-label="How to use it">
+    <div><b>Open it</b><p>Open the Claude app, click Code, and open your Social Media Factory folder.</p></div>
+    <div><b>Name the brand</b><p>Tell Claude which brand you're working on. If you switch brands, say so first. Claude asks when it isn't clear.</p></div>
+    <div><b>Say what you want</b><p>Copy a command from this playbook and paste it into Claude. Plain words work too: Claude picks the right tool.</p></div>
+    <div><b>Check before anything goes out</b><p>You review every post and picture on your own computer. Before anything is sent, Claude shows a preview and waits for your yes.</p></div>
+    <div><b>Not sure where to start?</b><p>Type <code>start</code>. Claude checks what's ready and asks what you want to make today.</p></div>
+  </div>
+      <p class="keynote">Copy a line into Claude. It asks for anything else it needs and walks you through the rest. Replace … with your own topic or file.</p>
+    </section>
+
+    <section id="v-station" class="view" hidden>
+      <nav class="pager"><button type="button" class="back" data-go="stages">‹ All stages</button><span class="pos" id="pos"></span></nav>
+      <div id="station"></div>
+      <nav class="pager bottom"><button type="button" id="prev" class="back"></button><button type="button" id="next" class="main"></button></nav>
+    </section>
+    <noscript><p class="empty">This playbook needs JavaScript turned on.</p></noscript>
+  </main>
+  <p class="sr-status" id="copy-status" role="status" aria-live="polite" aria-atomic="true"></p>
+
+  <footer>
+    <p>Ask Claude <code>what's ready</code> any time for the live answer on your own computer.</p>
+    <p class="newhere">Setting up, costs and help: <a href="start-here.html" target="_blank" rel="noopener">Start Here</a>.</p>
+  </footer>
+</div>
+
+<script>
+var STATIONS = [
+  { id: "setup", name: "Set up", about: "Get this computer ready and see what works. Once per computer, about ten minutes." },
+  { id: "onboard", name: "Set up your brand", about: "Teach the Social Media Factory who the brand is: what it does, who it's for, how it sounds, its offers, colors and rules. Everything else is built on this." },
+  { id: "decide", name: "Decide what to talk about", about: "Topics from the brand's own material. You approve topics before anything is written." },
+  { id: "write", name: "Write", about: "Posts, short video scripts and YouTube packages, checked against each platform's rules and the brand's own facts." },
+  { id: "clip", name: "Record and clip", about: "A recording becomes finished clips: transcript, your chosen moments, captions and a description for each." },
+  { id: "visuals", name: "Make visuals", about: "Carousels, cards and PDFs in the brand's colors. No account or photos needed." },
+  { id: "approve", name: "Approve", about: "One page on your computer with every post and picture. Approve, edit, turn down or ask for a remake." },
+  { id: "post", name: "Post", about: "Schedule approved posts, or save a ready-to-post folder and upload by hand. Always a preview first." },
+  { id: "results", name: "Check results", about: "Did it really go out, and how did it do. Keeps a permanent copy of the numbers." }
+];
+var VIDEO = { text: "the video tools, a second download.", say: ["set up the video tools"] };
+var CLIPS = { text: "the video tools and an ElevenLabs API key. Claude checks what's already set up.", say: ["set up the video tools", "walk me through ElevenLabs"] };
+var APIFY = { text: "an Apify API key.", say: ["walk me through Apify"] };
+var OPENAI = { text: "an OpenAI API key.", say: ["walk me through AI pictures"] };
+var METRICOOL = { text: "a Metricool API key (Advanced plan or higher).", say: ["walk me through Metricool"] };
+var F = [
+  { s: "setup", name: "Set up this computer", st: "ready", what: "A working Social Media Factory and a self-test that proves each piece by using it.", say: ["set this up", "check my setup", "is everything working"] },
+  { s: "setup", name: "See what's ready", st: "ready", what: "A plain list of what works now and the next step for anything that doesn't.", say: ["start", "what can you do", "what's ready"] },
+  { s: "onboard", name: "Set up or update your brand", st: "ready", what: "Five short steps; five answers are needed for the first post. Answer the optional questions (your stories, how people find you, who inspires you) any time later. Type your answers, or talk them with an ElevenLabs API key. Ends with your brand's settings, own words, colors, rules, and a list of testimonials and results.", say: ["onboard my brand", "set up my brand on a page", "make my brand better", "change my colors", "add a testimonial", "update my checklist"] },
+  { s: "decide", name: "Plan topics from the brand", st: "ready", what: "Approved topics, each pointing to where in the brand's material it came from, with a version for each social media site.", say: ["plan my week", "what should I post about", "give me topic ideas"] },
+  { s: "decide", name: "Talking points with web research", st: "ready", what: "Speaking notes for a talk or podcast; every number has a named source and a link.", say: ["talking points on …", "prep me for a podcast about …"] },
+  { s: "decide", name: "Research what's working", st: "key", what: "What works for people who post in your area, what people look for on YouTube, what people say on Reddit and X, and what Google shows for a question, with the follow-up questions people ask. Then a free \"what people are asking for\" report from what was found. The cost shows before every run.", say: ["what's working on YouTube for …", "study this creator: …", "what are people asking about …", "what does Google show for …"], next: APIFY },
+  { s: "decide", name: "Published studies", st: "ready", what: "Free, no key needed. Studies on a question, each with its link. A study backs up a point; it isn't a promise of results.", say: ["find studies on …"] },
+  { s: "decide", name: "Thinking journal", st: "ready", what: "Say \"save this\" and your words are kept exactly, with the date, for planning. Private entries stay out of posts.", say: ["save this", "keep this private"] },
+  { s: "decide", name: "Daily spark", st: "ready", what: "One fresh idea from your topics each day, with a source, and one question for you. Your answer is saved to your journal.", say: ["daily spark", "give me today's question"] },
+  { s: "write", name: "Write posts for each platform", st: "ready", what: "A batch of posts in the brand's voice, checked against platform rules, brand rules and facts.", say: ["write posts about …", "write this week's posts", "write a LinkedIn post about …"] },
+  { s: "write", name: "Short video scripts", st: "ready", what: "Scripts with a matching text, visual and spoken hook, a script to read from while recording, and a list to film from.", say: ["write me ten short video scripts", "scripts from this podcast's transcript", "audit my last batch"] },
+  { s: "write", name: "Package a YouTube video", st: "ready", what: "Title options, thumbnail, hook, structure, description with chapters, an optional slide deck and a script in your own words to read from while recording.", say: ["package a YouTube video about …", "give me titles for …", "make a thumbnail", "build a slide deck"] },
+  { s: "clip", name: "Turn a recording into clips", st: "setup", what: "A transcript with who said what, the moments you choose, a first edit and a finished edit.", say: ["clip this podcast", "pull shorts from this recording", "fine cut these"], next: CLIPS },
+  { s: "clip", name: "Facts from one video", st: "setup", what: "Free. The facts, numbers and lessons inside one video, from a link or a file on your computer.", say: ["pull the facts out of this video"], next: VIDEO },
+  { s: "clip", name: "Captioned versions and descriptions", st: "setup", what: "Several looks for each clip with on-screen text and word-by-word captions, plus a description.", say: ["add captions", "make versions for my other accounts", "write the descriptions"], next: VIDEO },
+  { s: "clip", name: "Two cameras, cut automatically", st: "setup", what: "One edit that cuts to whoever is speaking, and clips from it.", say: ["I filmed this on two cameras", "sync these two files"], next: VIDEO },
+  { s: "clip", name: "Narrated film from your footage", st: "setup", what: "Every shot matched to a line of narration, with optional background music and a credits list. Optional: an ElevenLabs API key, only for a voice or music made to order.", say: ["make a video ad from my footage", "make a film about …", "cut these clips to a voiceover", "turn my brand story into a film"], next: VIDEO },
+  { s: "clip", name: "Motion titles in your colors", st: "setup", what: "Opening titles, on-screen words and an end card in your colors, fonts and logo.", say: ["add titles to my film", "put the words on screen", "make an opening title and an end card"], next: VIDEO },
+  { s: "visuals", name: "Carousels and cards", st: "ready", what: "Carousels (swipe-through posts), stat cards, before-and-after, headline and quote cards, plus LinkedIn PDFs. Your own photos work too. For a free stock photo, Claude gives you a search link, you download one, and Claude adds it.", say: ["make a carousel for this", "make a stat card", "make visuals for these posts", "make a LinkedIn PDF", "use my own photo in this post's picture", "help me find a free stock photo for this post"] },
+  { s: "visuals", name: "AI pictures", st: "key", what: "One picture made to order. An estimated cost shows and you say yes before each one.", say: ["make a picture of …", "generate a photo for this post"], next: OPENAI },
+  { s: "approve", name: "Review and approve", st: "ready", what: "A page on your computer with every post and picture. Approve, edit, turn down or ask for a remake. \"Must fix\": edit the post before you can approve it. \"Unverified\": check the fact, then tick that you checked it before approving. Any change to the words, pictures or first comment cancels the approval. This step doesn't publish anything.", say: ["let me review", "show me the posts", "remake the ones I flagged"] },
+  { s: "post", name: "Ready-to-post folder", st: "ready", what: "A dated folder with each approved post's words and pictures in posting order, plus a schedule sheet. You upload them yourself.", say: ["save them so I can post by hand", "make me a ready-to-post folder"] },
+  { s: "post", name: "Schedule through Metricool", st: "key", what: "Claude first shows a preview that sends nothing, then schedules only after your yes. Start by scheduling 2 posts, and check each one the day after it goes live.", say: ["schedule the approved ones", "link my accounts"], next: METRICOOL },
+  { s: "post", name: "One short video a day", st: "key", what: "Finished videos planned one per day per account, after what's already booked. Preview and yes first.", say: ["I have new shorts to schedule", "one short a day"], next: METRICOOL },
+  { s: "post", name: "Test on TikTok, promote the winner", st: "key", what: "Advanced, off by default. Versions go to TikTok first; the best one goes to your other accounts after your yes.", say: ["turn on test and promote"], next: METRICOOL },
+  { s: "results", name: "Did my posts go out, and how did they do", st: "key", what: "Posts the networks refused and why, your numbers, and the three least viewed beside the three most viewed. A copy of the numbers is kept on your computer.", say: ["did my posts go out", "how did last week do", "what's working"], next: METRICOOL },
+  { s: "results", name: "Results for posts you put up by hand", st: "ready", what: "For posts from your ready-to-post folder that you put up yourself: give the links and numbers, and they count in your results, marked as typed in. Exact numbers only (1,234, not 1.2K). Nothing is estimated.", say: ["I posted these by hand", "here are my numbers", "make me a sheet to fill in my numbers"] }
+];
+var TABV = ["week", "stages", "how"];
+function menu(open) { var t = document.getElementById("tabs"), b = document.getElementById("menu-btn"); t.classList.toggle("open", open); b.setAttribute("aria-expanded", open ? "true" : "false"); b.querySelector(".mlabel").textContent = open ? "Close" : "Menu"; }
+var LABEL = { ready: "Ready", setup: "Needs setup", key: "Needs an API key", soon: "In development" };
+var query = "";
+function status(t) { var el = document.getElementById("copy-status"); el.textContent = ""; setTimeout(function () { el.textContent = t; }, 50); }
+function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+function card(f) {
+  return '<article class="card"><div class="card-top"><h3>' + esc(f.name) + '</h3><span class="chip ' + f.st + '">' + LABEL[f.st] + "</span></div>" +
+    '<p class="what">' + esc(f.what) + "</p>" +
+    (f.say.length ? '<div class="says">' + f.say.map(function (s) {
+      return f.st === "soon" ? '<div class="say later"><code>' + esc(s) + "</code><span>not available yet</span></div>"
+        : '<div class="say"><code>' + esc(s) + '</code><button type="button" data-copy="' + esc(s) + '" aria-label="Copy: ' + esc(s) + '">Copy</button></div>';
+    }).join("") + "</div>" : "") +
+    (f.next ? '<div class="next"><p><b>It needs:</b> ' + esc(f.next.text) + "</p>" + f.next.say.map(function (s) { return '<div class="say"><code>' + esc(s) +
+      '</code><button type="button" data-copy="' + esc(s) + '" aria-label="Copy: ' + esc(s) + '">Copy</button></div>'; }).join("") + "</div>" : "") +
+    "</article>";
+}
+function summary(id) {
+  var list = F.filter(function (f) { return f.s === id; }), c = {};
+  list.forEach(function (f) { c[f.st] = (c[f.st] || 0) + 1; });
+  return ["ready", "setup", "key", "soon"].filter(function (k) { return c[k]; }).map(function (k) { return c[k] + " " + LABEL[k].charAt(0).toLowerCase() + LABEL[k].slice(1); }).join(" · ");
+}
+function tiles() {
+  document.getElementById("tiles").innerHTML =
+    STATIONS.map(function (st, i) {
+      return '<button type="button" class="tile" data-go="' + st.id + '"><span class="no">' + String(i + 1).padStart(2, "0") + "</span><b>" + esc(st.name) +
+        '</b><span class="sum">' + esc(summary(st.id)) + "</span></button>";
+    }).join("");
+}
+function results() {
+  var box = document.getElementById("results");
+  if (!query) { box.innerHTML = ""; return; }
+  var list = F.filter(function (f) { return (f.name + " " + f.what + " " + f.say.join(" ")).toLowerCase().indexOf(query) >= 0; });
+  box.innerHTML = list.length ? list.map(card).join("") : '<p class="empty">Nothing matches. Try another word, or pick a stage.</p>';
+}
+function show(view, push) {
+  var at = STATIONS.map(function (x) { return x.id; }).indexOf(view);
+  if (TABV.indexOf(view) < 0 && at < 0) view = "week";
+  TABV.forEach(function (v) { document.getElementById("v-" + v).hidden = view !== v; });
+  var cur = at >= 0 ? "stages" : view;
+  document.querySelectorAll("#tabs [data-go]").forEach(function (b) { if (b.dataset.go === cur) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
+  menu(false);
+  document.getElementById("v-station").hidden = at < 0;
+  if (at >= 0) {
+    var st = STATIONS[at];
+    document.getElementById("pos").textContent = "Stage " + (at + 1) + " of " + STATIONS.length;
+    document.getElementById("station").innerHTML = '<div class="st-head"><h2>' + esc(st.name) + "</h2><p>" + esc(st.about) + '</p></div><div class="cards">' +
+      F.filter(function (f) { return f.s === st.id; }).map(card).join("") + "</div>";
+    var prev = document.getElementById("prev"), next = document.getElementById("next");
+    prev.textContent = at ? "‹ " + STATIONS[at - 1].name : "‹ All stages"; prev.dataset.go = at ? STATIONS[at - 1].id : "stages";
+    next.textContent = at < STATIONS.length - 1 ? STATIONS[at + 1].name + " ›" : "Back to all stages"; next.dataset.go = at < STATIONS.length - 1 ? STATIONS[at + 1].id : "stages";
+  }
+  try { if (location.hash.slice(1) !== view) history[push ? "pushState" : "replaceState"](null, "", "#" + view); } catch (e) {}
+  window.scrollTo(0, 0);
+}
+document.addEventListener("click", function (e) {
+  var go = e.target.closest("[data-go]");
+  if (e.target.closest("#menu-btn")) { menu(!document.getElementById("tabs").classList.contains("open")); return; }
+  if (go) { var fromTab = !!go.closest("#tabs"), wasMenu = document.getElementById("tabs").classList.contains("open"); show(go.dataset.go, true); if (!fromTab || wasMenu) { var h = document.querySelector(".view:not([hidden]) h2"); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } } return; }
+  var b = e.target.closest("button[data-copy]"); if (!b) return;
+  var text = b.dataset.copy, done = function () { b.textContent = "Copied"; status("Copied: " + text); setTimeout(function () { b.textContent = "Copy"; }, 1500); };
+  var fallback = function () { var code = b.parentNode.querySelector("code"); var r = document.createRange(); r.selectNodeContents(code); var s = getSelection(); s.removeAllRanges(); s.addRange(r); b.textContent = "Selected"; status("Text selected. Copy it (Ctrl+C on Windows, ⌘C on a Mac, or tap Copy on a phone), then paste it into Claude."); setTimeout(function () { b.textContent = "Copy"; }, 2500); };
+  try { navigator.clipboard.writeText(text).then(done, fallback); } catch (err) { fallback(); }
+});
+document.getElementById("q").addEventListener("input", function (e) { query = e.target.value.trim().toLowerCase(); results(); });
+tiles();
+show(location.hash.slice(1) || "week");
+window.addEventListener("hashchange", function () { show(location.hash.slice(1) || "week"); var h = document.querySelector(".view:not([hidden]) h2"); if (h && !document.activeElement.offsetParent) { h.tabIndex = -1; h.focus({ preventScroll: true }); } });
+window.addEventListener("popstate", function () { show(location.hash.slice(1) || "week"); });
+document.addEventListener("keydown", function (e) { if (e.key === "Escape" && document.getElementById("tabs").classList.contains("open")) { menu(false); document.getElementById("menu-btn").focus(); } });
+</script>
+</html>
