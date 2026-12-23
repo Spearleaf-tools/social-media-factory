@@ -38,9 +38,12 @@ recorded at the moment they are known. They are never worked out afterwards from
 TEXT GOES ON LAST. Flip, crop, zoom, colour and pace are applied to the picture first and the
 text is laid over the result, so no dial can stretch, flip or tint a word.
 
-A CLIP ON HOLD. It always carries the brand's disclaimer for its whole length; there is no dial
-for that and no way to build the overlays without it (overlays.compose). A finished file only
-gets its real name after the disclaimer has been found in its pixels. Until the person named in
+A CLIP ON HOLD. By default it carries the brand's disclaimer for its whole length; no recipe dial
+changes that and the overlays cannot be built without it (overlays.compose). A finished file only
+gets its real name after the disclaimer has been found in its pixels. The ONE way to a clean
+picture is the brand's own setting `compliance.disclaimer_on_screen: false`: then the disclaimer
+moves to the words under the video, which must open with it (describe.py checks that, and
+deliver.py will not hand over the video without such words). Until the person named in
 the brand's settings has signed the clip off, it can only be made as a PREVIEW: stamped, in its
 own folder, under a name that is not the delivery name.
 
@@ -235,6 +238,31 @@ def piece_joins(clip):
         elapsed += end - start
         joins.append(round(elapsed, 3))
     return joins
+
+
+def disclaimer_place(clip):
+    """Where a planned clip's disclaimer goes: gate.ON_SCREEN, gate.IN_WORDS, or "" when it needs
+    none. A plan made before the setting existed has no answer written, and that means on screen."""
+    if not clip.get("needs_disclaimer"):
+        return ""
+    return gate.IN_WORDS if clip.get("disclaimer_where") == gate.IN_WORDS else gate.ON_SCREEN
+
+
+def place_for_brand(brand):
+    """Where the brand's settings put a HOLD clip's disclaimer TODAY. The check and delivery compare
+    a plan with this, so a setting changed after planning cannot slip a file through."""
+    return gate.ON_SCREEN if gate.GateRules.for_brand(brand).disclaimer_on_screen else gate.IN_WORDS
+
+
+def once(make):
+    """A value worked out the first time it is asked for, and kept."""
+    kept = []
+
+    def get():
+        if not kept:
+            kept.append(make())
+        return kept[0]
+    return get
 
 
 def planned_length(clip):
@@ -501,7 +529,8 @@ def plan_variants(brand, recording, clip_ids=None, n=3, seed="", no_text_in_foot
             refused.append({"id": cid, "why": "it is on HOLD and %s has no disclaimer written, so it cannot be shown. "
                                               "Add the disclaimer in the brand's settings" % brand.name})
             continue
-        if status == gate.HOLD:
+        where = "" if status != gate.HOLD else (gate.ON_SCREEN if rules.disclaimer_on_screen else gate.IN_WORDS)
+        if where == gate.ON_SCREEN:
             try:
                 overlays.disclaimer_band(look, disclaimer)          # too long to read on a phone: say so now, not mid-render
             except ImportError:
@@ -514,6 +543,10 @@ def plan_variants(brand, recording, clip_ids=None, n=3, seed="", no_text_in_foot
         words, kept_out = clip_words(clip, transcript, offset, policy)
         printed, left_out, caption_note = overlays.printable_words(words)
         notes = list(gate_reasons)
+        if where == gate.IN_WORDS:
+            notes.append("%s's settings keep the disclaimer off the picture, so nothing is drawn over this clip. The "
+                         "words under it must START with the disclaimer, word for word, or it is not delivered."
+                         % brand.name)
         if not transcript.word_level:
             notes.append("This recording's transcript has sentence times only, so the versions have no captions and "
                          "nothing is trimmed.")
@@ -543,7 +576,8 @@ def plan_variants(brand, recording, clip_ids=None, n=3, seed="", no_text_in_foot
         entry = {"id": cid, "source": {"file": locate(brand, source), "cut": kind,
                                        "duration": float(clip.get("actual_duration") or length), "shape": shape},
                  "report_entry": clip, "gate": status, "needs_disclaimer": status == gate.HOLD,
-                 "disclaimer": disclaimer if status == gate.HOLD else "", "sign_off_by": sign_off_by,
+                 "disclaimer": disclaimer if status == gate.HOLD else "", "disclaimer_where": where,
+                 "sign_off_by": sign_off_by,
                  "signed_off": signed, "may_be_delivered": status != gate.HOLD or bool(signed),
                  "on_screen_text": "" if text_note else " ".join(str(clip.get("on_screen_text") or "").split()),
                  "lower_third": " ".join(str(clip.get("lower_third") or "").split()),
@@ -557,6 +591,10 @@ def plan_variants(brand, recording, clip_ids=None, n=3, seed="", no_text_in_foot
             body = {"recipe": recipe, "source": entry["source"], "gate": status, "disclaimer": entry["disclaimer"],
                     "on_screen_text": entry["on_screen_text"], "lower_third": entry["lower_third"],
                     "framing": {k: framing.get(k) for k in ("found", "x", "y", "h")}, "pieces": clip.get("pieces")}
+            if where == gate.IN_WORDS:
+                # Changing the setting changes what the file holds, so it changes the fingerprint and
+                # the file is made again. Left out otherwise, so every plan made before stays as it was.
+                body["disclaimer_where"] = where
             sealed = json.dumps(body, sort_keys=True, ensure_ascii=False).encode("utf-8")
             entry["versions"].append({
                 "version": version, "recipe": recipe, "fingerprint": hashlib.sha256(sealed).hexdigest()[:16],
@@ -812,10 +850,14 @@ def _render_one(brand, ff, clip, v, source, shape, length, fps, printed, left_ou
     tail = recipe["trim_seconds"] if recipe["trim"] == "tail" else 0.0
     kept = max(0.5, length - head - tail)
     length_out = kept / recipe["speed"]
+    where = disclaimer_place(clip)
+    on_screen = where == gate.ON_SCREEN
     entry = {"clip": clip["id"], "version": v["version"], "preview": as_preview, "file": locate(brand, final),
              "status": "failed", "made_at": time.strftime("%Y-%m-%d %H:%M:%S"), "fingerprint": v["fingerprint"],
              "source": clip["source"]["file"], "recipe": recipe, "gate": clip["gate"], "signed_off": signed,
              "disclaimer": {"required": bool(clip["needs_disclaimer"]), "present": False, "text": clip["disclaimer"]}}
+    if where == gate.IN_WORDS:
+        entry["disclaimer"]["where"] = gate.IN_WORDS                # "present" stays False: it is not in the picture
     scratch = tempfile.mkdtemp(prefix="smf-version-")
     working = os.path.splitext(final)[0] + ".working.mp4"
     try:
@@ -825,13 +867,13 @@ def _render_one(brand, ff, clip, v, source, shape, length, fps, printed, left_ou
                  if head < j < length - tail]
         crop = crop_for(shape, recipe["format"], clip["framing"], recipe["zoom"])
         ov = overlays.compose(look, recipe["format"], scratch, on_screen_text=clip["on_screen_text"],
-                              lower_third=clip["lower_third"], disclaimer=clip["disclaimer"],
-                              need_disclaimer=bool(clip["needs_disclaimer"]),
+                              lower_third=clip["lower_third"], disclaimer=clip["disclaimer"] if on_screen else "",
+                              need_disclaimer=on_screen,
                               preview_for=(clip.get("sign_off_by") or "") if as_preview else None,
                               lines=lines, duration=length_out, joins=joins, face=crop["face"])
         bed = resolve_bed(brand, recipe)
         job = {"recipe": recipe, "crop": crop, "overlays": ov, "fps": fps, "head": head, "tail": tail, "kept": kept,
-               "length_out": length_out, "need_disclaimer": bool(clip["needs_disclaimer"]), "preview": as_preview,
+               "length_out": length_out, "need_disclaimer": on_screen, "preview": as_preview,
                "bed": bed}
         os.makedirs(os.path.dirname(final), exist_ok=True)
         run(build_command(ff, source, working, job), "make %s of clip %s" % (v["version"], clip["id"]))
@@ -842,7 +884,7 @@ def _render_one(brand, ff, clip, v, source, shape, length, fps, printed, left_ou
             raise VideoError("the finished file is not an upright video with sound")
         if abs(actual - length_out) > 0.5:
             raise VideoError("the finished file is %s long and should be %s" % (fmt_ts(actual), fmt_ts(length_out)))
-        if clip["needs_disclaimer"]:
+        if on_screen:
             looked, problems = disclaimer_in_pixels(working, ov.disclaimer, actual, made)
             entry["disclaimer"].update(ov.disclaimer, frames_checked=looked)
             if not looked:

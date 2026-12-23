@@ -977,6 +977,191 @@ class TestDelivery(VariantCase):
         self.assertEqual(len([n for n in os.listdir(os.path.join(outside, REC)) if n.endswith(".mp4")]), 2)
 
 
+class TestTheDisclaimerKeptOffThePicture(VariantCase):
+    """`compliance.disclaimer_on_screen: false`: a HOLD clip stays clean, still held, still signed
+    off, and the words under it must OPEN with the disclaimer or the video is not handed over."""
+
+    def setUp(self):
+        super().setUp()
+        self.scratch = tempfile.mkdtemp(prefix="off-picture ", dir=self.tmp.name)
+
+    def keep_it_off(self):
+        self.clinic = brands.update("stride-physio", {"compliance": {"disclaimer_on_screen": False}})
+        return self.clinic
+
+    def hold(self, manifest):
+        return next(c for c in manifest["clips"] if c["id"] == "B1")
+
+    def compose_kwargs(self, manifest, signed="Tomas Okafor, 14 September 2026"):
+        """What a render hands to the overlays for the HOLD clip, stopped right there."""
+        seen = {}
+
+        def stop(*args, **kw):
+            seen.update(kw)
+            raise VideoError("stopped by the test")
+        clip = self.hold(manifest)
+        v = clip["versions"][0]
+        final = self.clinic.path(*v["output"].split("/"))
+        with mock.patch.object(O, "compose", side_effect=stop):
+            entry = V._render_one(self.clinic, "ffmpeg", clip, v, "in.mp4", {"width": 1280, "height": 720}, 8.0, 25.0,
+                                  [], 0, O.look_for(self.clinic), final, False, signed, False)
+        return seen, entry
+
+    def test_without_the_setting_nothing_changes_for_any_brand(self):
+        default = self.plan(self.clinic, n=2)
+        self.assertEqual((self.hold(default)["disclaimer_where"], V.disclaimer_place(self.hold(default))), ("screen", "screen"))
+        self.assertEqual((default["clips"][0]["disclaimer_where"], V.disclaimer_place(default["clips"][0])), ("", ""))
+        self.assertTrue(V.gate.GateRules.for_brand(self.clinic).disclaimer_on_screen)
+        self.clinic = brands.update("stride-physio", {"compliance": {"disclaimer_on_screen": True}})
+        said_true = self.plan(self.clinic, n=2)
+        self.assertEqual([v["fingerprint"] for c in said_true["clips"] for v in c["versions"]],
+                         [v["fingerprint"] for c in default["clips"] for v in c["versions"]])    # files already made stay made
+        kw, entry = self.compose_kwargs(said_true)
+        self.assertEqual((kw["need_disclaimer"], kw["disclaimer"]), (True, DISCLAIMER))
+        self.assertNotIn("where", entry["disclaimer"])
+        old = dict(self.hold(default))
+        old.pop("disclaimer_where")                                   # a plan made before the setting existed
+        self.assertEqual(V.disclaimer_place(old), "screen")
+
+    def test_only_a_plain_false_moves_it_and_the_brand_check_refuses_anything_else(self):
+        for bad in ("false", "no", 0):
+            with self.assertRaises(BrandError) as cm:
+                brands.update("stride-physio", {"compliance": {"disclaimer_on_screen": bad}})
+            self.assertIn("true or false", str(cm.exception))
+        self.assertTrue(V.gate.GateRules.for_brand(self.clinic).disclaimer_on_screen)
+        self.assertFalse(V.gate.GateRules.for_brand(self.keep_it_off()).disclaimer_on_screen)
+
+    def test_with_it_off_the_clip_is_still_held_but_nothing_is_drawn_on_it(self):
+        on = self.plan(self.clinic, n=2)
+        off = self.plan(self.keep_it_off(), n=2)
+        hold = self.hold(off)
+        self.assertEqual((hold["gate"], hold["needs_disclaimer"], hold["disclaimer"], hold["disclaimer_where"],
+                          hold["may_be_delivered"]), ("HOLD", True, DISCLAIMER, "words", False))
+        self.assertTrue(any("must START with the disclaimer" in n for n in hold["notes"]))
+        self.assertNotEqual([v["fingerprint"] for v in hold["versions"]],
+                            [v["fingerprint"] for v in self.hold(on)["versions"]])   # switching it makes the files again
+        self.assertEqual([v["fingerprint"] for v in off["clips"][0]["versions"]],
+                         [v["fingerprint"] for v in on["clips"][0]["versions"]])     # a cleared clip is untouched
+        kw, entry = self.compose_kwargs(off)
+        self.assertEqual((kw["need_disclaimer"], kw["disclaimer"]), (False, ""))
+        self.assertEqual(entry["disclaimer"], {"required": True, "present": False, "text": DISCLAIMER, "where": "words"})
+        self.assertEqual(V._may_render(hold, "", preview=False)[0], "wait")      # still needs its sign-off
+        self.assertEqual(V._may_render(hold, "", preview=True)[0], "preview")
+
+    def test_its_words_must_start_with_the_disclaimer(self):
+        self.keep_it_off()
+        self.plan(self.clinic, n=2)
+        body = "When loading alone is not enough, shockwave is something to ask about."
+
+        def verdict(text, platform="tiktok"):
+            D.save_store(self.clinic, REC, [{"clip": "B1", "version": "v1", "platform": platform, "text": text}])
+            return next(r for r in D.check_descriptions(self.clinic, REC)["descriptions"] if r["clip"] == "B1")
+        last = verdict(body + "\n\n" + DISCLAIMER)
+        self.assertEqual(last["sourcing"], "blocked")
+        self.assertTrue(any("must START with it" in p for p in last["problems"]))
+        self.assertEqual(verdict(DISCLAIMER + "\n\n" + body)["problems"], [])
+        self.assertEqual(verdict("general education NOT personal medical advice " + body)["problems"], [])   # spacing and case aside
+        self.assertEqual(verdict("Ask about shockwave\n" + DISCLAIMER + "\n\n" + body, "youtube")["problems"], [])
+        self.assertEqual(verdict(body)["sourcing"], "blocked")                    # and it must be there at all
+        self.assertIn("START every description with it", D.build_contract(self.clinic, REC, "B1").markdown)
+        self.assertTrue(D.opens_with("  " + DISCLAIMER.upper() + "!", DISCLAIMER))
+        self.assertFalse(D.opens_with("x", ""))
+        self.assertFalse(D.opens_with("Results varying by patient.", "Results vary."))     # whole words only
+        self.assertTrue(D.opens_with("Results vary. Ask us.", "Results vary."))
+        with mock.patch.object(D, "_posts_to", return_value={"youtube", "tiktok"}):
+            one_for_all = verdict(DISCLAIMER + "\n\n" + body, platform="")
+        self.assertEqual(one_for_all["sourcing"], "blocked")                     # YouTube would read line 1 as the title
+        self.assertTrue(any("for each platform by name" in p for p in one_for_all["problems"]))
+        with mock.patch.object(D, "_posts_to", return_value={"tiktok"}):
+            self.assertEqual(verdict(DISCLAIMER + "\n\n" + body, platform="")["problems"], [])
+
+    def test_with_it_on_the_words_may_carry_it_anywhere_as_before(self):
+        self.plan(self.clinic, n=2)
+        D.save_store(self.clinic, REC, [{"clip": "B1", "version": "v1", "platform": "tiktok",
+                                         "text": "When loading alone is not enough, shockwave is something to ask about.\n\n" + DISCLAIMER}])
+        self.assertEqual(D.check_descriptions(self.clinic, REC)["descriptions"][0]["problems"], [])
+        self.assertNotIn("START every description", D.build_contract(self.clinic, REC, "B1").markdown)
+
+    def test_the_video_is_not_handed_over_until_words_that_open_with_it_are_ready(self):
+        self.keep_it_off()
+        m = self.plan(self.clinic, n=1)
+        self.sign_off(self.clinic)
+        made_clean = {"required": True, "present": False, "text": DISCLAIMER, "where": "words"}
+        TestDelivery.pretend_made(self, self.clinic, m, band=made_clean)
+        record = DL.deliver(self.clinic, REC, clip_ids=["B1"])
+        self.assertEqual(record["videos"], [])
+        self.assertIn("none are ready", record["refused"][0]["why"])
+        D.save_store(self.clinic, REC, [{"clip": "B1", "version": "v1", "platform": "tiktok",
+                                         "text": "Shockwave is something to ask about.\n\n" + DISCLAIMER}])
+        self.assertEqual(DL.deliver(self.clinic, REC, clip_ids=["B1"])["videos"], [])   # carried, but not first: blocked
+        D.save_store(self.clinic, REC, [{"clip": "B1", "version": "v1", "platform": "tiktok",
+                                         "text": DISCLAIMER + "\n\nWhen loading alone is not enough, shockwave is something to ask about."}])
+        record = DL.deliver(self.clinic, REC, clip_ids=["B1"])
+        self.assertEqual([(v["clip"], v["outcome"], v["disclaimer_on_screen"], v["disclaimer_in_words"]) for v in record["videos"]],
+                         [("B1", "delivered", False, True)])
+        self.assertEqual([w["outcome"] for w in record["words"]], ["delivered"])
+
+    def test_old_words_already_in_the_inbox_keep_the_clean_video_out(self):
+        self.keep_it_off()
+        m = self.plan(self.clinic, n=1)
+        self.sign_off(self.clinic)
+        TestDelivery.pretend_made(self, self.clinic, m, band={"required": True, "present": False, "text": DISCLAIMER,
+                                                              "where": "words"})
+        D.save_store(self.clinic, REC, [{"clip": "B1", "version": "v1", "platform": "tiktok",
+                                         "text": DISCLAIMER + "\n\nWhen loading alone is not enough, shockwave is something to ask about."}])
+        inbox = DL.inbox_for(self.clinic, REC)
+        os.makedirs(inbox, exist_ok=True)
+        old = Path(inbox, "B1-when-loading-is-not-enough__v1.txt")
+        old.write_text("Shockwave fixes the knee. Book now.", encoding="utf-8")   # words from before, without it
+        record = DL.deliver(self.clinic, REC, clip_ids=["B1"])
+        self.assertEqual(record["videos"], [])
+        self.assertIn("B1-when-loading-is-not-enough__v1.txt", record["refused"][0]["why"])
+        self.assertFalse(Path(inbox, "B1-when-loading-is-not-enough__v1.mp4").exists())
+        old.unlink()
+        posts_to = [{"platform": "tiktok", "identity": "x"}, {"platform": "instagram", "identity": "x"},
+                    {"platform": "youtube", "identity": "x"}]
+        for name, text in (("B1-when-loading-is-not-enough__v1.instagram.md", "Shockwave fixes the knee."),   # posting reads .md too
+                           ("B1-when-loading-is-not-enough.instagram.txt", "Shockwave fixes the knee."),     # and the clip's own words
+                           ("B1-when-loading-is-not-enough__v1.txt", DISCLAIMER + "\n\nBook now.")):        # YouTube: line 1 is the title
+            Path(inbox, name).write_text(text, encoding="utf-8")
+            with mock.patch.object(brands.Brand, "targets", return_value=posts_to):
+                record = DL.deliver(self.clinic, REC, clip_ids=["B1"])
+            self.assertEqual(record["videos"], [], name)
+            self.assertIn(name, record["refused"][0]["why"])
+            Path(inbox, name).unlink()
+        Path(inbox, "B1-when-loading-is-not-enough__v1.youtube.txt").write_text(
+            "Shockwave, explained\n" + DISCLAIMER, encoding="utf-8")                          # right for YouTube
+        with mock.patch.object(brands.Brand, "targets", return_value=posts_to):
+            self.assertEqual([v["outcome"] for v in DL.deliver(self.clinic, REC, clip_ids=["B1"])["videos"]], ["delivered"])
+
+    def test_a_setting_changed_after_planning_needs_a_new_plan(self):
+        self.keep_it_off()
+        m = self.plan(self.clinic, n=1)
+        self.sign_off(self.clinic)
+        TestDelivery.pretend_made(self, self.clinic, m, band={"required": True, "present": False, "text": DISCLAIMER,
+                                                              "where": "words"})
+        D.save_store(self.clinic, REC, [{"clip": "B1", "version": "v1", "platform": "tiktok",
+                                         "text": DISCLAIMER + "\n\nWhen loading alone is not enough, shockwave is something to ask about."}])
+        self.clinic = brands.update("stride-physio", {"compliance": {"disclaimer_on_screen": True}})   # changed, not planned again
+        record = DL.deliver(self.clinic, REC, clip_ids=["B1"], watched_by=TOMAS)
+        self.assertEqual(record["videos"], [])
+        self.assertIn("have changed since this clip was planned", record["refused"][0]["why"])
+
+    def test_a_file_made_the_other_way_is_never_handed_over(self):
+        m = self.plan(self.clinic, n=1)                                   # the plan says: on screen
+        self.sign_off(self.clinic)
+        TestDelivery.pretend_made(self, self.clinic, m, band={"required": True, "present": False, "text": DISCLAIMER,
+                                                              "where": "words"})
+        record = DL.deliver(self.clinic, REC, clip_ids=["B1"], watched_by=TOMAS)
+        self.assertEqual(record["videos"], [])
+        self.assertIn("Plan and make it again", record["refused"][0]["why"])
+        m = self.plan(self.keep_it_off(), n=1)                           # the plan says: in the words
+        TestDelivery.pretend_made(self, self.clinic, m, band={"required": True, "present": True, "text": DISCLAIMER})
+        record = DL.deliver(self.clinic, REC, clip_ids=["B1"], watched_by=TOMAS)
+        self.assertEqual(record["videos"], [])
+        self.assertIn("Plan and make it again", record["refused"][0]["why"])
+
+
 class TestTheVerbs(VariantCase):
     def run_verb(self, fn, *args):
         with mock.patch("builtins.print") as out:
@@ -1128,6 +1313,35 @@ class TestWithRealVideo(RealClipsCase):
                          ["A1-knee-pain-starts-at-the-hip__v1.mp4", "B1-when-loading-is-not-enough__v1.mp4"])
         self.assertEqual(VF.verify(self.clinic, REC, hear=lambda p: [])["failed"], ["A1 v1", "B1 v1"])
         self.assertEqual(VF.passed(self.clinic, REC), {})
+
+    def test_with_the_disclaimer_kept_off_the_picture_the_held_clip_is_made_clean(self):
+        self.plan(self.clinic, n=1)
+        self.sign_off(self.clinic)
+        V.render_variants(self.clinic, REC, clip_ids=["B1"])
+        banded = next(e for e in V.load_log(self.clinic, REC) if e["clip"] == "B1")
+        self.assertTrue(banded["disclaimer"]["present"])
+
+        self.clinic = brands.update("stride-physio", {"compliance": {"disclaimer_on_screen": False}})
+        self.plan(self.clinic, n=1)
+        made = V.render_variants(self.clinic, REC, clip_ids=["B1"])          # the setting changed the plan, so it is made again
+        self.assertEqual(made["made"], ["Output/video/%s/variants/B1-when-loading-is-not-enough__v1.mp4" % REC])
+        clean = next(e for e in V.load_log(self.clinic, REC) if e["clip"] == "B1")
+        self.assertEqual((clean["status"], clean["disclaimer"]["where"], clean["disclaimer"]["present"]), ("ok", "words", False))
+        path = self.clinic.path(*clean["file"].split("/"))
+        for share in (0.05, 0.5, 0.95):
+            frame = V.grab_frame(path, clean["duration"] * share)
+            self.assertFalse(O.band_present(frame, banded["disclaimer"])[0])
+
+        heard = lambda p: [(w["start"], w["end"], w["word"]) for w in V.clip_words(  # noqa: E731
+            self.clinic_clips[1 if "B1" in p else 0], self.t_clinic, 0.0)[0]]
+        checked = VF.verify(self.clinic, REC, hear=heard)
+        row = next(r for r in checked["versions"] if r["clip"] == "B1")
+        self.assertEqual((row["pass"], row["checks"]["disclaimer"]), (True, {"where": "the words under the video", "frames": 0}))
+        self.assertEqual(DL.deliver(self.clinic, REC, clip_ids=["B1"])["videos"], [])       # no words yet
+        D.save_store(self.clinic, REC, [{"clip": "B1", "version": "v1", "platform": "tiktok",
+                                         "text": DISCLAIMER + "\n\nWhen loading alone is not enough, shockwave is something to ask about."}])
+        record = DL.deliver(self.clinic, REC, clip_ids=["B1"])
+        self.assertEqual([(v["outcome"], v["disclaimer_in_words"]) for v in record["videos"]], [("delivered", True)])
 
     def test_finished_files_are_left_alone_unless_asked_and_a_changed_plan_is_made_again(self):
         self.plan(clip_ids=["B1"], n=1)

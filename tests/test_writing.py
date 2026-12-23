@@ -1466,11 +1466,12 @@ class TestInfluences(WritingCase):
         super().setUp()
         self.brand.data["influences"] = [{"name": "Rick Rubin", "why": "how he strips things back"}, "Naval Ravikant"]
 
-    def test_planning_shows_them_as_reference_for_structure_only(self):
+    def test_planning_shows_them_as_topic_areas_and_structure_never_words(self):
         self.assertEqual([i["name"] for i in topics.influences(self.brand)], ["Rick Rubin", "Naval Ravikant"])
         page = topics.planning_brief(self.brand)
         self.assertIn("Rick Rubin", page)
-        self.assertIn("structure and format only", page)
+        self.assertIn("subject areas", page)
+        self.assertIn("never their words", page)
 
     def test_the_writer_is_told_never_to_copy_them(self):
         c = contract.build_contract(self.brand, "person", "linkedin", self.approved(), "three-tips", "reach")
@@ -1487,7 +1488,40 @@ class TestInfluences(WritingCase):
     def test_a_brand_with_none_is_unchanged(self):
         self.brand.data.pop("influences")
         self.assertEqual(topics.influences(self.brand), [])
-        self.assertNotIn("structure and format only", topics.planning_brief(self.brand))
+        self.assertNotIn("Who inspires them", topics.planning_brief(self.brand))
+
+    def test_an_influence_can_inspire_a_topic_but_never_be_its_source(self):
+        found = topics.resolve_source_ref(self.brand, "influence:Rick Rubin")
+        self.assertFalse(found["ok"])
+        self.assertIn("never the source", found["detail"])
+        sourced_elsewhere = self.approved(inspired_by=["Rick Rubin"])          # an audience question, not their view
+        problems, _w = topics.check_topics(self.brand, [sourced_elsewhere])
+        self.assertTrue(any("own view" in p and "journal" in p for p in problems))
+        journal.add(self.brand, "Claude's idea about creativity.", kind="claude", when=date(2026, 10, 28))
+        from_claude = self.approved(source_ref="journal:2026-10-28-1", inspired_by=["Rick Rubin"])
+        problems, _w = topics.check_topics(self.brand, [from_claude])
+        self.assertTrue(any("own view" in p for p in problems))
+        journal.add(self.brand, "stripping back is how i find the loaf i actually want", when=date(2026, 10, 28))
+        theirs = self.approved(source_ref="journal:2026-10-28-2", inspired_by=["Rick Rubin"])
+        self.assertEqual(topics.check_topics(self.brand, [theirs])[0], [])
+        proposed = topics.new_topic("Stripping back", inspired_by=["Rick Rubin"])   # proposing is fine before their view
+        self.assertEqual(topics.check_topics(self.brand, [proposed])[0], [])
+        stranger = self.approved(source_ref="journal:2026-10-28-2", inspired_by=["Someone Else"])
+        self.assertTrue(any("Someone Else" in w for w in topics.check_topics(self.brand, [stranger])[1]))
+
+    def test_the_writer_sees_what_inspired_the_topic_and_the_rule(self):
+        journal.add(self.brand, "stripping back is how i find the loaf i actually want", when=date(2026, 10, 28))
+        topic = self.approved(source_ref="journal:2026-10-28-1", inspired_by=["Rick Rubin"])
+        c = contract.build_contract(self.brand, "person", "linkedin", topic, "three-tips", "reach")
+        self.assertEqual(c["topic"]["inspired_by"], ["Rick Rubin"])
+        self.assertIn("Inspired by Rick Rubin", c.markdown)
+        self.assertIn("the view is theirs", c.markdown)
+
+    def test_the_verb_records_what_inspired_a_topic(self):
+        code, out = TestVerbs.run_verb(self, writing_cli.cli_topics, "add", "--brand", "maple-and-main", "--run", "w1",
+                                       "--title", "Stripping back", "--inspired-by", "Rick Rubin")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(topics.load_run(self.brand, "w1")[0]["inspired_by"], ["Rick Rubin"])
 
 
 if __name__ == "__main__":

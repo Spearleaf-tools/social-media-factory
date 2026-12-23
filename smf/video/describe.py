@@ -24,7 +24,8 @@ the same verdict a written post gets (smf/studio/contract.py):
                  in the clip nor in the brand's own files. A person decides
     blocked      must be fixed: a rule broken, a number from nowhere, words only the off-camera
                  voice said, a service the brand does not offer, a claim the brand never publishes,
-                 a HOLD clip's words without the disclaimer, or words shared with another version
+                 a HOLD clip's words without the disclaimer (or, when the brand keeps it off the
+                 picture, words that do not START with it), or words shared with another version
 
 WHY EACH CHECK EXISTS
   numbers     a number under a video is a claim a viewer can check. It must trace to the brand's
@@ -111,6 +112,23 @@ class DescribeError(VideoError):
 # ----------------------------------------------------------------------------- small text tools
 def _squash(text):
     return re.sub(r"[^a-z0-9]+", " ", (text or "").lower().replace("\u2019", "'").replace("'", "")).strip()
+
+
+def _posts_to(brand):
+    try:
+        return {str(t.get("platform") or "").lower() for t in brand.targets()}
+    except Exception:                                               # unreadable targets: assume the strictest case
+        return {"youtube"}
+
+
+def opens_with(text, passage, platform=""):
+    """True when `text` begins with `passage`, ignoring case, punctuation and spacing. On YouTube
+    the first line is the video's title, so there it is the line after the title that must begin
+    with it."""
+    if platform == "youtube":
+        text = "\n".join((text or "").strip().splitlines()[1:])
+    want, have = _squash(passage), _squash(text)
+    return bool(want) and (have == want or have.startswith(want + " "))     # whole words: "vary" is not "varying"
 
 
 def stem(word):
@@ -224,6 +242,7 @@ class ClipContext(object):
         self.word_level = transcript.word_level
         self.gate = clip["gate"]
         self.disclaimer = clip.get("disclaimer") or ""
+        self.disclaimer_first = V.disclaimer_place(clip) == gate.IN_WORDS   # kept off the picture, so it must come first
         self.signed_off = clip.get("signed_off") or ""
         self.sign_off_by = clip.get("sign_off_by") or ""
         self.hook = str(entry.get("hook_text") or "")
@@ -436,7 +455,8 @@ def build_contract(brand, recording, clip_id, only_platforms=None, today=None):
         "recording": recording,
         "clip": {"id": clip["id"], "title": ctx.title, "hook": ctx.hook, "on_screen_text": ctx.on_screen_text,
                  "said_word_for_word": ctx.said, "on_camera": ctx.on_camera, "kept_off_camera": ctx.off_camera_names,
-                 "gate": ctx.gate, "disclaimer": ctx.disclaimer, "sign_off_by": ctx.sign_off_by,
+                 "gate": ctx.gate, "disclaimer": ctx.disclaimer, "disclaimer_first": ctx.disclaimer_first,
+                 "sign_off_by": ctx.sign_off_by,
                  "signed_off": ctx.signed_off},
         "speaker": {"identity": who["id"] if who else "", "display_name": who["display_name"] if who else "",
                     "role": (who or {}).get("role", ""), "voice": voice, "own_words": own},
@@ -563,6 +583,10 @@ def _markdown(c):
     if clip["gate"] == gate.HOLD:
         rules.append("This clip is on HOLD. EVERY description of it must carry the brand's disclaimer, word for word: "
                      "\"%s\"" % clip["disclaimer"])
+        if clip.get("disclaimer_first"):
+            rules.append("The brand keeps the disclaimer off the video, so these words are the only place it appears. "
+                         "START every description with it, before anything else (on YouTube, on the line right after "
+                         "the title). Most apps hide the rest behind \"more\".")
         if not clip["signed_off"]:
             rules.append("It has not been signed off by %s yet, so it cannot be delivered. The words can still be "
                          "written and checked." % (clip["sign_off_by"] or "the person named in the brand's settings"))
@@ -619,6 +643,15 @@ def check_text(text, brand, platform, ctx, rules=None, gate_rules=None, passages
     if ctx.gate == gate.HOLD and not carries:
         problems.append("This clip is on HOLD, so the words under it must carry the brand's disclaimer word for word: "
                         "\"%s\"" % ctx.disclaimer)
+    elif ctx.gate == gate.HOLD and ctx.disclaimer_first and not opens_with(text, ctx.disclaimer, platform):
+        problems.append("%s keeps the disclaimer off the video, so these words must START with it%s. Most apps hide "
+                        "the rest behind \"more\". Move it to the top." % (
+                            brand.name, " (on YouTube, on the line right after the title)" if platform == "youtube" else ""))
+    elif ctx.gate == gate.HOLD and ctx.disclaimer_first and not platform and "youtube" in _posts_to(brand):
+        # Words for no platform in particular are also what YouTube falls back to, and there the
+        # first line is the title. One text cannot open with the disclaimer in both places.
+        problems.append("%s keeps the disclaimer off the video and posts to YouTube, where the first line is the "
+                        "title. Write this clip's words for each platform by name, not one set for all." % brand.name)
 
     body = own_words(text, passages)
     clip_stems = set(key_terms(" ".join([ctx.said, ctx.hook, ctx.title, ctx.on_screen_text])))

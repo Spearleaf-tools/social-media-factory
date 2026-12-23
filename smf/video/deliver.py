@@ -14,6 +14,9 @@ WHAT IS NEVER DELIVERED, whatever flags are passed:
     cut list, not taken from a plan that may be days old;
   * a file whose own record says it needed a disclaimer and did not get one, or a HOLD clip whose
     record says nothing about a disclaimer at all;
+  * a HOLD clip whose brand keeps the disclaimer off the picture (`compliance.disclaimer_on_screen:
+    false`), unless it was made that way on purpose AND words for it are ready that open with the
+    disclaimer. Without such words the clip would go out with no disclaimer anywhere;
   * a preview. Previews live in their own folder under their own names and are never looked at here;
   * a file that is no longer the file that was made (its fingerprint is compared);
   * words that were blocked by the description check.
@@ -120,6 +123,7 @@ def deliver(brand, recording, clip_ids=None, versions=None, watched_by="", allow
                                                                         ", ".join(sorted(known))))
     only_versions = {v.lower() for v in versions} if versions else None
     watched_by = " ".join((watched_by or "").split())
+    place_now = V.once(lambda: V.place_for_brand(brand))     # read only when a clip needs a disclaimer
 
     record = {"delivered_at": time.strftime("%Y-%m-%d %H:%M:%S"), "brand": brand.id, "recording": recording,
               "made_from": manifest.get("made_from"), "to": locate(brand, dest), "dry_run": bool(dry_run),
@@ -156,13 +160,38 @@ def deliver(brand, recording, clip_ids=None, versions=None, watched_by="", allow
                 refuse(cid, ver, "it is on HOLD but was made without being treated as a clip that needs its disclaimer. "
                                  "Plan and make it again")
                 continue
-            if band.get("required") and not band.get("present"):
+            in_words = band.get("where") == gate.IN_WORDS
+            if band.get("required") and V.disclaimer_place(clip) != place_now():
+                refuse(cid, ver, "%s's settings about where the disclaimer goes have changed since this clip was "
+                                 "planned. Plan and make it again" % brand.name)
+                continue
+            if band.get("required") and in_words != (V.disclaimer_place(clip) == gate.IN_WORDS):
+                refuse(cid, ver, "it was made with the disclaimer %s, and the plan now says %s. Plan and make it again"
+                       % (("in the words under it" if in_words else "on screen"),
+                          ("in the words under it" if not in_words else "on screen")))
+                continue
+            if band.get("required") and not in_words and not band.get("present"):
                 refuse(cid, ver, "its own record says it needed the disclaimer on screen and did not get it")
+                continue
+            if band.get("required") and in_words and not _words_ready(words, cid, ver, allow_unverified_words):
+                refuse(cid, ver, "%s keeps the disclaimer off the picture, so the words under this video have to carry "
+                                 "it, and none are ready. Write them, starting with the disclaimer, check them, then "
+                                 "deliver again" % brand.name)
                 continue
             source = brand.path(*entry["file"].split("/"))
             if not os.path.isfile(source):
                 refuse(cid, ver, "the file is not where the record says it is")
                 continue
+            if band.get("required") and in_words:
+                stem = os.path.splitext(os.path.basename(source))[0]
+                about_to_write = _words_to_write(words, cid, ver, stem, allow_unverified_words)
+                stale = _posting_would_use_without_it(brand, dest, stem, about_to_write, band.get("text", ""))
+                if stale:
+                    refuse(cid, ver, "the posting tools would use words for this video that do not start with the "
+                                     "disclaimer (%s), and nothing in the inbox is ever overwritten. Move those out of "
+                                     "the inbox, or write words for those platforms, then deliver again"
+                                     % ", ".join(stale))
+                    continue
             fingerprint = V.sha256_of(source)
             if fingerprint != entry.get("sha256"):
                 refuse(cid, ver, "the file has changed since it was made. Make it again")
@@ -186,7 +215,7 @@ def deliver(brand, recording, clip_ids=None, versions=None, watched_by="", allow
                 "clip": cid, "version": ver, "file": name, "outcome": outcome, "sha256": fingerprint,
                 "from": entry["file"], "source_clip": clip["source"]["file"], "recipe": entry["recipe"]["id"],
                 "gate": clip["gate"], "signed_off": signed, "disclaimer_on_screen": bool(band.get("present")),
-                "disclaimer": band.get("text", ""), "on_screen_text": clip["on_screen_text"],
+                "disclaimer_in_words": in_words, "disclaimer": band.get("text", ""), "on_screen_text": clip["on_screen_text"],
                 "seconds": entry.get("duration"), "cleared": basis})
             say("%-18s %s" % (outcome, name))
             if outcome == "different":
@@ -230,6 +259,65 @@ def deliver(brand, recording, clip_ids=None, versions=None, watched_by="", allow
                           {"schema": 1, "brand": brand.id, "recording": recording,
                            "deliveries": _earlier(brand, recording) + [record]})
     return record
+
+
+def _words_ready(words, cid, ver, allow_unverified_words):
+    """True when at least one set of words for this version would be written now. The check that
+    produced them (describe.check_descriptions) blocks any words for a HOLD clip that do not carry
+    the disclaimer, and, when the brand keeps it off the picture, any that do not OPEN with it. So
+    words that are ready are words that carry it."""
+    for (w_clip, w_ver, _platform), verdict in words.items():
+        if (w_clip, w_ver) != (cid, ver):
+            continue
+        if verdict["sourcing"] == "passed" or (verdict["sourcing"] == "unverified" and allow_unverified_words):
+            return True
+    return False
+
+
+def _words_to_write(words, cid, ver, stem, allow_unverified_words):
+    """{file name: text} of the words this delivery will write for one version, as named below."""
+    out = {}
+    for (w_clip, w_ver, platform), verdict in words.items():
+        if (w_clip, w_ver) != (cid, ver):
+            continue
+        if verdict["sourcing"] == "passed" or (verdict["sourcing"] == "unverified" and allow_unverified_words):
+            out["%s%s.txt" % (stem, "." + platform if platform else "")] = verdict["text"]
+    return out
+
+
+def _posting_would_use_without_it(brand, dest, stem, about_to_write, disclaimer):
+    """For every platform the brand posts to, the words the posting tools would pick for this video
+    once it is in the inbox (shorts.description_for: its own lookup order and file kinds), counting
+    the words this delivery is about to write where nothing is there yet. Returns "<platform>:
+    <file>" for each pick that does not open with the disclaimer. A platform with no words at all
+    is fine: the posting tools leave a video with no words out."""
+    from smf.posting import shorts as SH
+    try:
+        platforms = sorted({str(t.get("platform") or "").lower() for t in brand.targets()} - {""})
+    except Exception:
+        platforms = []
+    platforms = platforms or ["facebook", "instagram", "tiktok", "youtube"]      # not knowing means checking all
+    clip_stem = stem.rsplit(V.VERSION_MARK, 1)[0]
+    bad = []
+    for platform in platforms:
+        names = [stem + "." + platform, stem] + ([clip_stem + "." + platform, clip_stem] if clip_stem != stem else [])
+        for name in names:
+            found = None
+            for ext in SH.DESCRIPTION_EXTENSIONS:
+                path = os.path.join(dest, name + ext)
+                if os.path.isfile(path):
+                    text = SH._read_words(path)
+                    if text:
+                        found = (name + ext, text)
+                        break
+                elif ext == ".txt" and name + ext in about_to_write and about_to_write[name + ext].strip():
+                    found = (name + ext, about_to_write[name + ext])
+                    break
+            if found:
+                if not D.opens_with(found[1], disclaimer, platform):
+                    bad.append("%s: %s" % (platform, found[0]))
+                break
+    return bad
 
 
 def _earlier(brand, recording):

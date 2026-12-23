@@ -74,6 +74,13 @@ HEALTH_PACK = [
 ]
 PACKS = {"generic": [], "health": HEALTH_PACK}
 
+# Where a HOLD clip's disclaimer goes. ON_SCREEN is the default: drawn on the picture for the whole
+# clip (and, as always, in the words under it). IN_WORDS is the brand's choice
+# (`compliance.disclaimer_on_screen: false`): the picture stays clean and the disclaimer has to OPEN
+# the words under the video instead. The clip is still held and still needs its sign-off either way.
+ON_SCREEN = "screen"
+IN_WORDS = "words"
+
 
 @dataclass
 class Verdict:
@@ -95,6 +102,7 @@ class GateRules:
     hold_terms: list = field(default_factory=list)
     disclaimer: str = ""
     sign_off_by: str = ""
+    disclaimer_on_screen: bool = True
     _patterns: list = field(default_factory=list, repr=False)
     _never: list = field(default_factory=list, repr=False)
 
@@ -118,7 +126,10 @@ class GateRules:
                              % (brand.name, regulated))
         rules = cls(brand_id=brand.id, brand_name=brand.name, regulated=regulated, pack=pack, drop_terms=drop,
                     hold_terms=hold, disclaimer=(comp.get("disclaimer") or "").strip(),
-                    sign_off_by=(comp.get("sign_off_by") or "").strip())
+                    sign_off_by=(comp.get("sign_off_by") or "").strip(),
+                    # Only a plain `false` moves it. Anything else, a missing key, a typo, the word
+                    # "false" in quotes, keeps the disclaimer on the picture, as it always was.
+                    disclaimer_on_screen=comp.get("disclaimer_on_screen") is not False)
         rules._patterns = [(status, why, re.compile(rx, re.IGNORECASE)) for status, why, rx in PACKS[pack]]
         rules._never = list(Rules.for_brand(brand)._never_patterns)
         return rules

@@ -37,8 +37,10 @@ by beat, the ending that fits the job, the brand's style rules and never-mention
 - A topic from their **journal** comes with the entry in the contract. Echo their words, but only
   entries marked as their words count as theirs; a note from Claude is context, never a quote.
   Private entries are never in a contract, and a draft that repeats one is stopped.
-- **Who inspires them** (when the contract lists anyone) is for structure and format only. Never
-  copy their words, titles, catchphrases or frameworks, and don't name them unless the owner asked.
+- **Who inspires them** (when the contract lists anyone), and a topic **inspired by** one of them:
+  the subject and the structure may echo them, never their words. The view in the post is the
+  owner's, from the topic's source. Never copy their words, titles, catchphrases, frameworks or
+  signature ideas, and don't name them unless the owner asked.
 - The same topic on another platform is a **different post** with a different shape, not a trim
   of this one.
 

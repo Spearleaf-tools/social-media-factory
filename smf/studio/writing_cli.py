@@ -168,6 +168,8 @@ def cli_topics(args):
     parsers["add"].add_argument("--pillar", default="")
     parsers["add"].add_argument("--proof", nargs="*", default=[])
     parsers["add"].add_argument("--note", default="")
+    parsers["add"].add_argument("--inspired-by", nargs="*", default=[],
+                                help="influences that suggested this topic (never its source)")
     for name in ("approve", "cut", "revise"):
         parsers[name].add_argument("--id", required=True)
         parsers[name].add_argument("--note")
@@ -195,7 +197,7 @@ def cli_topics(args):
             return 0
         if a.action == "add":
             topic = topics_mod.new_topic(a.title, source_ref=a.source_ref, lane=a.lane, pillar=a.pillar,
-                                         proof_ids=a.proof, note=a.note)
+                                         proof_ids=a.proof, note=a.note, inspired_by=a.inspired_by)
             added, warnings = topics_mod.add_topics(brand, a.run, [topic])
             print("Added '%s' to the run '%s' as %s (proposed)." % (a.title, a.run, added[0]))
             if not a.source_ref:

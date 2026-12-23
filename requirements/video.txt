@@ -24,11 +24,13 @@ cryptography==50.0.1 ; platform_machine != 'ppc64le' and platform_machine != 's3
     # via secretstorage
 ctranslate2==4.8.2
     # via faster-whisper
-docutils==0.23
-    # via readme-renderer
+docutils==0.23.2
+    # via
+    #   -r video.in
+    #   readme-renderer
 faster-whisper==1.2.1
     # via -r video.in
-filelock==4.2.4
+filelock==4.7.0
     # via
     #   -r video.in
     #   huggingface-hub

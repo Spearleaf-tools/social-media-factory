@@ -300,6 +300,7 @@ def build_contract(brand, identity, platform, topic, shape, job, used_counts=Non
                      "rules_researched": rules_book.meta.get("last_researched", ""), "rules_are_old": bool(stale)},
         "topic": {"topic_id": topic.get("topic_id", ""), "title": topic["title"], "lane": topic.get("lane") or "evergreen",
                   "pillar": topic.get("pillar", ""), "note": topic.get("note", ""),
+                  "inspired_by": list(topic.get("inspired_by") or []),
                   "source": _source_material(brand, topic)},
         "job": dict(plan_mod.JOBS[job], id=job),
         "hook_family": hook,
@@ -389,6 +390,9 @@ def render_markdown(c):
         out += ["", "From that file:", "", src["excerpt"]]
     if tp["note"]:
         out.append("Note from planning: " + tp["note"])
+    if tp.get("inspired_by"):
+        out.append("Inspired by %s: the subject only, and the view is theirs, from the source above. Never use the "
+                   "influence's words, titles, frameworks or ideas, and don't name them." % ", ".join(tp["inspired_by"]))
 
     job = c["job"]
     out += ["", "## 4. The job of this post: %s" % job["name"], job["purpose"],

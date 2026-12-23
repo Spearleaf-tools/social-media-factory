@@ -24,8 +24,11 @@ LOOKS like a pointer into the brand's files (a path, "pillar:<id>", "offer:<id>"
 "fact:<id>", "journal:<entry id>", "audience.questions_they_ask[2]") it is checked, and a pointer to
 nothing is reported. A pointer to a PRIVATE journal entry is refused: private thinking is never a post.
 
-The owner's influences (the people who inspire them) are shown to planning as reference for
-structure and format only, never as words, titles or frameworks to borrow.
+The owner's influences (the people who inspire them) are shown to planning for two things: the
+subject areas the owner cares about, and structure and format. Never their words, titles,
+catchphrases, frameworks or signature ideas. A topic an influence suggested records it in
+`inspired_by`, but an influence is never a topic's source: an approved topic inspired by one must
+point at the owner's own view, in their own words, in their journal.
 """
 from __future__ import annotations
 
@@ -45,8 +48,10 @@ RUNS_DIR = ("Studio", "runs")
 PER_FILE_CHARS = 6000
 ALL_FILES_CHARS = 40000
 JOURNAL_CHARS = 20000
-INFLUENCE_RULE = ("Reference for structure and format only: how they open, pace and lay out a piece. Never copy "
-                  "their words, titles, catchphrases or frameworks, and never name them in a post unless the owner asks.")
+INFLUENCE_RULE = ("Their subject areas can suggest topics the owner cares about, and how they open, pace and lay out "
+                  "a piece can guide structure: never their words. Never copy their words, titles, catchphrases, "
+                  "frameworks or signature ideas, and never name them in a post unless the owner asks. A topic they "
+                  "inspire needs the owner's own view, saved in their journal, as its source.")
 
 _RUN_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,60}$")
 _AUDIENCE_REF = re.compile(r"^audience\.(problems|questions_they_ask)\[(\d+)\]$")
@@ -185,7 +190,7 @@ def planning_brief(brand):
                        % j["private_left_out"])
         out.append("")
     if p["influences"]:
-        out += ["## Who inspires them (structure and format only)", p["influence_rule"]]
+        out += ["## Who inspires them (subject areas and structure; never their words)", p["influence_rule"]]
         out += ["- %s%s" % (i["name"], (": " + i["why"]) if i["why"] else "") for i in p["influences"]]
         out.append("")
     if p["existing_topics"]:
@@ -195,6 +200,19 @@ def planning_brief(brand):
     if p["gaps"]:
         out += ["## What is missing"] + ["- " + g for g in p["gaps"]] + [""]
     return "\n".join(out)
+
+
+def _inspired_problems(brand, t, label):
+    """An approved topic an influence inspired must rest on the owner's own view, in their journal."""
+    if t.get("status") != "approved":
+        return []
+    found = resolve_source_ref(brand, t.get("source_ref"))
+    entry = found.get("entry") if found.get("kind") == "journal" and found.get("ok") else None
+    if entry and entry["kind"] == "owner":
+        return []
+    return ["%s was inspired by %s, so it needs the owner's own view before it is approved. Ask where they stand, "
+            "save their words to the journal, and use that entry (journal:<id>) as its source."
+            % (label, ", ".join(t["inspired_by"]))]
 
 
 def influences(brand):
@@ -218,7 +236,7 @@ def slug(text):
 
 
 def new_topic(title, source_ref="", lane="evergreen", pillar="", proof_ids=(), platform_shapes=None, note="",
-              topic_id=None, status="proposed"):
+              topic_id=None, status="proposed", inspired_by=()):
     """Build a clean topic record. It is a plain dict so it round-trips through JSON untouched."""
     if not str(title or "").strip():
         raise TopicError("A topic needs a title: the subject in a few words.")
@@ -226,6 +244,9 @@ def new_topic(title, source_ref="", lane="evergreen", pillar="", proof_ids=(), p
              "pillar": pillar or "", "source_ref": str(source_ref or "").strip(),
              "proof_ids": [str(p) for p in (proof_ids or [])], "platform_shapes": dict(platform_shapes or {}),
              "note": note or ""}
+    names = [str(n).strip() for n in (inspired_by or []) if str(n).strip()]
+    if names:
+        topic["inspired_by"] = names
     return topic
 
 
@@ -254,6 +275,10 @@ def resolve_source_ref(brand, ref):
         found, _missing = grounding.load_proof(brand, [ref[6:].strip()])
         return {"kind": "proof", "ok": bool(found),
                 "detail": found[0]["title"] if found else "the proof library has no item with that id"}
+    if ref.lower().startswith("influence:"):
+        return {"kind": "influence", "ok": False, "private": False,
+                "detail": "an influence can inspire a topic but is never the source of one. Ask the owner where they "
+                          "stand, save their words to the journal, and point at that entry"}
     if ref.lower().startswith("journal:"):
         entry = journal.get(brand, ref[8:].strip())
         if entry is None:
@@ -305,6 +330,13 @@ def check_topics(brand, topics):
                                 "post. Make the entry public first, only if the owner says so." % label)
             elif not found["ok"]:
                 warnings.append("%s points to '%s', but %s." % (label, t["source_ref"], found["detail"]))
+        if t.get("inspired_by"):
+            problems.extend(_inspired_problems(brand, t, label))
+            known = {i["name"].lower() for i in influences(brand)}
+            for name in t["inspired_by"]:
+                if name.lower() not in known:
+                    warnings.append("%s says it was inspired by %s, who is not one of %s's influences."
+                                    % (label, name, brand.name))
         if t.get("pillar") and pillar_ids and t["pillar"] not in pillar_ids:
             warnings.append("%s is filed under the pillar '%s', which this brand does not have." % (label, t["pillar"]))
         if t.get("proof_ids"):

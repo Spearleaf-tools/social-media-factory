@@ -113,7 +113,11 @@ One finished clip becomes several versions that look and sound different (framin
 style, pace, colour), so the same clip can go on more than one account without being an identical
 upload. All text on screen is drawn from the clip's own record: the on-screen words, the credit
 line, word-by-word captions in the brand's accent, and the disclaimer band on any HOLD clip for
-its full length. Every command here takes `--brand <id> --recording <folder>`.
+its full length. A brand whose settings say `compliance.disclaimer_on_screen: false` gets no band:
+its HOLD clips stay clean, and their descriptions must START with the disclaimer instead (the
+check blocks any that don't, and delivery holds the video back until such words are ready). The
+clip is still held for its sign-off either way. Only change that setting when the owner asks.
+Every command here takes `--brand <id> --recording <folder>`.
 
 1. **Plan.** `factory.py variants plan` decides each clip's versions and makes no video. Three
    versions each unless you say `--versions <n>`. A wide video is cropped tall around the

@@ -392,6 +392,23 @@ class TestThePage(PageCase):
             if p.is_file():
                 self.assertNotIn(FAKE_KEY, p.read_text(encoding="utf-8", errors="replace"), p.name)
 
+    def test_the_pages_own_box_names_are_not_mistaken_for_a_key(self):
+        # "f-goal_platforms-plat-sp-1" is long and has a digit: it was read as a key, so every choice on the
+        # question switched itself back off.
+        def typing(snap, rev):
+            return self.post("api/typing", {"field": "goal_platforms", "snap": snap, "rev": rev}).status_code
+
+        ours = {"f-goal_platforms-plat-sp-1": ["linkedin", "instagram"]}
+        self.assertEqual(typing({"pressed": ours}, 1), 200)
+        self.assertEqual(typing({"usedCand": {"snap": {"pressed": ours}}}, 2), 200)
+        # A key is still caught, as a value or as part of a name.
+        for rev, snap in enumerate(({"inputs": {"f-goal_platforms-other": FAKE_KEY}},
+                                    {"pressed": {"f-goal_platforms-" + FAKE_KEY: []}},
+                                    {"pressed": {"f-goal_platforms-plat-" + FAKE_KEY: []}},
+                                    {"usedCand": {"snap": {"inputs": {"f-goal_platforms-other": FAKE_KEY}}}}), 3):
+            self.assertEqual(typing(snap, rev), 422, rev)
+        self.assertNotIn(FAKE_KEY, Path(self.session["intake"]).read_text(encoding="utf-8"))
+
     def test_answers_that_do_not_fit_are_refused(self):
         self.assertEqual(self.post("api/answer", {"key": "shoe_size", "answer": {"status": "confirmed"}}).status_code, 400)
         self.assertEqual(self.post("api/answer", {"key": "name", "answer": {"status": "sure"}}).status_code, 400)

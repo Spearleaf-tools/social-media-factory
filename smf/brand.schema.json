@@ -434,6 +434,10 @@
         "disclaimer": {
           "type": "string"
         },
+        "disclaimer_on_screen": {
+          "type": "boolean",
+          "about": "false keeps the disclaimer off held videos; the words under them must then start with it"
+        },
         "sign_off_by": {
           "type": "string"
         }

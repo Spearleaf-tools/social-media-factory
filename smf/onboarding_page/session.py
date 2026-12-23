@@ -880,6 +880,21 @@ def _typing_shape(fid, snap, depth=0):
     return ""
 
 
+def _without_box_prefixes(fid, snap):
+    """A copy of checked typing to search for keys, with the page's own box prefixes taken off its names: joined up,
+    "f-goal_platforms-plat-sp-1" is long enough, with a digit, to read as a key. What follows the prefix is still
+    searched, and so is every value. Names become pairs, so two that shorten alike are both kept."""
+    own = re.compile(r"^f-%s-(plat-)?" % re.escape(fid))
+    out = dict(snap)
+    for part in ("inputs", "pressed", "lists"):
+        if part in out:
+            out[part] = [[own.sub("", k), v] for k, v in out[part].items()]
+    used = out.get("usedCand")
+    if used and used.get("snap") is not None:
+        out["usedCand"] = dict(used, snap=_without_box_prefixes(fid, used["snap"]))
+    return out
+
+
 def typing_problems(fid, snap):
     """Why one question's waiting typing can't be kept, or "" when it can: the question must exist, the record must
     be plain values in the page's shape (only that question's own boxes, no page code), small, and never hold
@@ -902,7 +917,7 @@ def typing_problems(fid, snap):
     # or "a <b and c" isn't (Gemini review, Oct 22).
     if re.search(r"<\s*(/\s*)?[a-zA-Z][a-zA-Z0-9-]*(\s[^<>]*)?\s*/?\s*>|<!--", raw):
         return "That didn't arrive in the shape the onboarding page sends."
-    if secrets_check.any_secret(snap):
+    if secrets_check.any_secret(_without_box_prefixes(fid, snap)):
         return secrets_check.MESSAGE
     return ""
 

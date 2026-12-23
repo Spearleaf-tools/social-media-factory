@@ -117,9 +117,23 @@ marks. A topic can't come from a private entry; the tools refuse it.
 ## Influences
 
 If the brand has influences (the people who inspire the owner), `topics inputs` lists them. They
-are **reference for structure and format only**: how those people open, pace and lay out a piece.
-Never copy their words, titles, catchphrases or frameworks, never present their ideas as the
-owner's, and never name them in a post unless the owner asks.
+are good for two things:
+
+- **Subject areas.** What they talk about hints at what the owner cares about. Look up what each one
+  actually covers (their own sites and shows, with links; never from memory), match those subjects
+  to the owner's pillars and audience questions, and propose topic areas from the overlap.
+- **Structure and format.** How they open, pace and lay out a piece.
+
+Never their words, titles, catchphrases, frameworks or signature ideas. "Flow at work" is a subject;
+someone's named framework for it is theirs. Never present their ideas as the owner's, and never
+name them in a post unless the owner asks.
+
+**An influence is never a topic's source.** For each topic area, ask the owner one question about
+where **they** stand, save their answer to the journal (`--asked "<question>"`), then add the topic
+with that entry as its source and the influence noted:
+`factory.py topics add --brand <id> --run <run> --title "<title>" --source-ref journal:<entry id> --inspired-by "<name>"`
+A topic with `--inspired-by` can be proposed before they answer, but it can't be approved until it
+points at their own words in the journal. Save your list of topic areas with `--note-from-claude`.
 
 **Suggesting more.** If the owner wants people to explore, offer three to five, each with one line
 on what to look at (a format, a structure, a way of opening). Label them every time as

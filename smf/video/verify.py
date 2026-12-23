@@ -16,7 +16,9 @@ finished file, and says how much it looked at.
                  assembly and cannot see a mislabelled voice. That is why `words` also listens for
                  anything the off-camera voice said nearby
     disclaimer   on a HOLD clip, frames are pulled from the file and the band is looked for in
-                 their pixels, from the first second to the last
+                 their pixels, from the first second to the last. When the brand keeps the
+                 disclaimer off the picture there is no band to look for; the words under the
+                 video carry it, and the description check and delivery enforce that
 
 A CHECK THAT EXAMINED NOTHING HAS FAILED. No files found, a speech model that would not load, no
 frames that could be read, a transcript that cannot say who spoke while the brand keeps someone
@@ -169,6 +171,7 @@ def verify(brand, recording, only=None, hear=None, say=None):
     logged = {(e["clip"], e["version"]): e for e in V.load_log(brand, recording)
               if not e.get("preview") and e.get("status") == "ok"}
     wanted = {c.upper() for c in only} if only else None
+    place_now = V.once(lambda: V.place_for_brand(brand))   # read only when a clip needs a disclaimer
 
     if hear is None:
         if VC.speech_model() is None:
@@ -227,8 +230,19 @@ def verify(brand, recording, only=None, hear=None, say=None):
             row["checks"]["voices"] = facts
             row["problems"] += problems
 
-            if clip["needs_disclaimer"]:
-                band = made.get("disclaimer") or {}
+            band = made.get("disclaimer") or {}
+            if clip["needs_disclaimer"] and V.disclaimer_place(clip) != place_now():
+                row["problems"].append("%s's settings about where the disclaimer goes have changed since this clip "
+                                       "was planned. Plan and make it again" % brand.name)
+            elif V.disclaimer_place(clip) == gate.IN_WORDS:
+                # Nothing is drawn on the picture, so there is nothing to look for in it. The words under
+                # the video carry the disclaimer instead; the description check and delivery hold to that.
+                if band.get("where") != gate.IN_WORDS:
+                    row["problems"].append("the plan keeps this clip's disclaimer off the picture, but the file was "
+                                           "made the other way. Make it again")
+                else:
+                    row["checks"]["disclaimer"] = {"where": "the words under the video", "frames": 0}
+            elif clip["needs_disclaimer"]:
                 if not band.get("rect"):
                     row["problems"].append("this clip needs its disclaimer and the record of how it was made has none")
                 else:
