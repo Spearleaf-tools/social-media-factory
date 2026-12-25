@@ -103,6 +103,9 @@ something the brand really says.
 
 **6. Attach them to the post.**
 `factory.py posts attach --brand <id> --batch <batch> --id <post id> --media <files in order>`
+**After a redraw, always add `--replace`** and name every picture the post should have. Without it the new
+picture goes after the old one, which stays the picture the feed shows. When they sent a post back for a new
+picture, this is also what puts it on the review page again for their yes.
 Changing the pictures on a post that was already approved cancels the approval, by design.
 
 **Pictures in a batch must differ.** When you attach, the Factory compares the first picture of

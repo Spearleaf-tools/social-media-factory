@@ -89,8 +89,8 @@ Use plain commands only: no pipes, no `&&`. Quote anything with a space in it.
     research papers   --brand <id> --query "<question>" [--since-year 2020] [--contact-email <theirs>]
 
 **Before `video`, ask one thing:** "Is it mostly slides or a screen, or mostly a person
-talking?" For slides where numbers matter, add `--keep-every-change` so no changed figure is
-missed. For a person talking, leave it off, or the folder fills with near-identical stills.
+talking?" For slides where numbers matter, add `--keep-every-change`: it looks twice a second and
+keeps every change, so a figure is caught when it stays on screen for half a second or more. For a person talking, leave it off, or the folder fills with near-identical stills.
 A long video takes a while to transcribe; tell them it will be a few minutes.
 
 **`questions` is the place to end up.** It puts the questions from saved Google searches, saved
@@ -107,7 +107,7 @@ it the search still works.
 
 Every run lands in its own dated folder inside the brand's folder, under Inputs, then Research,
 then the job's name. Tell them it is "in the Research folder inside your brand's Inputs folder"
-only if they ask. **Read `summary.md` first.** Then:
+only if they ask. **Read `summary.md` first** (for a mined video, `index.md`). Then:
 
 - **Lead with what it means**, in two or three sentences. Not the table. "The thing people ask
   most is why their loaf is dense. Three different posts, all stuck on the same point."

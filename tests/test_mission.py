@@ -67,6 +67,18 @@ class MissionCase(PageCase):
         self.assertEqual(answer.status_code, status, answer.get_json())
         return answer.get_json()
 
+    def look(self, item, client=BAKERY):
+        answer = self.client.get("/api/item", query_string={"client": client, "id": item})
+        self.assertEqual(answer.status_code, 200, answer.get_json())
+        return answer.get_json()
+
+    def edit(self, item, text, status=200, seen=None, client=BAKERY, **more):
+        """Words typed over the version the page shows now, or over the one whose fingerprint is `seen`."""
+        answer = self.client.post("/api/edit", json=dict({"client": client, "id": item, "text": text, "visual": "",
+                                                          "seen": seen or self.look(item, client)["digest"]}, **more))
+        self.assertEqual(answer.status_code, status, answer.get_json())
+        return answer.get_json()
+
     def undo(self, event, status=200):
         answer = self.client.post("/api/undo", json={"client": BAKERY, "event": event})
         self.assertEqual(answer.status_code, status, answer.get_json())
@@ -153,6 +165,155 @@ class TestLooking(MissionCase):
                          [("ERROR", "instagram", "2030-01-09"), ("WAITING", "instagram", "2030-01-09")])
         self.assertEqual(self.M._build(BAKERY, now + timedelta(days=61))["failed"], [])
 
+    def marked(self, pid, when=None, at="2030-01-08T15:00:00Z", now=datetime(2030, 1, 9, 12, tzinfo=timezone.utc)):
+        """A post recorded as put up by hand."""
+        from smf.posting import hand_posted as H
+        self.batch(self.bakery, [self.post(self.bakery, pid, text="By hand, %s." % pid, status="exported", approved=False, when=at)], pid + ".json")
+        H.mark_posted(self.bakery, pid, "https://www.instagram.com/p/%s/" % pid, when, confirm=True, now=now)
+
+    def test_typing_in_results_never_takes_away_what_went_out(self):
+        from smf.posting import hand_posted as H
+        now = datetime(2030, 1, 10, 15, tzinfo=timezone.utc)
+        for pid in ("one", "two", "three", "four"):
+            self.marked(pid)
+        counts = lambda: [self.M._build(BAKERY, now)["results"][k] for k in ("posted_this_month", "posted_30d", "posted_total")]
+        self.assertEqual(counts(), [4, 4, 4])
+        for pid in ("one", "two"):
+            H.save_numbers(self.bakery, pid, ["views=120"], confirm=True, now=now)
+        self.assertEqual(counts(), [4, 4, 4])
+        self.assertEqual(self.M._build(BAKERY, now)["results"]["window_posts"], 2)
+        H.withdraw(self.bakery, "one", confirm=True, now=now)                # its numbers stop counting with it
+        self.assertEqual(counts(), [3, 3, 3])
+
+    def test_a_booked_post_that_has_results_went_out(self):
+        now = datetime(2030, 1, 10, 15, tzinfo=timezone.utc)
+        led, post = Ledger(self.bakery), self.post(self.bakery, "sent", text="Rye on Tuesday.", when="2030-01-08T14:00:00Z")
+        key, why = led.reserve(post, "metricool", 101, batch="w.json")
+        self.assertIsNone(why)
+        led.mark_sent(key, "id-1")
+        says = lambda: [(p["status"], p["says"]) for p in self.M.calendar([BAKERY], now=now)["posts"]]
+        self.assertEqual(says(), [("scheduled", "Booked, its time has passed")])
+        row = {"captured_at": "2030-01-09T00:00:00Z", "capture_date": "2030-01-09", "brand": BAKERY, "identity": "person", "platform": "instagram",
+               "post_id": "p", "published_at": "2030-01-08T14:05:00Z", "text": "Rye on Tuesday.", "url": "", "metrics": {"views": 5}}
+        self.write(self.bakery, ("_state", "metrics", "2030-01.jsonl"), json.dumps(row) + "\n")
+        self.assertEqual(says(), [("posted", "Went out")])
+        self.assertEqual(self.M._build(BAKERY, now)["results"]["posted_total"], 1)
+
+    def test_a_result_makes_only_its_own_booking_a_post_that_went_out(self):
+        now = datetime(2030, 1, 10, 15, tzinfo=timezone.utc)
+        rye, rolls = ("Every morning at seven our bakery puts out " + x for x in ("rye.", "rolls."))
+        entry = lambda i, day, text: {"id": i, "when": "2030-01-%s 09:00" % day, "text_start": text[:80], "title": "", "problem": "", "published": False,
+                                      "on": [{"platform": "instagram", "identity": "person"}]}
+        result = lambda n, day, text, pid="", who="person", how="id", at="14:05": {"captured_at": "2030-01-10T12:00:00Z", "capture_date": "2030-01-10", "brand": BAKERY, "identity": who,
+                                                             "platform": "instagram", "post_id": "n%d" % n, "provider_post_id": pid, "linked_by": how if pid else "",
+                                                             "published_at": "2030-01-%sT%s:00Z" % (day, at),
+                                                             "text": text, "url": "", "metrics": {"views": 5}}
+
+        def look(entries, *results):
+            with CH.state_file(self.bakery).edit() as data:
+                data["last"] = {"checked_at": "2030-01-10T12:00:00Z", "checked_local": "2030-01-10 07:00", "could_not_read": [], "problems": [], "calendar": entries}
+            self.write(self.bakery, ("_state", "metrics", "2030-01.jsonl"), "".join(json.dumps(r) + "\n" for r in results))
+            said = {(p["day"][-2:], p["caption"][-6:]): p["says"] for p in self.M.calendar([BAKERY], now=now)["posts"]}
+            return said, self.M._build(BAKERY, now)["results"]["posted_total"]
+        both, out, due = [entry("8", "08", rye), entry("9", "09", rolls)], "Went out", "Booked, its time has passed"
+        half = {("08", "t rye."): out, ("09", "rolls."): due}
+        self.assertEqual(look(both, result(1, "08", rye)), (half, 1))                         # by its words
+        self.assertEqual(look(both, result(1, "08", "The network changed it.", "8")), (half, 1))          # by its id
+        self.assertEqual(look(both, result(1, "08", rye), result(2, "09", rolls)), (dict.fromkeys(half, out), 2))
+        self.assertEqual(look([both[1]], result(1, "08", rye)), (half, 1))                     # out before that booking's time, so another post: on its own day
+        self.assertEqual(look([both[1]], result(1, "09", rye)), ({("09", "rolls."): due}, 1))  # nobody can say it is that booking, and still one that went out
+        self.assertEqual(look([both[1]], result(1, "09", rolls, who="company"))[0], {("09", "rolls."): due})        # another account's
+        self.assertEqual(look(both, result(1, "08", "Other words.", "8", "company"))[0][("08", "t rye.")], due)     # an id on another account
+        one = [entry("9", "09", rye)]                                                          # booked for 09:00 on the 9th; the same words went out before it
+        for day, at in (("05", "14:05"), ("08", "14:05"), ("08", "23:00")):
+            for guess in ("", "9"):                                                            # with or without an id guessed from the words
+                old, new = result(1, day, rye, guess, how="words", at=at), result(2, "09", rye, guess, how="words")
+                self.assertEqual(look(one, old), ({(day, "t rye."): out, ("09", "t rye."): due}, 1), (day, at, guess))
+                self.assertEqual(look(one, old, new), ({(day, "t rye."): out, ("09", "t rye."): out}, 2), (day, at, guess))
+                self.assertEqual(look(one, new), ({("09", "t rye."): out}, 1))
+        self.assertEqual(look([dict(one[0], published=True)], old, new), ({(day, "t rye."): out, ("09", "t rye."): out}, 2))
+        twice = [entry("7", "07", rye), entry("8", "08", rye)]                                 # the same words on two days: the one of its day
+        self.assertEqual(look(twice, result(1, "08", rye)), ({("07", "t rye."): due, ("08", "t rye."): out}, 1))
+        long = "A caption that goes on. " * 6                                                  # only its first 80 characters are on record
+        self.assertEqual(look([entry("8", "08", long)], result(1, "08", long)), ({("08", list(look([entry("8", "08", long)])[0])[0][1]): due}, 1))
+
+    def test_a_post_put_up_by_hand_is_not_called_booked_and_a_day_without_a_time_gets_none(self):
+        now = datetime(2030, 1, 10, 15, tzinfo=timezone.utc)
+        self.marked("done", "2030-01-07")
+        self.batch(self.bakery, [self.post(self.bakery, "waits", text="Put me up.", status="exported", approved=False, when="2030-01-12T15:00:00Z", topic_id="rye")], "h.json")
+        got = {p["title"]: p for p in self.M.calendar([BAKERY], now=now)["posts"]}
+        self.assertEqual((got["Put me up."]["status"], got["Put me up."]["at"]), ("by-hand", "10:00"))
+        self.assertEqual((got["By hand, done."]["day"], got["By hand, done."]["at"]), ("2030-01-07", ""))
+        flags = {i["title"]: i["flags"] for i in self.items().values()}
+        self.assertEqual((flags["Put me up."], flags["By hand, done."]), (["by hand"], []))
+        from smf.board_all import plan_view as PV
+        self.assertEqual(PV._stands(PV.made_from(self.M.B.board(self.bakery, now=now))["rye"])["words"], "1 post for you to put up by hand")
+
+    def test_the_filming_sheet_for_the_next_day_is_there_and_an_old_one_is_not(self):
+        sheet = lambda day, *ids: self.write(self.bakery, ("Studio", "shoots", day, "shoot.json"),
+                                             {"schema": 1, "brand": BAKERY, "name": day, "date": day, "scripts": [{"batch": "week 1", "id": i, "sha": "x"} for i in ids]})
+        now = datetime(2030, 1, 10, 15, tzinfo=timezone.utc)
+        self.assertIsNone(self.M._build(BAKERY, now)["sheet"])
+        sheet("2030-01-09", "07"), sheet("2030-01-12", "09"), sheet("2030-01-10", "02", "01")
+        self.assertEqual(self.M._build(BAKERY, now)["sheet"], {"day": "2030-01-10", "ids": ["script:week 1|02", "script:week 1|01"]})
+        self.write(self.bakery, ("Studio", "shoots", "2030-01-11", "shoot.json"), "{ half")
+        card = self.M._build(BAKERY, now)
+        self.assertIn("2030-01-11", " ".join(s["note"] for s in card["sources"] if not s["ok"]))
+        self.assertEqual(card["sheet"]["day"], "2030-01-10")
+
+    def test_a_topic_planned_as_a_post_is_not_counted_among_the_shorts(self):
+        from smf.studio import topics as T
+        plan = lambda *on: {"plans": {"person": {"job": "trust", "platform_shapes": {p: {"shape": "x"} for p in on}}}}
+        T.save_run(self.bakery, "2030-01-week1", [dict(T.new_topic(title, "a question customers ask", topic_id=title, status="approved"), **more) for title, more in
+                                                  (("Read me", plan("linkedin", "tiktok")), ("Watch me", plan("tiktok")), ("Not planned", {}))])
+        made = {i["title"]: i["made"] for i in self.items().values() if i["id"].startswith("topic:")}
+        self.assertEqual(made, {"Read me": "post", "Watch me": "filmed", "Not planned": "filmed"})
+
+    def test_every_brand_gets_the_same_days_when_one_is_already_in_tomorrow(self):
+        answers = json.loads(json.dumps(self.BAKERY_ANSWERS))
+        answers["accounts"]["timezone"] = "Pacific/Auckland"
+        far = brands.create("tide-clocks", "Tide Clocks", answers)
+        self.assertEqual((self.bakery.timezone, far.timezone), ("America/New_York", "Pacific/Auckland"))
+        now = datetime(2027, 3, 6, 22, tzinfo=timezone.utc)                 # Saturday in New York, Sunday in Auckland
+        self.batch(self.bakery, [self.post(self.bakery, "late", text="Booked late", when="2027-03-20T15:00:00Z", status="exported", approved=False)], "late.json")
+        alone = self.M.calendar([BAKERY], now=now)
+        both = self.M.calendar([BAKERY, "tide-clocks"], now=now)
+        self.assertEqual((both["today"], both["start"]), (alone["today"], alone["start"]))
+        self.assertEqual(both["today"], "2027-03-06")                       # a post still to go out today is not shown as past
+        self.assertEqual([p["title"] for p in both["posts"] if p["client"] == BAKERY], [p["title"] for p in alone["posts"]])
+        self.assertIn("Booked late", [p["title"] for p in both["posts"]])
+
+    def test_the_calendar_has_whole_weeks_and_each_networks_whole_caption(self):
+        now = datetime(2030, 1, 10, 15, tzinfo=timezone.utc)                # a Thursday
+        led = Ledger(self.bakery)
+        words = {"instagram": "Rye again on Saturday. " * 9 + "Come early.", "facebook": "The longer story of our rye. " * 8 + "Doors at seven."}
+        posts = [self.post(self.bakery, p, text=t, platform=p, topic_id="rye", when="2030-01-12T15:00:00Z") for p, t in words.items()]
+        changed = self.post(self.bakery, "later", text="Buns are back. " * 9, topic_id="buns", when="2030-01-13T15:00:00Z")
+        late = self.post(self.bakery, "late", text="Rolls are back at the counter. " * 5, topic_id="rolls", when="2030-01-14T15:00:00Z")
+        paragraphs = "Rye is out at seven.\n\nCome early, it goes fast.  Ask for the dark one if you like a sour loaf.\n\n#rye"
+        whole, second = (self.post(self.bakery, pid, text=paragraphs, topic_id=pid, when="2030-01-%sT15:00:00Z" % day) for pid, day in (("whole", "16"), ("second", "17")))
+        for post in posts + [changed, late, whole, second]:
+            key, why = led.reserve(post, "metricool", 101, batch="w.json")
+            self.assertIsNone(why)
+            led.mark_sent(key, "id-" + post.id)
+        changed.text = "Other words entirely, written after it was sent."
+        late.text = late.text.strip() + " Not on Monday."                   # the same first 80 characters
+        second.text = paragraphs.replace("#rye", "Closed on Monday.")
+        waits = self.post(self.bakery, "waits", text="Post me by hand. " * 9, status="exported", approved=False, when="2030-01-15T15:00:00Z")
+        self.batch(self.bakery, posts + [changed, late, whole, second, waits], "w.json")
+        out = self.M.calendar([BAKERY], now=now)
+        self.assertEqual((out["start"], out["days"], datetime.fromisoformat(out["start"]).strftime("%A")), ("2029-12-30", 28, "Sunday"))
+        on = lambda day: {p["platform"]: p for p in out["posts"] if p["day"] == day}
+        both = on("2030-01-12")
+        self.assertEqual({k: p["caption"] for k, p in both.items()}, words)
+        self.assertEqual({p["piece"] for p in both.values()}, {"rye"})
+        cut = on("2030-01-13")["instagram"]["caption"]                      # what was sent, never the words written since
+        self.assertTrue(cut.startswith("Buns are back.") and cut.endswith("\u2026"), cut)
+        self.assertEqual(on("2030-01-14")["instagram"]["caption"], ("Rolls are back at the counter. " * 5)[:80] + "\u2026")
+        self.assertEqual(on("2030-01-16")["instagram"]["caption"], paragraphs)            # line breaks and all
+        self.assertEqual(on("2030-01-17")["instagram"]["caption"], paragraphs[:80] + "\u2026")
+        self.assertEqual(on("2030-01-15")["instagram"]["caption"], waits.text)          # nothing was sent: it is the batch's own words
+
     def test_home_leaves_out_a_refusal_that_was_put_right_and_keeps_every_other(self):
         now = datetime(2030, 1, 10, 15, tzinfo=timezone.utc)
         led = Ledger(self.bakery)
@@ -182,24 +343,23 @@ class TestPressing(MissionCase):
         self.assertEqual(self.stage("earlier:old-1"), "draft")
         self.undo(ev["id"], 409)
         top = self.get("/api/history?client=" + BAKERY)[:2]
-        self.assertEqual({e["op"] for e in top}, {"approve", "undo"})
+        self.assertEqual([e["op"] for e in top], ["undo", "approve"])       # newest on top, also within one second
         self.assertTrue(next(e for e in top if e["op"] == "approve")["undone_at"])
         ops = [e["op"] for e in self.get("/api/history?client=" + BAKERY) if e["ts"] > "2021"]
         self.assertEqual(len(ops), 2)                                      # one press is one line, not two
 
     def test_words_that_changed_since_they_were_shown_are_not_approved(self):
         one = self.get("/api/item?client=%s&id=earlier:old-1" % BAKERY)
-        edit = self.client.post("/api/edit", json={"client": BAKERY, "id": "earlier:old-1", "text": "New words.", "visual": "A spoon"})
-        self.assertEqual(edit.status_code, 200)
+        edit = self.edit("earlier:old-1", "New words.", visual="A spoon")
         now = self.get("/api/item?client=%s&id=earlier:old-1" % BAKERY)
         self.assertEqual(now["script"], {"text": "New words.", "visual": "A spoon"})
         self.press("approve", ["earlier:old-1"], 409, seen={"earlier:old-1": one["digest"]})
         self.assertEqual(self.stage("earlier:old-1"), "draft")
         self.assertTrue(self.press("approve", ["earlier:old-1"], seen={"earlier:old-1": now["digest"]})["reviewed"])
-        self.undo(edit.get_json()["id"], 409)                             # the newer press comes first
+        self.undo(edit["id"], 409)                                        # the newer press comes first
 
     def test_a_person_changing_words_on_set_can_still_film_them(self):
-        say = lambda text: self.client.post("/api/edit", json={"client": BAKERY, "id": "earlier:old-2", "text": text, "visual": ""}).get_json()
+        say = lambda text: self.edit("earlier:old-2", text)
         first, second = say("One."), say("Two.")
         self.assertEqual(self.stage("earlier:old-2"), "approved")
         self.undo(second["id"])
@@ -306,6 +466,139 @@ class TestPressing(MissionCase):
         card = next(c for c in self.get("/api/snapshot")["clients"] if c["key"] == BAKERY)
         self.assertIn("damaged", card["error"])
         self.assertEqual(path.read_text(encoding="utf-8"), "{ broken\n")
+
+
+class TestOnlyWhatWasSeen(MissionCase):
+    """A yes, an edit and an undo touch the version that was on the page, and never a newer one."""
+
+    NEW = "Push a floured finger into the dough and count to three."
+
+    def setUp(self):
+        MissionCase.setUp(self)
+        self.path, _text = self.written(self.sid)
+
+    def rewrite(self, old="rarely the flour", new="never the flour"):
+        """The AI changes a line in the file and checks it."""
+        from smf.scripts import words
+        path = Path(self.path)
+        said = path.read_text(encoding="utf-8")
+        self.assertIn(old, said)
+        path.write_text(said.replace(old, new), encoding="utf-8")
+        words.check(self.bakery, "week 1", self.sid)
+
+    def typed(self, item):
+        return self.look(item)["script"]["text"].replace("Press a floured finger into the dough, about a knuckle deep.", self.NEW)
+
+    def test_an_edit_over_an_older_version_is_refused_and_the_newer_words_stay(self):
+        shown = self.look("earlier:old-2")
+        self.edit("earlier:old-2", "New price for loaf 2.")
+        said = self.edit("earlier:old-2", "Notes for loaf 2.", 409, seen=shown["digest"])["error"]
+        self.assertIn("nothing was saved over it", said)
+        self.assertEqual(self.look("earlier:old-2")["script"]["text"], "New price for loaf 2.")
+        shown, mine = self.look(self.script()), self.typed(self.script())
+        self.rewrite()
+        self.edit(self.script(), mine, 409, seen=shown["digest"])
+        self.assertIn("never the flour", self.look(self.script())["script"]["text"])
+        self.assertEqual([e["op"] for e in self.M.events(self.bakery)], ["edit"])
+
+    def test_an_edit_says_what_the_next_one_is_typed_over(self):
+        for item, one, two in (("earlier:old-1", "One.", "Two."), (self.script(), self.typed(self.script()), None)):
+            ev = self.edit(item, one, visual=self.look(item)["script"]["visual"])
+            self.assertEqual(ev["digest"], self.look(item)["digest"])
+            self.edit(item, two or one.replace("three", "four"), seen=ev["digest"], visual=self.look(item)["script"]["visual"])
+
+    def test_an_edit_from_a_page_that_does_not_say_what_it_showed_is_refused(self):
+        answer = self.client.post("/api/edit", json={"client": BAKERY, "id": "earlier:old-1", "text": "x"})
+        self.assertEqual(answer.status_code, 409)
+        self.assertIn("reload the page", answer.get_json()["error"])
+        self.assertEqual(self.look("earlier:old-1")["script"]["text"], "Words for loaf 1.")
+
+    def test_a_script_changed_while_it_is_being_approved_gets_no_yes(self):
+        real, mine = self.M._press, self.typed(self.script())
+        for item, meanwhile in (("earlier:old-1", lambda: E.decide(self.bakery, "old-1", E.item(self.bakery, "old-1")["rev"], "edit", words="Do not approve me.")),
+                                (self.script(), self.rewrite)):
+            before = len(self.M.events(self.bakery))
+
+            def press(*args, **more):
+                meanwhile()
+                return real(*args, **more)
+            with unittest.mock.patch.object(self.M, "_press", side_effect=press):
+                self.press("approve", [item], 409, seen={item: self.look(item)["digest"]})
+            self.assertEqual((self.stage(item), len(self.M.events(self.bakery))), ("draft", before))
+        real_edit = self.M.B.edit                                       # and an approved one keeps its yes only for the words just typed
+
+        def edit(*args):
+            after = real_edit(*args)
+            self.rewrite("never the flour", "hardly the flour")
+            return after
+        self.press("approve", [self.script()])
+        with unittest.mock.patch.object(self.M.B, "edit", side_effect=edit):
+            self.assertFalse(self.edit(self.script(), self.typed(self.script()), visual=self.look(self.script())["script"]["visual"])["kept"])
+        self.assertEqual(self.stage(self.script()), "draft")
+        self.assertNotEqual(mine, self.look(self.script())["script"]["text"])
+
+    def test_a_list_of_titles_refuses_a_script_that_changed_since_it_was_opened(self):
+        ids = ["earlier:old-1", self.script()]
+        listed = {i: self.look(i)["digest"] for i in ids}
+        self.rewrite()
+        said = self.press("approve", ids, 409, listed=listed)["error"]
+        self.assertIn("Why is my loaf dense?", said)
+        self.assertEqual({self.stage(i) for i in ids}, {"draft"})
+        ev = self.press("approve", ids, listed={i: self.look(i)["digest"] for i in ids})
+        self.assertNotIn("reviewed", ev)                                # a title was on screen, the words were not
+        self.assertEqual({self.stage(i) for i in ids}, {"approved"})
+
+    def test_a_video_made_again_gets_no_ok_and_undo_takes_back_the_one_that_was_watched(self):
+        from smf.posting import finished as FIN
+        item = "video:" + REL
+        self.film()
+        a = self.items()[item]["sha256"]
+        self.film(b"made again" * 90)
+        for op, more in (("ok", {}), ("changes", {"note": "Sound drops"})):
+            self.assertIn("Watch it again", self.press(op, [item], 409, seen={item: a}, **more)["error"])
+        self.assertEqual(self.items()[item]["flags"], ["to check"])
+        self.film()
+        ev = self.press("ok", [item], seen={item: a})
+        self.film(b"made again" * 90)
+        self.undo(ev["id"])
+        self.assertEqual(FIN.latest(FIN.read(self.bakery)[0]), {})      # the yes was A's, and it is A's that is gone
+
+    def test_undoing_a_taken_back_yes_gives_it_only_to_the_same_words(self):
+        self.press("approve", [self.script()])
+        self.undo(self.press("reopen", [self.script()])["id"])
+        self.assertEqual(self.stage(self.script()), "approved")
+        ev = self.press("reopen", [self.script()])
+        self.rewrite()
+        self.assertIn("approve it in Script review", self.undo(ev["id"], 409)["error"])
+        self.assertEqual(self.stage(self.script()), "draft")
+
+    def test_undo_never_takes_back_a_newer_edit_made_on_the_brands_own_board(self):
+        from smf.studio.review import board as B
+        mine = self.edit("earlier:old-1", "Mission edit.")
+        E.decide(self.bakery, "old-1", E.item(self.bakery, "old-1")["rev"], "edit", words="New Board edit.")
+        self.undo(mine["id"], 409)
+        self.assertEqual(self.look("earlier:old-1")["script"]["text"], "New Board edit.")
+        shot = self.look(self.script())["script"]["visual"]
+        mine = self.edit(self.script(), self.typed(self.script()), visual=shot)
+        B.edit(self.bakery, "week 1", self.sid, B.script(self.bakery, "week 1", self.sid)["rev"], {"line-1": {"say": "Press it once."}})
+        self.undo(mine["id"], 409)
+        self.assertIn("Press it once.", self.look(self.script())["script"]["text"])
+
+    def test_lines_kept_before_this_still_undo_what_they_did(self):
+        def older(ev):                                                  # as version 2.1.0 wrote it
+            path = Path(self.bakery.state_dir, self.M.LOG)
+            rows = [{k: v for k, v in json.loads(x).items() if k != "stands"} for x in path.read_text(encoding="utf-8").splitlines()]
+            path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+            return ev["id"]
+        self.undo(older(self.edit("earlier:old-2", "Typed.")))
+        self.assertEqual((self.look("earlier:old-2")["script"]["text"], self.stage("earlier:old-2")), ("Words for loaf 2.", "approved"))
+        for op, item in (("approve", "earlier:old-1"), ("reopen", "earlier:old-2"), ("approve", self.script())):
+            was = self.stage(item)
+            self.undo(older(self.press(op, [item])))
+            self.assertEqual(self.stage(item), was)
+        self.press("approve", [self.script()])
+        said = self.undo(older(self.press("reopen", [self.script()])), 409)["error"]      # nothing says which words had the yes
+        self.assertIn("approve it in Script review", said)
 
 
 class TestThePageItself(MissionCase):
@@ -458,8 +751,9 @@ class TestWhatAPersonReads(MissionCase):
     def test_a_brand_with_no_posts_answers_its_own_address_in_words(self):
         with self.client.get("/b/%s/" % CLINIC) as answer:
             text = answer.get_data(as_text=True)
-            self.assertEqual((answer.status_code, answer.mimetype), (404, "text/html"), text)
-        self.assertIn('href="/b/%s/board"' % CLINIC, text)
+            self.assertEqual((answer.status_code, answer.mimetype), (200, "text/html"), text)      # the brand is there: only its posts are not
+        self.assertIn("has no posts yet", text)
+        self.assertIn('href="board"', text)
 
     def test_a_day_still_to_come_is_not_when_something_changed(self):
         self.bring([work(7, updated="2099-01-19T09:00:00Z"),

@@ -44,17 +44,24 @@ def main(argv):
     env_python = bootstrap.env_python()
     inside = bootstrap.running_inside_env()
 
+    # Started again by the lines below, and still not inside: the environment is damaged. Once is enough.
+    again = bool(env_python) and os.environ.get("FACTORY_RELAUNCHED") == env_python
+
     asks_help = "--help" in argv[1:] or "-h" in argv[1:]
     if verb not in PRE_ENV_VERBS and not inside and not (asks_help and verb in HELP_BEFORE_SETUP and not env_python):
         if not env_python:
             print("The Social Media Factory is not set up on this computer yet.\n"
                   "Next step: python factory.py setup")
             return 3
+        if again:
+            print("The Social Media Factory's own Python is damaged, so nothing was done.\n"
+                  "Next step: python factory.py setup (it puts this right)")
+            return 3
         # Re-run this same command inside the Social Media Factory's own Python. subprocess (not exec) because
         # exec does not hand the exit code back reliably on Windows. The second Python is asked for
         # UTF-8 too, or it reads the console's code page again and cannot print every language.
         return subprocess.call([env_python, os.path.join(ROOT, "factory.py")] + list(argv),
-                               env=bootstrap.child_surroundings())
+                               env=bootstrap.child_surroundings({"FACTORY_RELAUNCHED": env_python}))
 
     if verb in ("help", "-h", "--help"):
         print(__doc__.strip())
@@ -70,9 +77,9 @@ def main(argv):
         return bootstrap.setup(argv[1:])
 
     # status and doctor prefer the Social Media Factory's Python when it exists (they can then test imports).
-    if verb in ("status", "doctor") and env_python and not inside:
+    if verb in ("status", "doctor") and env_python and not inside and not again:
         return subprocess.call([env_python, os.path.join(ROOT, "factory.py")] + list(argv),
-                               env=bootstrap.child_surroundings())
+                               env=bootstrap.child_surroundings({"FACTORY_RELAUNCHED": env_python}))
 
     from smf import cli
     return cli.main(argv)

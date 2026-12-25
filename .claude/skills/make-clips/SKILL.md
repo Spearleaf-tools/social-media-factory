@@ -32,7 +32,7 @@ the transcript is free and runs on this computer. If an editor already made a su
 the video, that can be used instead of paying for a transcript (`--srt`), with less precision.
 **Say what they lose before they choose it:** no fine cut, no captions on the videos, and
 `variants verify` cannot check the words, so a person watches each version and delivery takes
-`--watched-by "Their Name"`.
+`--watched-by "Their Name"`. Subtitles never replace a paid transcript unless they ask for that (`--again`).
 
 ## 1. Get the recording in
 
@@ -94,6 +94,10 @@ It tells you when a moment sits too close to the host's voice to cut cleanly, an
 3. `factory.py validate-cuts --brand <id> --recording <folder>` listens to every finished clip
    with a second, independent speech model and checks the first words, the joins and the last
    words, and that no words from a wrong take you cut are still heard. A clip that fails is fixed and cut again, not shipped. A clip it could not check is not a pass either: watch that one yourself before it goes anywhere.
+
+**When something changes later** (a new video file, another cut, a misheard word put right in the transcript), run the steps
+after it again: rough cut, fine cut, plan, render, verify. Only what changed is made again, and an old version is never
+delivered as the new one.
 
 Show the person the clips, and say what they are: **trimmed, not edited yet**. Rough and fine cuts are deliberately
 plain: full frame, no text. A brand whose settings say `"video": {"edit": {"style": "full"}}` gets every clip edited
@@ -177,7 +181,10 @@ Every command here takes `--brand <id> --recording <folder>`.
    - A clip whose graphics are not approved waits. If they decide they want it without them, and only then, plan it
      again with `--plain`.
 2. **Make them.** `factory.py variants render`. A HOLD clip with no sign-off is made only as a
-   stamped preview for the named person to watch: add `--preview`.
+   stamped preview for the named person to watch: add `--preview`. On their yes, write it into the cut list with the
+   date and time: `- **Signed off:** Ava Lindqvist, 20 December, 14:10`. **They sign off; you never do.** It is a yes to
+   that preview. If its cut, its words or its text changes, it waits again: plan it, make a new preview, and write a new
+   line once they have watched that one. A sign-off written before the new cut was made does not count for it.
 3. **Look.** Open a few versions with the person. Captions should match the words; text should
    sit clear of the face.
 4. **Check.** `factory.py variants verify` opens every finished file and checks what is in it. A
@@ -192,10 +199,16 @@ Every command here takes `--brand <id> --recording <folder>`.
    checked versions and their words are copied into the brand's video inbox, named so posting
    understands them. A version that has not passed its check goes only if a person watched it
    (`--watched-by "Their Name"`). `factory.py variants status` shows where every clip stands.
+   **"The inbox still holds a different video":** an earlier version is there, nothing in the inbox is ever overwritten, and
+   posting would use the old one. If it is already scheduled, take that back first (**post**, `change-a-post.md`). Then move
+   the old video and the words files beside it into a folder called `replaced` in this recording's folder under
+   Output/video, and deliver again. Never delete it.
 
 ## 7. Hand off
 
-"Your clips are in the inbox. Shall I plan one a day?" Then **post** (section C).
+"Your clips are in the inbox. Shall I plan one a day?" Then **post** (section C). A brand with no scheduling service
+posts them by hand instead: "Shall I put them in a ready-to-post folder?" Then **post** (section A, "A finished
+video, posted by hand").
 
 ## Reporting
 

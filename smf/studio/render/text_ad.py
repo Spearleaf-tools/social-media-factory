@@ -30,7 +30,7 @@ CSS = """
 .adbox > *{max-width:100%;}
 .shout{font-family:"smf-poster",sans-serif;font-weight:400;text-transform:uppercase;line-height:1.06;
   letter-spacing:.004em;color:var(--head);text-wrap:balance;}
-.shout .mark{color:var(--accent);}
+.shout .mark{color:var(--accent);} .shout.tall{line-height:1.36;}
 .subline{font-family:"smf-display",sans-serif;font-weight:800;text-transform:uppercase;line-height:1.2;
   letter-spacing:-0.005em;color:var(--body);margin-top:1.1em;max-width:26ch;text-wrap:balance;}
 .bar{display:inline-block;background:var(--pill-bg);color:var(--pill-fg);font-family:"smf-display",sans-serif;
@@ -75,7 +75,8 @@ def build(kit, spec, size):
             n = len(headline.replace("\n", ""))
             head_px = L.px(176 if n <= 24 else 150 if n <= 40 else 124 if n <= 60 else 102, size)
         # A lead text: it starts oversized and comes down alone, so a short headline fills the card.
-        head = L.fit("headline", L.rich(headline, s.get("accent"), warnings), head_px, 54, "shout", lead=1.5)
+        head = L.fit("headline", L.rich(headline, s.get("accent"), warnings), head_px, 54,
+                     "shout tall" if L.marked_capitals(headline) else "shout", lead=1.5)
         sub = (L.fit("second line", L.esc(s["subline"]).replace("\n", "<br>"), L.px(46 if statement else 40, size), 24,
                      "subline") if s.get("subline") else "")
         bar = L.fit("button", L.esc(s["button"]), L.px(34, size), 20, "bar") if s.get("button") and not statement else ""

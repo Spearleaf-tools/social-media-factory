@@ -16,7 +16,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import unicodedata
 from collections import defaultdict
 from datetime import datetime, timedelta
 from statistics import median
@@ -27,11 +26,12 @@ from smf.posting import hand_posted as H
 from smf.posting import results as R
 from smf.posting import score
 from smf.posting import state as S
-from smf.posting.shorts import VIDEO_EXTENSIONS
+from smf.posting.shorts import VIDEO_EXTENSIONS, _is_inside
 from smf.studio import grounding, journal
 from smf.studio import posts as P
 from smf.studio import topics
 from smf.studio.files import StudioError
+from smf.studio.lint import x_length, x_links
 
 USAGE = """
 python factory.py x save     --brand <id> --text "<their words>" [--proof <proof id>]   (--file <path> for long text)
@@ -41,14 +41,9 @@ python factory.py x accounts --brand <id> [--add <@name> --why "<why them>"] [--
 python factory.py x check    --brand <id> --batch <batch>   (or --file <text file>)  [--allow-link]
 python factory.py x review   --brand <id> [--days <age of the post when compared, default 7>]
 """
-LIMIT, LINK_LENGTH = 280, 23
-# X counts these characters as 1 and everything else as 2 (docs.x.com, "counting characters").
-ONE = ((0, 0x10FF), (0x2000, 0x200D), (0x2010, 0x201F), (0x2032, 0x2037))
-# The parts of one emoji that add nothing: joined emoji, skin tones, variation marks, the second flag letter.
-EMOJI_TAIL = re.compile("\u200d.|[\ufe0f\U0001F3FB-\U0001F3FF\U000E0020-\U000E007F]|(?<=[\U0001F1E6-\U0001F1FF])"
-                        "[\U0001F1E6-\U0001F1FF]")
-LINK = re.compile(r"https?://\S+|(?<![@\w.-])(?:[\w-]+\.)+[A-Za-z]{2,}(?![\w-])(?:/\S*)?")
+LIMIT = 280
 GLUED = re.compile(r"[a-z0-9][.!?][A-Z][a-z]*")
+DEGREE = re.compile(r"\bPh\.D\b")
 DEFAULTS = {"posts": 2, "video": 0, "accounts": []}
 
 
@@ -74,6 +69,15 @@ def settings(brand):
 def _save_settings(brand, data):
     os.makedirs(_file(brand, ""), exist_ok=True)
     brands.write_text_atomic(_file(brand, "settings.json"), json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+
+
+def _read(brand, path):
+    """A text file they named. Another brand's words are never read into this one's."""
+    others = [os.path.join(brands.CLIENT_DIR, b) for b in brands.list_brands() if b != brand.id]
+    if any(_is_inside(path, home) for home in others) and not _is_inside(path, brand.home):
+        raise XError("That file belongs to another brand, not to %s. Nothing was read from it." % brand.name)
+    with open(path, "r", encoding="utf-8-sig") as f:
+        return f.read()
 
 
 # ----------------------------------------------------------------------------- ideas
@@ -102,12 +106,29 @@ def _x_posts(brand):
     return out, bad
 
 
+def _written_from(brand):
+    """The sources X posts were written from. A topic's id is its title, so two runs can each have a topic with the
+    same id. A post that kept its source says which one it was. For the others the topics are taken in the order
+    of their runs, X's own first: one post, the first of them; two posts, the first two."""
+    sources, written, out = defaultdict(list), defaultdict(int), set()
+    for run in sorted(topics.list_runs(brand), key=lambda r: not r.startswith("x-")):
+        for t in topics.load_run(brand, run):
+            if t.get("source_ref") not in sources[t.get("topic_id")]:
+                sources[t.get("topic_id")].append(t.get("source_ref"))
+    for p in _x_posts(brand)[0]:
+        if getattr(p, "source_ref", ""):
+            out.add(p.source_ref)
+        else:
+            written[(p.topic_id, p.identity)] += 1          # one topic can be a post for each of the brand's voices
+    for (topic_id, _identity), n in written.items():
+        out.update(sources[topic_id][:n])
+    return out
+
+
 def ideas(brand):
     """(unused, how many are used, unreadable lines). Used means an X post was written from it."""
     rows, bad = S.read_lines(_file(brand, "ideas.jsonl"))
-    sources = {t.get("topic_id"): t.get("source_ref") for run in topics.list_runs(brand)
-               for t in topics.load_run(brand, run)}
-    posted_from = {sources.get(p.topic_id) for p in _x_posts(brand)[0]}
+    posted_from = _written_from(brand)
     unused, used = [], 0
     for row in rows:
         entry = journal.get(brand, row["entry"])
@@ -146,25 +167,17 @@ def today(brand, now=None):
 
 
 # ----------------------------------------------------------------------------- format
-def x_length(text):
-    """The length as X counts it."""
-    text = unicodedata.normalize("NFC", text)
-    links = LINK.findall(text)
-    text = EMOJI_TAIL.sub("", LINK.sub("", text))
-    return len(links) * LINK_LENGTH + sum(1 if any(a <= ord(c) <= b for a, b in ONE) else 2 for c in text)
-
-
 def check_text(text, allow_link=False):
     """[(is it a problem, words)] for one post, reply or thread part."""
     text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
     out = []
     if x_length(text) > LIMIT:
         out.append((True, "%d characters as X counts them; the limit here is %d." % (x_length(text), LIMIT)))
-    glued = GLUED.findall(text)
+    glued = GLUED.findall(DEGREE.sub("PhD", text))
     for bit in glued:
         out.append((True, "'%s' has no space after the punctuation. X can turn that into a link." % bit))
     if not allow_link:
-        for link in LINK.findall(text):
+        for link in x_links(text):
             if not any(g in link for g in glued):
                 out.append((True, "'%s' will be a link. Put links in the first reply, or run with --allow-link if "
                                   "they want it in the post." % link))
@@ -180,8 +193,7 @@ def check(brand, batch="", file="", allow_link=False):
     if bool(batch) == bool(file):
         raise XError("Name one thing to check: --batch <batch> or --file <text file>.")
     if file:
-        with open(file, "r", encoding="utf-8-sig") as f:
-            parts = [("the text", f.read())]
+        parts = [("the text", _read(brand, file))]
     else:
         path = brand.path("Output", "batches", batch if batch.endswith(".json") else batch + ".json")
         if not os.path.isfile(path):
@@ -289,8 +301,7 @@ def main(args):
         if action == "save":
             text = opts.get("--text", "")
             if "--file" in opts:
-                with open(opts["--file"], "r", encoding="utf-8-sig") as f:
-                    text = f.read()
+                text = _read(brand, opts["--file"])
             entry = save_idea(brand, text, opts.get("--proof", ""))
             lines, code = ["Saved for X as journal:%s." % entry["id"]], 0
         elif action == "today":

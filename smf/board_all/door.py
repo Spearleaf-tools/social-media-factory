@@ -96,21 +96,25 @@ def holder(port=PORT):
     return "older" if who == "us" and _pid(port) is None else who
 
 
+def run_alone(args, log):
+    """Start one factory.py command as a program of its own: whatever asked for it can end, and it stays."""
+    os.makedirs(bootstrap.STATE_DIR, exist_ok=True)
+    alone = ({"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
+             if sys.platform == "win32" else {"start_new_session": True})
+    with open(os.path.join(bootstrap.STATE_DIR, log), "ab") as out:
+        # Setup may be running on a Python without Flask, so this names the Factory's own.
+        return subprocess.Popen([bootstrap.env_python() or sys.executable, os.path.join(bootstrap.ROOT, "factory.py")] + args,
+                                cwd=bootstrap.ROOT, env=bootstrap.child_surroundings(), stdin=subprocess.DEVNULL,
+                                stdout=out, stderr=out, **alone)
+
+
 def open_up(wait=30):
     """See that this copy's Mission Control is running, and say who has the address. When nobody has, it is started
     as a program of its own: whatever asked for it can end, and Mission Control stays."""
     who = holder(PORT)
     if who != "nobody":
         return who
-    os.makedirs(bootstrap.STATE_DIR, exist_ok=True)
-    alone = ({"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
-             if sys.platform == "win32" else {"start_new_session": True})
-    with open(os.path.join(bootstrap.STATE_DIR, "mission-control.log"), "ab") as log:
-        # Setup may be running on a Python without Flask, so this names the Factory's own.
-        started = subprocess.Popen([bootstrap.env_python() or sys.executable, os.path.join(bootstrap.ROOT, "factory.py"),
-                                    "boards", "--no-browser"],
-                                   cwd=bootstrap.ROOT, env=bootstrap.child_surroundings(), stdin=subprocess.DEVNULL,
-                                   stdout=log, stderr=log, **alone)
+    started = run_alone(["boards", "--no-browser"], "mission-control.log")
     end, over = time.monotonic() + wait, False
     while who == "nobody" and not over and time.monotonic() < end:
         time.sleep(0.2)

@@ -75,7 +75,8 @@ import tempfile
 import time
 
 from smf import keys
-from smf.video.common import (VideoError, as_brand, concat_line, fmt_ts, is_number_token, join_parts, probe_duration,
+from smf.video.common import (SQUARE_PIXELS, VideoError, as_brand, concat_line, fmt_ts, is_number_token,
+                              join_parts, own_or_outside, probe_duration, to_ordinary_colour,
                               programs, read_json, run, safe_name, tokens_of, write_json_atomic, write_text_atomic)
 from smf.video import sounds
 from smf.brands import replace_patiently
@@ -130,6 +131,7 @@ def model_knows(plan, what):
 MIN_SHOT = 0.8              # seconds: shorter than this and a shot does not read
 MIN_SPEED, MAX_SPEED = 0.25, 4.0    # a shot's "speed": 0.5 is half-speed slow motion
 IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".tif", ".tiff", ".bmp")
+NOTE_EXT = (".txt", ".md", ".json", ".csv", ".srt", ".vtt", ".docx", ".pdf")     # written about footage, not footage
 # a still image holds the screen with a slow, steady move, so it reads as chosen rather than frozen
 MOVES = ("in", "out", "left", "right", "up", "down", "none")
 MOVE_ZOOM = 0.12                    # how far a move travels over the whole shot
@@ -157,14 +159,14 @@ def _find(brand, film, written):
         return None
     written = written.strip().strip('"')
     if os.path.isabs(written):
-        return written if os.path.isfile(written) else None
+        return own_or_outside(as_brand(brand), written) if os.path.isfile(written) else None
     parts = [p for p in re.split(r"[\\/]+", written) if p not in ("", ".")]
     if any(p == ".." for p in parts):
         return None
     for base in (film_dir(brand, film), as_brand(brand).home):
         candidate = os.path.join(base, *parts)
         if os.path.isfile(candidate):
-            return candidate
+            return own_or_outside(as_brand(brand), candidate)
     return None
 
 
@@ -305,11 +307,13 @@ def scan_footage(brand):
     data = load_footage(brand)
     files = data["files"]
     by_file = {entry.get("file"): fid for fid, entry in files.items() if isinstance(entry, dict)}
-    present = {}
+    present, skipped = {}, []
     for root, _dirs, names in os.walk(folder):
         for name in sorted(names):
             ext = os.path.splitext(name)[1].lower()
             if name.startswith(".") or name == FOOTAGE_FILE or (ext not in VIDEO_EXT and ext not in IMAGE_EXT):
+                if not name.startswith(".") and ext not in NOTE_EXT:
+                    skipped.append(name)
                 continue
             full = os.path.join(root, name)
             present[os.path.relpath(full, brand.home).replace(os.sep, "/")] = full
@@ -336,7 +340,7 @@ def scan_footage(brand):
     data["_about"] = FOOTAGE_ABOUT
     write_json_atomic(footage_file(brand), data)
     return {"path": footage_file(brand), "folder": folder, "files": len(present), "added": added,
-            "returned": returned, "missing": missing, "unnamed": unnamed}
+            "returned": returned, "missing": missing, "unnamed": unnamed, "skipped": skipped}
 
 
 def footage_sources(footage):
@@ -1507,9 +1511,9 @@ def _colour(plan):
     return "0x" + (c if re.fullmatch(r"[0-9a-fA-F]{6}", c) else "000000")
 
 
-def _picture_filter(plan, src, crop, speed=1.0):
+def _picture_filter(plan, src, crop, speed=1.0, colour=""):
     w, h = _size(plan)
-    parts = ["crop=%s" % crop] if crop else []
+    parts = (["crop=%s" % crop] if crop else []) + [colour + SQUARE_PIXELS]
     if (src.get("fit") or "fill") == "pad":
         parts.append("scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:-1:-1:color=%s"
                      % (w, h, w, h, _colour(plan)))
@@ -1517,7 +1521,8 @@ def _picture_filter(plan, src, crop, speed=1.0):
         parts.append("scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d" % (w, h, w, h))
     if float(speed) != 1.0:
         parts.append("setpts=PTS/%.4f" % float(speed))      # frames are repeated, never invented
-    parts.append("fps=%d,setsar=1,format=yuv420p" % _fps(plan))
+    # Counted from the moment asked for: a screen recording stores no frame while nothing moves, and the last one is held.
+    parts.append("fps=%d:start_time=0,setsar=1,format=yuv420p" % _fps(plan))
     return ",".join(parts)
 
 
@@ -1543,6 +1548,16 @@ def _still_filter(plan, src, crop, move, frames):
     parts.append("zoompan=z='%s':x='%s':y='%s':d=1:s=%dx%d:fps=%d" % (z, x, y, w, h, _fps(plan)))
     parts.append("setsar=1,format=yuv420p")
     return ",".join(parts)
+
+
+def _one_picture(path, work):
+    """An image the video program can hold on screen. A GIF cannot be held as it is, so its first picture is taken."""
+    if os.path.splitext(path)[1].lower() != ".gif":
+        return path
+    ff, _fp = programs()
+    out = os.path.join(work, "still-%s.png" % hashlib.sha1(path.encode("utf-8")).hexdigest()[:10])
+    run([ff, "-y", "-v", "error", "-i", path, "-frames:v", "1", out], "take the picture out of '%s'" % os.path.basename(path))
+    return out
 
 
 def _encode_args(plan):
@@ -1617,20 +1632,22 @@ def render(brand, film, dry_run=False, say=print):
             if s.get("card"):
                 w, h = _size(plan)
                 cmd = [ff, "-y", "-v", "error", "-loop", "1", "-framerate", str(fps), "-i",
-                       _find(brand, film, s["card"]), "-frames:v", str(s["frames"]), "-an", "-vf",
+                       _one_picture(_find(brand, film, s["card"]), work), "-frames:v", str(s["frames"]), "-an", "-vf",
                        "scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:-1:-1:color=%s,fps=%d,setsar=1,"
                        "format=yuv420p" % (w, h, w, h, _colour(plan), fps)]
             elif sources[s["source"]].get("image"):
                 src = (plan.get("sources") or {})[s["source"]]
                 cmd = [ff, "-y", "-v", "error", "-threads", str(THREADS), "-loop", "1", "-framerate", str(fps), "-i",
-                       sources[s["source"]]["path"], "-frames:v", str(s["frames"]), "-an", "-vf",
+                       _one_picture(sources[s["source"]]["path"], work), "-frames:v", str(s["frames"]), "-an", "-vf",
                        _still_filter(plan, src, s.get("crop") or src.get("crop"), s.get("move") or src.get("move") or "in",
                                      s["frames"])]
             else:
                 src = (plan.get("sources") or {})[s["source"]]
-                cmd = [ff, "-y", "-v", "error", "-threads", str(THREADS), "-ss", "%.3f" % s["at"], "-i", sources[s["source"]]["path"],
+                cmd = [ff, "-y", "-v", "error", "-threads", str(THREADS), "-noaccurate_seek", "-ss", "%.3f" % s["at"], "-i",
+                       sources[s["source"]]["path"],
                        "-frames:v", str(s["frames"]), "-an", "-vf",
-                       _picture_filter(plan, src, s.get("crop") or src.get("crop"), s.get("speed", 1.0))]
+                       _picture_filter(plan, src, s.get("crop") or src.get("crop"), s.get("speed", 1.0),
+                                       to_ordinary_colour(sources[s["source"]]["path"]))]
             _run_twice(cmd + _encode_args(plan) + [out], "make shot %d" % k)
             got = probe_duration(out)
             if abs(got - s["frames"] / float(fps)) > 1.5 / fps:

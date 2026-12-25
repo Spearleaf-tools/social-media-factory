@@ -36,7 +36,7 @@ import os
 import re
 
 from smf.research import numbers, store
-from smf.research.apify import Apify, money
+from smf.research.apify import Apify, ApifyError, money
 
 SOURCES = {"reddit": "reddit_search", "x": "x_search"}
 MIN_THEME = 3
@@ -308,13 +308,20 @@ def listen(brand, terms, sources=("reddit", "x"), max_items=None, community=None
         return {"ran": False, "estimate": {"usd": round(total, 4), "parts": {s: p["estimate"] for s, p in plans.items()}},
                 "plan": plans}
 
-    posts, warnings, results = [], [], {}
+    posts, warnings, results, failed = [], [], {}, []
     for s in sources:
         extra = {"withinCommunity": community, "searchTime": since} if s == "reddit" else None
-        res = client.run(SOURCES[s], terms, max_items=max_items, extra=extra, confirm=True)
+        try:
+            res = client.run(SOURCES[s], terms, max_items=max_items, extra=extra, confirm=True)
+        except ApifyError as e:                     # money may already be spent on the other source: keep what did arrive
+            failed.append(e)
+            warnings.append("%s: nothing came back. %s" % (s, e))
+            continue
         results[s] = res
         warnings += ["%s: %s" % (s, w) for w in res["warnings"]]
         posts += tidy(res["items"], s)
+    if not results:
+        raise failed[0]
 
     reading = analyse(posts, terms)
     run_dir = store.new_run_dir(brand, "listen", "-".join(terms), today)
@@ -325,7 +332,7 @@ def listen(brand, terms, sources=("reddit", "x"), max_items=None, community=None
     store.write_text(brand, os.path.join(run_dir, "summary.md"), render(brand, terms, reading))
     combined = {"count": len(reading["posts"]), "warnings": warnings, "estimated_usd": round(total, 4),
                 "ceiling_usd": round(sum(r["ceiling_usd"] for r in results.values()), 2),
-                "partial": any(r["partial"] for r in results.values()),
+                "partial": bool(failed) or any(r["partial"] for r in results.values()),
                 "actor": ", ".join(r["actor"] for r in results.values()),
                 "their_fields_seen": sorted({f for r in results.values() for f in r["their_fields_seen"]})}
     store.write_record(brand, run_dir, "listen", {"terms": terms, "sources": sources, "community": community,

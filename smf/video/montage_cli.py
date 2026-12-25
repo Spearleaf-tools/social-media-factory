@@ -80,6 +80,10 @@ def _say_footage(found, brief=False):
     if found["unnamed"]:
         print("No note yet on what is in: %s. Look at a few frames of each with the person and write it under "
               "\"shows\", with \"credit\" for anything that is not their own." % ", ".join(found["unnamed"]))
+    if found["skipped"]:
+        print("Left out, because this cannot use that kind of file: %s.%s" % (
+            ", ".join(found["skipped"]), " An iPhone photo (.HEIC) works once it is saved as a JPEG."
+            if any(n.lower().endswith((".heic", ".heif")) for n in found["skipped"]) else ""))
     if not brief and found["files"] == 0:
         print("Nothing to cut from yet. Ask the person to put their footage and pictures in that folder: finished "
               "videos, raw recordings, screen captures, renders, logo animations, stills.")

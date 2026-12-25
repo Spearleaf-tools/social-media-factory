@@ -491,6 +491,8 @@ class TestPlanTopic(WritingCase):
 
     def test_a_second_identity_avoids_the_first_ones_shapes(self):
         """Where a shape that suits the platform is still free. Fit to the platform comes first."""
+        self.brand.data["audience"]["objections"] = [{"id": "o1", "value": "I have no time."}, {"id": "o2", "value": "It is dear."}]
+        self.brand.data["person"] = {"stories": [{"id": "s%d" % n, "text": "The day the oven died."} for n in range(5)]}
         alone = self.shapes_of(plan.plan_topic(self.approved(), self.brand, "company", "reach"), "company")
         first = plan.plan_topic(self.approved(), self.brand, "person", "reach")
         both = plan.plan_topic(first, self.brand, "company", "reach")

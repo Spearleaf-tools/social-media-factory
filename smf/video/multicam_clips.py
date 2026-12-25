@@ -37,7 +37,7 @@ import os
 
 from smf.studio.lint import Finding
 from smf.video import cutlist, gate, multicam, rough_cut
-from smf.video.common import (CUT_LIST_FILE, VideoError, fmt_ts, join_parts, locate, merge_report, output_dir,
+from smf.video.common import (CUT_LIST_FILE, VideoError, file_stamp, fmt_ts, join_parts, locate, merge_report, output_dir,
                               probe_duration, resolve, usable_part, write_json_atomic)
 
 MADE_WITH = "two cameras"
@@ -158,9 +158,10 @@ def resolve_cuts(planned, snapper, silences, lo, hi):
 
 def part_name(cut, shots, ready, encoder):
     """A part is only reused when EVERYTHING that shaped it is the same: the stretch, the shots
-    inside it, the files and their offsets, the picture's size and the encoder. Anything less and
+    inside it, the files as they are now and their offsets, the picture's size and the encoder. Anything less and
     changing who is on which camera would quietly keep serving yesterday's pictures."""
-    recipe = json.dumps([shots, multicam.files_record(ready["brand"], ready["files"]), ready["size"], ready["fps_text"],
+    now = {key: file_stamp(f["path"]) for key, f in ready["files"].items()}
+    recipe = json.dumps([shots, now, multicam.files_record(ready["brand"], ready["files"]), ready["size"], ready["fps_text"],
                          ready["look_at"], ready["left"], encoder], sort_keys=True, ensure_ascii=True)
     return "two-camera-%010.3f-%010.3f-%s.mp4" % (cut[0], cut[1], hashlib.sha1(recipe.encode("utf-8")).hexdigest()[:10])
 
@@ -212,6 +213,8 @@ def make_clips(brand, recording, cut_list_path=None, only=None, dry_run=False, l
     chosen = multicam.pick_encoder(encoder)
     out_dir = output_dir(brand, recording, "rough")
     if not dry_run:
+        from smf.video import variants                  # here, because it reads what this file writes
+        variants.keep_sign_offs(brand, recording)
         os.makedirs(os.path.join(out_dir, "parts"), exist_ok=True)
     width, height = ready["size"]
     report = {"schema": 1, "kind": "rough", "made_with": MADE_WITH, "brand": brand.id, "recording": recording,

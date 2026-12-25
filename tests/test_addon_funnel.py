@@ -234,6 +234,8 @@ class TestWhatItRefuses(FunnelCase):
         plan = F.load(self.bakery)
         plan["keywords"].append(dict(row, state="retired"))
         self.assertEqual(self.problems(plan), "", "a retired row may hold a word that is in use again")
+        plan["keywords"].append(dict(row, word="ADVENT", giveaway="gw07", state="retired"))
+        self.assertEqual(self.problems(plan), "", "and its giveaway may be gone from the shelf")
         self.refuse(lambda p: p["giveaways"][0].update(link=""), "nothing to send")
         self.refuse(lambda p: p["giveaways"][0].update(link="http://example.com/x"), "https://")
         self.refuse(lambda p: p["giveaways"][0].update(link="", file="Inputs/card.pdf"), "not there, or is empty")
@@ -416,6 +418,116 @@ class TestGoingLive(FunnelCase):
         self.assertEqual(usable(), [])
         self.assertIs(brands.load("maple-and-main").data["offers"][0]["keyword_ready"], False)
 
+    def words(self):
+        """{word: (what the library says it delivers, the sentence)} for each word posts may ask for now."""
+        library = cta.load_library(brands.load("maple-and-main"))
+        return {c["keyword"]: (c["delivers"], c["text"]) for c in cta.eligible_for_lead_gen(library, "instagram")
+                if c["kind"] == "keyword"}
+
+    def in_the_library(self, edit):
+        place = Path(cta.library_path(self.bakery))
+        library = json.loads(place.read_text(encoding="utf-8"))
+        edit(library["ctas"])
+        place.write_text(json.dumps(library), encoding="utf-8")
+
+    def switched_on(self):
+        plan = self.passed_tests()
+        self.assertEqual(self.run_cli("ready", "--brand", "maple-and-main", "--word", "STARTER", "--confirm")[0], 0)
+        return plan
+
+    def test_a_word_used_again_promises_the_new_giveaway(self):
+        self.switched_on()
+        self.assertIn("Starter feeding card", self.words()["STARTER"][1])
+        self.run_cli("retire", "--brand", "maple-and-main", "--word", "STARTER", "--confirm")
+        plan = F.load(self.bakery)
+        plan["giveaways"].append(dict(plan["giveaways"][0], code="gw02", name="Weekend baking checklist", offer=""))
+        plan["keywords"].append({"word": "STARTER", "giveaway": "gw02", "state": "planned", "retired_on": "", "posts": []})
+        F._save(self.bakery, plan)
+        F.approve(self.bakery, plan, F.page_code(self.bakery, plan), "Ava")
+        self.passed_tests(plan)
+        self.assertEqual(self.run_cli("ready", "--brand", "maple-and-main", "--word", "STARTER", "--confirm")[0], 0)
+        self.assertEqual(self.words(), {"STARTER": ("Weekend baking checklist",
+                                                    "Comment STARTER and we'll send you this: Weekend baking checklist.")})
+
+    def test_a_sentence_written_by_hand_is_kept_or_asked_about_and_never_replaced(self):
+        plan = self.switched_on()
+
+        def write(**changes):
+            self.in_the_library(lambda rows: next(c for c in rows if c["id"] == "kw-starter").update(changes))
+        mine = "Type STARTER and the feeding card is yours."
+        write(text=mine)
+        F.let_posts_ask(self.bakery, plan, "STARTER", True)
+        self.assertEqual(self.words()["STARTER"][1], mine)
+        plan["giveaways"][0]["name"] = "Weekend baking checklist"
+        with self.assertRaisesRegex(StudioError, "written by hand"):
+            F.let_posts_ask(self.bakery, plan, "STARTER", True)
+        write(delivers="Weekend baking checklist", text="Type STARTER for the checklist.")
+        F.let_posts_ask(self.bakery, plan, "STARTER", True)
+        self.assertEqual(self.words()["STARTER"], ("Weekend baking checklist", "Type STARTER for the checklist."))
+
+    def test_a_word_is_taken_back_from_posts_once_its_messages_or_its_gift_change(self):
+        for change in (lambda p: p["messages"]["stop"].update(text="Done. Nothing more from us."),
+                       lambda p: p["giveaways"][0].update(name="Weekend baking checklist"),
+                       lambda p: p["messages"]["opener"].update(buttons=[]),              # half way through an edit
+                       lambda p: p["giveaways"].append(dict(p["giveaways"][0], code="gw02", name="Second card")),
+                       lambda p: p["keywords"].clear()):
+            for earlier_version in (False, True):
+                with self.subTest(earlier_version=earlier_version):
+                    for name in os.listdir(F.path(self.bakery)) if os.path.isdir(F.path(self.bakery)) else ():
+                        os.remove(F.path(self.bakery, name))
+                    if os.path.exists(cta.library_path(self.bakery)):
+                        os.remove(cta.library_path(self.bakery))
+                    plan = self.switched_on()
+                    if earlier_version:
+                        self.in_the_library(lambda rows: [c.pop("tested_as", None) for c in rows])
+                    self.run_cli("check", "--brand", "maple-and-main")
+                    self.assertEqual(list(self.words()), ["STARTER"], "nothing changed, so nothing is taken back")
+                    change(plan)
+                    F._save(self.bakery, plan)
+                    if earlier_version and not plan["keywords"]:
+                        continue                                # an earlier version left nothing to know that word by
+                    said = json.loads(self.run_cli("check", "--brand", "maple-and-main", "--json")[1])
+                    self.assertIn("may no longer say \"comment STARTER\"", said["notes"][0])
+                    self.assertEqual(self.words(), {})
+                    self.assertIs(brands.load("maple-and-main").data["offers"][0]["keyword_ready"], False)
+
+    def test_an_earlier_versions_word_goes_off_unless_it_can_be_shown_to_match(self):
+        def add_row(row):
+            with open(F.results_path(self.bakery, F.load(self.bakery)), "a", encoding="utf-8", newline="") as f:
+                csv.writer(f).writerow(row)
+        rename = lambda p: p["giveaways"][0].update(name="Weekend baking checklist")
+        reword = lambda p: p["messages"]["stop"].update(text="Done. Nothing more from us.")
+        blank, note = [""] * 7, ["my-own-note", "", "", "", "", "looked nice", ""]
+        for row, sentence, change in ((blank, "", rename), (note, "", rename), (blank, "", reword),
+                                      (blank, "Type STARTER and the starter feeding card is yours.", rename),
+                                      (note, "Type STARTER and the starter feeding card is yours.", reword)):
+            with self.subTest(row=row, sentence=sentence):
+                for place in [F.path(self.bakery, n) for n in os.listdir(F.path(self.bakery))] \
+                        if os.path.isdir(F.path(self.bakery)) else []:
+                    os.remove(place)
+                if os.path.exists(cta.library_path(self.bakery)):
+                    os.remove(cta.library_path(self.bakery))
+                plan = self.switched_on()
+                add_row(row)
+                self.in_the_library(lambda rows: [(c.pop("tested_as", None), c.update(text=sentence or c["text"]))
+                                                  for c in rows if c["id"] == "kw-starter"])
+                self.run_cli("check", "--brand", "maple-and-main")
+                self.assertEqual(list(self.words()), ["STARTER"], "it still matches, so it stays")
+                change(plan)
+                F._save(self.bakery, plan)
+                said = self.run_cli("check", "--brand", "maple-and-main")[1]
+                self.assertIn("switched on by an earlier version, and nothing shows", said)
+                self.assertEqual(self.words(), {})
+
+    def test_a_word_the_brand_set_up_by_itself_is_left_alone(self):
+        self.filled()
+        cta.seed_library(self.bakery)
+        self.in_the_library(lambda rows: rows.append(
+            {"id": "kw-starter", "kind": "keyword", "keyword": "STARTER", "delivers": "our card", "ready": True, "active": True,
+             "text": "Comment STARTER for our card.", "platforms": ["instagram"]}))
+        self.run_cli("check", "--brand", "maple-and-main")
+        self.assertEqual(list(self.words()), ["STARTER"])
+
     def test_a_wrong_link_or_time_is_refused(self):
         plan = self.passed_tests()
         for url in ("https://example.com/p/1", "https://instagram.com.evil.example/p/1", "http://instagram.com/p/1", "https://instagram.com/"):
@@ -458,6 +570,11 @@ class TestTheWeeklyNumbers(FunnelCase):
         self.assertIn("too few to say", self.line("STARTER"))
         self.put("STARTER", 1, comments=25, taps=20, emails=10)
         self.assertIn("25 comments, 20 taps, 10 emails, over 1 week", self.line("STARTER"))
+
+    def test_a_number_typed_in_later_leaves_the_others_as_they_were(self):
+        self.put("STARTER", 1, comments=40, taps=22)
+        self.put("STARTER", 1, emails=15)
+        self.assertIn("40 comments, 22 taps, 15 emails, over 1 week", self.line("STARTER"))
 
     def test_four_quiet_weeks_and_not_three_and_a_blank(self):
         for ago in (1, 2, 3):

@@ -448,7 +448,7 @@ Extras for people who already have a certain account, app or computer. Each one 
 
 - **You can say:** "make an answer video", "answer this question in a video without filming me"
 - **You get:** A vertical video that answers one question people really ask, spoken by a voice made with AI over designed pictures with captions, plus the words that go under it.
-- **It needs:** an account: ElevenLabs (about 22 cents per hour of audio), the video tools (a second download; your assistant installs them when you first ask for video), an onboarded brand, an ElevenLabs plan that allows business use; you see the cost before each video is made
+- **It needs:** an account: ElevenLabs (about 8 cents per 1,000 characters read aloud, roughly a minute of speech), the video tools (a second download; your assistant installs them when you first ask for video), an onboarded brand, an ElevenLabs plan that allows business use; you see the cost before each video is made
 - **Behind it:** skill `answer-video`; commands `answer-video`
 
 ---

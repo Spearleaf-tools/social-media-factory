@@ -99,8 +99,8 @@ class TestTagging(LinksCase):
         self.assertIn("utm_content", self.words(SITE, platform="youtube", media_type="video"))
 
     def test_words_that_would_be_too_long_are_left_and_said(self):
-        text = "x" * 220 + " " + SITE
-        self.assertEqual(self.words(text, platform="twitter"), text)
+        text = "x" * 440 + " " + SITE
+        self.assertEqual(self.words(text, platform="threads"), text)
         self.assertIn("without a tag", self.notes[0])
 
     def test_a_first_comment_too_long_with_its_tag_goes_without(self):
@@ -135,8 +135,8 @@ class TestChecksDoNotTrip(LinksCase):
         self.assertIn("cures-everything", P.publishable_text(post))
 
     def test_length_counts_the_tags(self):
-        post = self.made("Hi " + SITE, platform="twitter")
-        post.text = "x" * (281 - len(post.text)) + post.text
+        post = self.made("Hi " + SITE, platform="threads")
+        post.text = "x" * (501 - len(post.text)) + post.text
         self.assertTrue(any(f.rule == "char-limit" for f in post.lint(Rules.for_brand(self.bakery))))
 
     def test_approval_covers_the_tag(self):
@@ -174,7 +174,7 @@ class TestWherePostsAreMade(LinksCase):
     def test_a_long_video_only_where_words_were_just_given(self):
         brief = {"video_id": "flat-loaf", "call_to_action": {"link": SITE}, "release": {"first_comment": SITE},
                  "description": {"opening": "", "answer": "", "text": "Classes: " + SITE}}
-        youtube_cli._tag_links(self.bakery, brief, SimpleNamespace(stage="", description="d.json", first_comment=None))
+        youtube_cli._tag_links(self.bakery, brief, SimpleNamespace(stage="", offer=None, description="d.json", first_comment=None))
         self.assertEqual(brief["description"]["text"], "Classes: %s?%s" % (SITE, tag("youtube-flat-loaf", "youtube")))
         self.assertEqual((brief["call_to_action"]["link"], brief["release"]["first_comment"]), (SITE, SITE))
 

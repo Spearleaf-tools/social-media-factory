@@ -37,14 +37,17 @@ from smf.onboarding_page import session as onboarding
 from smf.posting import accounts as A
 from smf.posting import channels as CH
 from smf.posting import finished as FIN
+from smf.posting import flow as F
 from smf.posting import overview as O
 from smf.posting import past_posts as PAST
 from smf.posting import results as R
 from smf.posting import send as SEND
 from smf.scripts import manifest as SM
 from smf.scripts import paths as SP
+from smf.shoot import cli as SH
 from smf.studio import earlier as E
 from smf.studio import readers
+from smf.studio import topics as T
 from smf.studio.files import StudioError
 from smf.studio.review import board as B
 from smf.studio.review.store import Refusal
@@ -176,10 +179,29 @@ def _script_files(brand):
     return out
 
 
-def items(brand, now=None):
+def _planned_as_posts(brand):
+    """The titles of the topics that planning gave to a network to read, not to watch."""
+    try:
+        topics = T.load_bank(brand) + [t for run in T.list_runs(brand) for t in T.load_run(brand, run)]
+        return {" ".join(str(t.get("title") or t.get("topic_id")).split()) for t in topics for plan in (t.get("plans") or {}).values()
+                if set(plan.get("platform_shapes") or {}) - {"youtube", "tiktok"}}
+    except (OSError, ValueError, TypeError, AttributeError, StudioError):
+        return set()                                        # the board has already said it could not be read
+
+
+def _card_id(i):
+    """One id for a card on the board and for the item made from it."""
+    if "earlier" in i:
+        return "earlier:" + i["earlier"]["id"]
+    if i["kind"] == "script":
+        return "script:%s|%s" % (i["script"]["batch"], i["script"]["id"])
+    return "%s:%s" % (i["kind"], i.get("ref") or i["title"])
+
+
+def items(brand, now=None, in_review=()):
     """(every item as it stands, what could not be read, the board it came from)."""
     now = now or _now()
-    data = B.board(brand, now=now)
+    data = B.board(brand, in_review, now)
     bad = [why for k in data["kinds"] for why in k["could_not_read"]]
     seen, bad_videos = [], []
     try:
@@ -189,7 +211,7 @@ def items(brand, now=None):
         bad_videos = ["The finished videos could not be read."]
     bad += bad_videos
     has_video = {(v["kind"], v["ref"]) for v in seen}
-    files, out = _script_files(brand), []
+    files, as_posts, out = _script_files(brand), _planned_as_posts(brand), []
     for stage in data["stages"]:
         for i in stage["items"]:
             kind, at = i["kind"], stage["key"]
@@ -199,28 +221,28 @@ def items(brand, now=None):
                 ref = i["script"]
                 where, flag = _SCRIPT[ref["where"]]
                 path = files.get((ref["batch"], ref["id"]), "")
-                out.append(_item("script:%s|%s" % (ref["batch"], ref["id"]), "filmed", ref["batch"], i["title"], where,
+                out.append(_item(_card_id(i), "filmed", ref["batch"], i["title"], where,
                                  _mtime(path) if path else None, _rel(path) if path else "", (flag,), state=i["state"]))
             elif kind == "post":
                 where, flag = _POST[at]
                 name = i["ref"].split("|")[0]
                 path = brand.path("Output", "batches", name)
-                out.append(_item("post:" + i["ref"], "post", os.path.splitext(name)[0], i["title"], where, _mtime(path),
-                                 _rel(path), (flag,), state=i["state"], text=i["title"]))
+                out.append(_item(_card_id(i), "post", os.path.splitext(name)[0], i["title"], where, _mtime(path),
+                                 _rel(path), (flag, "by hand" if i["state"] == B.POST_STAGE["exported"][1] else ""), state=i["state"], text=i["title"]))
             elif kind == "youtube":
                 if ("Long video", i["ref"]) in has_video and at != "out":
                     continue
-                out.append(_item("youtube:" + i["ref"], "long", "YouTube long-form", i["title"],
+                out.append(_item(_card_id(i), "long", "YouTube long-form", i["title"],
                                  "idea" if at == "making" else _OTHER[at], state=i["state"]))
             elif kind == "clips":
                 # A recording clipped before it came here is no work to do; a delivered one shows as its videos.
                 if at != "made":
-                    out.append(_item("clips:" + i["title"], "clip", "Recordings", i["title"], "recorded", state=i["state"]))
+                    out.append(_item(_card_id(i), "clip", "Recordings", i["title"], "recorded", state=i["state"]))
             elif kind == "film":
                 if ("Film", i["title"]) not in has_video and at != "made":
-                    out.append(_item("film:" + i["title"], "stills", "Films", i["title"], "recorded", state=i["state"]))
+                    out.append(_item(_card_id(i), "stills", "Films", i["title"], "recorded", state=i["state"]))
             else:
-                out.append(_item("topic:" + i["title"], "filmed", "Topic ideas", i["title"], _OTHER[at], state=i["state"]))
+                out.append(_item(_card_id(i), "post" if i["title"] in as_posts else "filmed", "Topic ideas", i["title"], _OTHER[at], state=i["state"]))
     for v in seen:
         flag = {FIN.OK: "ok to post", FIN.BACK: "needs changes"}.get(v["state"], "to check")
         path = os.path.join(brand.home, v["file"])
@@ -269,30 +291,39 @@ def _checker(brand, source):
         return "What the second readers found could not be read"
 
 
+def _words(kind, was):
+    """(the words, what is seen first) as the page shows them, of earlier.item's or board.script's answer."""
+    if kind == "earlier":
+        return was["words"], was.get("opening", "")
+    if not was["text"]:                                     # an idea: what they say yes or no to
+        return "\n\n".join("%s: %s" % (p["name"], p["value"]) for p in was["pitch"]), ""
+    return "\n\n".join(words for _part, words in _said(was)), \
+        next((f["value"] for part in was["sections"] if part["key"] == "opening" for f in part["fields"] if f["name"] == "show"), "")
+
+
+def _digest(title, text, visual):
+    return hashlib.sha256("\0".join([title, text, visual]).encode("utf-8")).hexdigest()[:16]
+
+
 def read(brand, one):
-    """The item with its words: {"script": {"text", "visual"}, "digest", ...}. The digest is of exactly what is shown."""
-    text, visual, detail = "", "", dict(one["detail"])
+    """The item with its words: {"script": {"text", "visual"}, "digest", ...}. The digest is of exactly what is shown, and
+    `rev` is the version it was read from: a decision that carries it is refused once there is a newer one."""
+    text, visual, rev, detail = "", "", "", dict(one["detail"])
     kind, _, ref = one["id"].partition(":")
     if kind == "earlier":
         was = E.item(brand, ref)
-        text, visual, detail["notes"] = was["words"], was.get("opening", ""), was.get("notes", "")
+        (text, visual), rev, detail["notes"] = _words(kind, was), was["rev"], was.get("notes", "")
         detail.update(keyword=was.get("search", ""), volume=was.get("searches", ""), check_note=was.get("check", ""))
     elif kind == "script":
         batch, sid = _script_ref(one["id"])
         s = B.script(brand, batch, sid)
-        if s["text"]:
-            text = "\n\n".join(words for _part, words in _said(s))
-            visual = next((f["value"] for part in s["sections"] if part["key"] == "opening" for f in part["fields"]
-                           if f["name"] == "show"), "")
-        else:                                               # an idea: what they say yes or no to
-            text = "\n\n".join("%s: %s" % (p["name"], p["value"]) for p in s["pitch"])
+        (text, visual), rev = _words(kind, s), s["rev"]
         detail.update(pitch=not s["text"], reason=(s["note"] or {}).get("text", ""),
                       check_note="\n".join(s["fixes"] + s["notes"]),
                       details=True, checker=_checker(brand, one["source"]) if s["text"] else "")     # an idea has no words to read
     elif kind == "post":
         text = detail.pop("text", "")
-    seen = "\0".join([one["title"], text, visual])
-    return dict(one, client=brand.id, detail=detail, digest=hashlib.sha256(seen.encode("utf-8")).hexdigest()[:16],
+    return dict(one, client=brand.id, detail=detail, digest=_digest(one["title"], text, visual), rev=rev,
                 script={"text": text, "visual": visual})
 
 
@@ -301,34 +332,36 @@ _EARLIER_OP = {"approve": "approve", "changes": "send_back", "recorded": "filmed
 _WHAT_NEXT = "Nothing was changed."
 
 
-def _press(brand, one, op, note):
-    """One press on one item, through the function that decides that kind of work."""
+def _press(brand, one, op, note, rev=None):
+    """One press on one item, through the function that decides that kind of work. `rev` is the version it was read from,
+    or a video's fingerprint: whatever is newer than that is refused there, while it is locked."""
     kind, _, ref = one["id"].partition(":")
     if kind == "earlier" and op in _EARLIER_OP:
-        return E.decide(brand, ref, E.item(brand, ref)["rev"], _EARLIER_OP[op], note=note)
+        return E.decide(brand, ref, rev or E.item(brand, ref)["rev"], _EARLIER_OP[op], note=note)
     if kind == "script":
         batch, sid = _script_ref(one["id"])
         s = B.script(brand, batch, sid)
         if op == "changes":
-            return B.send_back(brand, batch, sid, s["rev"], [], note)
+            return B.send_back(brand, batch, sid, rev or s["rev"], [], note)
         pitch = s["where"] in ("pitched", "approved")
         do = {"approve": "approve" if s["where"] == "pitched" else "words_yes", "recorded": "filmed",
               "reopen": "undo" if pitch else "undo_yes", "drop": "cut"}.get(op)
         if do:
-            return B.decide(brand, batch, sid, s["rev"], do)
+            return B.decide(brand, batch, sid, rev or s["rev"], do)
     if kind == "video" and op in ("ok", "changes"):
-        why = V.decide(brand, one["detail"]["file"], one["detail"]["sha256"], FIN.OK if op == "ok" else FIN.BACK, note)
+        why = V.decide(brand, one["detail"]["file"], rev or one["detail"]["sha256"], FIN.OK if op == "ok" else FIN.BACK, note)
         if why:
             raise Refusal(why, 409)
         return None
     raise Refusal("That is not something you can do with this one here. " + _WHAT_NEXT, 409)
 
 
-def act(brand, op, ids, note="", made=None, seen=None):
+def act(brand, op, ids, note="", made=None, seen=None, listed=None):
     """One press, on one item or many. If one of many cannot be done, the ones before it are saved and logged, and
-    the answer says so."""
+    the answer says so. `seen` is {id: fingerprint} of what was on screen, `listed` the same for scripts whose titles were:
+    either way, one that is different now gets no yes."""
     if op not in OPS or not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids) \
-            or not isinstance(note, str) or not isinstance(seen or {}, dict):
+            or not isinstance(note, str) or not isinstance(seen or {}, dict) or not isinstance(listed or {}, dict):
         raise Refusal("That did not arrive in the shape the page sends. " + _WHAT_NEXT)
     if op == "made" and made not in MOVABLE:
         raise Refusal("Only a scripted video can change how it is made. " + _WHAT_NEXT)
@@ -338,16 +371,22 @@ def act(brand, op, ids, note="", made=None, seen=None):
     todo = [here[i] for i in dict.fromkeys(ids)]
     if op == "made" and any(i["made"] not in MOVABLE for i in todo):
         raise Refusal("Only a scripted video can change how it is made. " + _WHAT_NEXT)
-    digests = {}
+    shown, digests, revs = dict(listed or {}, **(seen or {})), {}, {}
     if op == "approve":
-        digests = {i["id"]: read(brand, i)["digest"] for i in todo if seen is None or i["id"] in seen}
-        if seen and any(digests.get(i) != seen[i] for i in digests):
-            raise Refusal("The words changed after the page showed them to you, so nothing was approved. Read them again.", 409)
+        for i in todo:
+            now = read(brand, i)
+            digests[i["id"]], revs[i["id"]] = now["digest"], now["rev"]
+        other = next((i for i in todo if shown and shown.get(i["id"]) != digests[i["id"]]), None)
+        if other:
+            raise Refusal("The words of \"%s\" changed after the page showed them to you, so nothing was approved. Read them again."
+                          % other["title"], 409)
+    elif op in ("ok", "changes"):
+        revs = {i["id"]: str(shown.get(i["id"]) or i["detail"]["sha256"]) for i in todo if i["id"].startswith("video:")}
     done, stopped = [], None
     for one in todo:
         try:
             if op not in ("made", "note"):
-                _press(brand, one, op, note.strip())
+                _press(brand, one, op, note.strip(), revs.get(one["id"]))
         except (Refusal, StudioError) as e:
             stopped = (one, getattr(e, "message", str(e)))
             break
@@ -359,29 +398,50 @@ def act(brand, op, ids, note="", made=None, seen=None):
         extra["made"] = made
     if seen and all(i["id"] in seen for i in done):
         extra["reviewed"] = True                            # their words were on screen when it was pressed
+    if op not in ("made", "note"):                          # a script made here: only where an undo could touch newer words
+        extra["stands"] = {i["id"]: revs[i["id"]] if i["id"].startswith("video:") else _stands(brand, i["id"]) for i in done
+                           if not i["id"].startswith("script:") or op in ("approve", "reopen")}
     ev = _log(brand, op, [i["id"] for i in done], [i["title"] for i in done], note.strip(), **extra)
     if stopped:
         raise Refusal("%d of %d were saved. It stopped at \"%s\": %s" % (len(done), len(todo), stopped[0]["title"], stopped[1].replace(_WHAT_NEXT, "").strip()), 409)
     return ev
 
 
-def _yes_again(brand, one):
-    """An approved script the person changed with their own hands stays approved, unless its checks say no."""
+def _stands(brand, item_id):
+    """What a press on a script left it as. Undo compares it, so it never takes back, or says yes to, something newer."""
+    kind, _, ref = item_id.partition(":")
+    if kind == "earlier":
+        left = E._standing([d for d in E._record(brand, E.DECISIONS, E._decision_problem, unique=False) if d["item"] == ref])
+    else:
+        s = B.script(brand, *_script_ref(item_id))
+        left = [s["where"], s["text"] or ([s["title"], s["pitch"]] if s["where"] == "pitched" else "")]
+    return hashlib.sha256(json.dumps(left, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+
+
+def _yes_again(brand, one, rev):
+    """An approved script the person changed with their own hands stays approved, unless its checks say no. `rev` is the
+    version their change made: a yes never goes to words somebody else wrote since."""
     try:
-        _press(brand, one, "approve", "")
+        _press(brand, one, "approve", "", rev)
         return True
     except (Refusal, StudioError):
         return False
 
 
-def edit(brand, item_id, text, visual=None):
+def edit(brand, item_id, text, visual=None, seen=None):
+    """Words a person typed over the version whose fingerprint is `seen`. Over any other version they are refused, so what
+    somebody else saved meanwhile is never lost."""
     if not isinstance(text, str) or not isinstance(visual, (str, type(None))):
         raise Refusal("That change did not arrive in the shape the page sends. " + _WHAT_NEXT)
+    if seen is None:                                        # a page opened before this was asked for, and never loaded again
+        raise Refusal("This page is from before the last update. Copy your words, reload the page, and put them in again. " + _WHAT_NEXT, 409)
     one = _find(brand, item_id)
-    was = read(brand, one)["script"]
-    kind, _, ref = item_id.partition(":")
+    here = read(brand, one)
+    was, kind, _, ref = here["script"], *item_id.partition(":")
+    if seen != here["digest"]:
+        raise Refusal("This script was changed after the page showed it to you, so nothing was saved over it.", 409)
     if kind == "earlier":
-        E.decide(brand, ref, E.item(brand, ref)["rev"], "edit", words=text, opening=visual)
+        after = E.decide(brand, ref, here["rev"], "edit", words=text, opening=visual)
     elif kind == "script":
         batch, sid = _script_ref(item_id)
         s = B.script(brand, batch, sid)
@@ -394,42 +454,56 @@ def edit(brand, item_id, text, visual=None):
             changes.setdefault("opening", {})["show"] = visual
         if not changes:
             raise Refusal(_WHAT_NEXT)
-        B.edit(brand, batch, sid, s["rev"], changes)
+        after = B.edit(brand, batch, sid, here["rev"], changes)
     else:
         raise Refusal("The words of this one are not changed here. " + _WHAT_NEXT, 409)
-    kept = one["stage"] == "approved" and _yes_again(brand, one)
+    kept = one["stage"] == "approved" and _yes_again(brand, one, after["rev"])
     extra = {} if visual is None or visual == was["visual"] else {"visual": visual, "visual_before": was["visual"]}
-    return _log(brand, "edit", [item_id], [one["title"]], before=was["text"], text=text, kept=kept, **extra)
+    ev = _log(brand, "edit", [item_id], [one["title"]], before=was["text"], text=text, kept=kept,
+              stands={item_id: _stands(brand, item_id)}, **extra)
+    return dict(ev, digest=_digest(one["title"], *_words(kind, after)))        # what the page's next change is typed over
+
+
+def _newer(brand, item_id, ev, now):
+    """Whether a script is no longer as this press left it. `now` is the script as it stands. A line from before `stands`
+    was kept has only the words of an edit to go by."""
+    was = (ev.get("stands") or {}).get(item_id)
+    if was:
+        return was != _stands(brand, item_id)
+    kind = item_id.partition(":")[0]
+    return ("text" in ev and " ".join(ev["text"].split()) != " ".join(_words(kind, now)[0].split())
+            or kind == "script" and ev["op"] == "reopen")
 
 
 def _unpress(brand, item_id, ev):
     kind, _, ref = item_id.partition(":")
-    op = ev["op"]
+    op, newer = ev["op"], "Something newer was decided on this one. Undo that first. " + _WHAT_NEXT
+    now = None if kind == "video" else E.item(brand, ref) if kind == "earlier" else B.script(brand, *_script_ref(item_id))
+    if now and _newer(brand, item_id, ev, now):
+        raise Refusal("Nobody can say these are still the words you said yes to, so the yes was not put back. Read it and approve it "
+                      "in Script review. " + _WHAT_NEXT if op == "reopen" else newer, 409)
     if ev.get("kept"):                                       # the edit and the yes that came with it go back together
         _unpress(brand, item_id, {"op": "approve"})
-        _unpress(brand, item_id, {"op": "edit"})
+        after = _unpress(brand, item_id, {"op": "edit"})
         if kind == "script":
-            _yes_again(brand, _find(brand, item_id))
-        return
+            _yes_again(brand, {"id": item_id}, after["rev"])
+        return None
     if kind == "earlier":
-        now = E.item(brand, ref)
         if now["last"] != {**_EARLIER_OP, "edit": "edit"}[op]:
-            raise Refusal("Something newer was decided on this one. Undo that first. " + _WHAT_NEXT, 409)
-        E.decide(brand, ref, now["rev"], "undo")
-    elif kind == "script":
-        batch, sid = _script_ref(item_id)
-        s = B.script(brand, batch, sid)
+            raise Refusal(newer, 409)
+        return E.decide(brand, ref, now["rev"], "undo")
+    if kind == "script":
         do = {"changes": "undo_note", "recorded": "undo_filmed", "drop": "undo", "edit": "undo_edit"}.get(op)
         if op == "approve":
-            do = "undo" if s["where"] == "approved" else "undo_yes"
+            do = "undo" if now["where"] == "approved" else "undo_yes"
         elif op == "reopen":
-            do = "approve" if s["where"] == "pitched" else "words_yes"
-        B.decide(brand, batch, sid, s["rev"], do)
-    else:
-        one = _find(brand, item_id)
-        why = V.decide(brand, one["detail"]["file"], one["detail"]["sha256"], FIN.UNDO, "")
-        if why:
-            raise Refusal(why, 409)
+            do = "approve" if now["where"] == "pitched" else "words_yes"
+        return B.decide(brand, now["batch"], now["id"], now["rev"], do)
+    one = _find(brand, item_id)["detail"]                    # the video that was decided on, even when a new one has its name
+    why = V.decide(brand, one["file"], (ev.get("stands") or {}).get(item_id) or one["sha256"], FIN.UNDO, "")
+    if why:
+        raise Refusal(why, 409)
+    return None
 
 
 _UNDID = {"approve": "the approval", "changes": "sending back", "recorded": "marking as filmed", "made": "the change of how it is made",
@@ -536,6 +610,7 @@ def history(brand):
     for e in out:
         if e["id"] in undone:
             e["undone_at"] = undone[e["id"]]
+    out.reverse()                                           # of two in one second, the later one is on top as well
     out.sort(key=lambda e: e["ts"], reverse=True)
     return out
 
@@ -550,7 +625,8 @@ def _batches(found):
         c = Counter(i["stage"] for i in its)
         out.append({"made": made, "batch": name, "n": len(its), "stages": {s: c[s] for s in STAGES if c[s]},
                     "stale": sum("stale" in i["flags"] for i in its), "updated": max((i["updated"] or "" for i in its), default=""),
-                    "items": [{k: i[k] for k in ("id", "title", "stage", "updated", "source", "flags")} for i in its]})
+                    "items": [dict({k: i[k] for k in ("id", "title", "stage", "updated", "source", "flags")},
+                                   **({"sha256": i["detail"]["sha256"]} if i["id"].startswith("video:") else {})) for i in its]})
     return sorted(out, key=lambda b: (order.index(b["made"]), b["batch"]))
 
 
@@ -559,7 +635,7 @@ def _age(ts, now):
     return (now - when).days if when else None
 
 
-def _booked(runway, ready, unchecked):
+def _booked(runway, ready, unchecked, brand):
     """What is not booked, in one plain line, with the one sentence that does something about it: [] or [{"text", "say"}]."""
     empty = defaultdict(list)
     for r in runway:
@@ -571,17 +647,21 @@ def _booked(runway, ready, unchecked):
     said = [line % (", ".join(names[:-1]) + " or " + names[-1] if len(names) > 1 else names[0]) for line, names in empty.items()]
     if unchecked and any(r["next"] for r in runway):
         said.append(unchecked)
-    say = "Post the approved ones." if empty and ready else "Is anything stuck?" if unchecked in said else ""
-    return [{"text": " ".join(said), "say": say}] if said else []
+    say = "post" if empty and ready else "stuck" if unchecked in said else ""
+    return [{"text": " ".join(said), "say": say and PA.ask(say, brand)}] if said else []
 
 
 def _tasks(bs, now):
+    """Who has the next move. THE ONE COUNT of what waits on the person: Home's headline, Pipeline, the path and Board
+    details all take it from `you`, and each item in it is marked with its verb (`waits`)."""
     you, others = [], []
 
     def one_or_many(n, what):                               # "1 approved script", not "1 approved scripts"
         return re.sub(r"\b(script|idea|post|video|item|clip)s\b", r"\1", what) if n == 1 else what
 
     def mine(verb, some, what, b, minutes, **more):
+        for i in some:
+            i["waits"] = verb
         if some:
             oldest = min((i["updated"] for i in some if i["updated"]), default=None)
             you.append(dict({"verb": verb, "step": PA.step_of(verb), "n": len(some), "what": "%s · %s" % (one_or_many(len(some), what), b["batch"]), "made": b["made"],
@@ -640,19 +720,19 @@ def _runway(brand, rows, today):
 
 
 def _results(brand, rows, now, tz):
-    """What went out and how it did, from the saved results. Until any are saved, what went out is counted from the
-    posting records instead."""
+    """What went out and how it did. What went out is counted from every record there is (calendar_view.entries lists each
+    post once): saving the results of some posts never takes away the others."""
     today = now.astimezone(tz).date()
     since = (now - timedelta(days=WINDOW_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     archive, unreadable = R.load_archive(brand)
     posts = R.latest_by_post(archive)
-    days = [O._when(r["published_at"]) for r in posts if r.get("published_at")]
-    out = [d.astimezone(tz).date().isoformat() for d in days if d] if posts else [r["day"] for r in rows if r["state"] == "out"]
+    out = [r["day"] for r in rows if r["state"] == "out"] + [day for r in rows for day in r.get("more_out", ())]
+    undated = sum(not O._when(r.get("published_at")) and r.get("source") != "typed" for r in posts)
     recent = [(max(R._number(r, "views"), 0) or R._number(r, "reach"), r) for r in posts
               if (r.get("published_at") or "") >= since]
     median = statistics.median([v for v, _r in recent]) if recent else 0
     top = sorted(recent, key=lambda x: x[0], reverse=True)[:3]
-    return {"posted_total": len(posts) or len(out), "posted_this_month": sum(d[:7] == today.isoformat()[:7] for d in out),
+    return {"posted_total": len(out) + undated, "posted_this_month": sum(d[:7] == today.isoformat()[:7] for d in out),
             "posted_30d": sum(d > (today - timedelta(days=30)).isoformat() for d in out),
             "median_views": median, "window_days": WINDOW_DAYS, "window_posts": len(recent),
             "winners": [{"title": (r.get("text") or "").strip().split("\n")[0][:90], "network": r.get("platform"), "views": int(v),
@@ -707,21 +787,46 @@ def _initials(name):
 def _next(brand, top, tasks, path):
     """The one next step. An account that is not linked only comes first once a yes was given to a post for it: until
     then nothing is held up by it, and the first task is next."""
+    if top["code"] == "check-videos" and not any(t["verb"] == "Check" for t in tasks):
+        return PA.first_task(tasks, path, brand.name)
     if top["code"] != "link-accounts":
-        return PA.next_step(top["code"], top["next_step"])
+        return PA.next_step(top["code"], top["next_step"], brand.name)
     provider = A.provider_name(brand)
     claims = SEND.other_brand_claims(brand, provider)
     for p in sorted((p for _batch, p in O._batches(brand)[0] if p.status == "approved"), key=lambda p: (p.platform, p.identity)):
         said = O._account_problems(brand, p.identity, p.platform, *SEND.resolve_target(brand, p, provider, live=None, claims=claims))
         if said:                                            # the overview's own words, about the account this post waits for
-            return PA.next_step(top["code"], said[0])
-    return PA.first_task(tasks, path)
+            return PA.next_step(top["code"], said[0], brand.name)
+    return PA.first_task(tasks, path, brand.name)
+
+
+def _one_number(top, you):
+    """The overview names finished videos as the next step and knows of delivered clips only. Home's tasks have the films and
+    long videos too, so the sentence gets their number."""
+    n = sum(t["n"] for t in you if t["verb"] == "Check")
+    if top["code"] == "check-videos" and n:
+        said = re.sub(r"^\d+ finished videos? (is|are)", O._n(n, "finished video is", "finished videos are"), top["next_step"])
+        top["next_step"] = said.replace("send it back", "send them back") if n > 1 else said
+
+
+def _sheet(brand, today, bad):
+    """The filming sheet for the next filming day, today's included: {"day", "ids"}, or None."""
+    found = []
+    for name in SH._names(brand):
+        try:
+            data = SH._load(brand, name)
+            found.append((datetime.strptime(str(data.get("date")), "%Y-%m-%d").date().isoformat(), name,
+                          ["script:%s|%s" % (r["batch"], r["id"]) for r in data["scripts"]]))
+        except (OSError, ValueError, StudioError):
+            bad.append("The filming sheet \"%s\" could not be read." % name)
+    day, _name, ids = min((f for f in found if f[0] >= today.isoformat()), default=(None, "", []))
+    return {"day": day, "ids": ids} if day else None
 
 
 def _row(brand, r):
     """One line of the calendar, as the pages get it."""
     when = datetime.strptime("%s %s" % (r["day"], r["when"] or "00:00"), "%Y-%m-%d %H:%M").replace(tzinfo=ZoneInfo(brand.timezone))
-    return {"client": brand.id, "day": r["day"], "time": when.isoformat(), "platform": r["platform"], "title": r["title"],
+    return {"client": brand.id, "day": r["day"], "time": when.isoformat(), "at": r["when"], "platform": r["platform"], "title": r["title"],
             "brand": r["page"] if r["page"] != brand.name else ""}
 
 
@@ -748,22 +853,66 @@ def _build(brand_id, now=None):
         when = O._when(last["checked_at"]).astimezone(tz) if last else None
         unchecked = "What is booked has not been checked since %s %d." % (when.strftime("%b"), when.day) if when else "What is booked was never checked."
     if found or rows:                                        # with no work yet there is nothing to run out of
-        tasks["alerts"] = _booked(runway, any(i["made"] == "post" and i["stage"] == "finished" for i in found), unchecked)
-    path = PA.rows(data["top"]["steps"])
+        tasks["alerts"] = _booked(runway, any(i["made"] == "post" and i["stage"] == "finished" for i in found), unchecked, brand.name)
+    path = PA.rows(PA.with_tasks(data["top"]["steps"], tasks["you"]))
+    _one_number(data["top"], tasks["you"])
     upnext = _next(brand, data["top"], tasks["you"], path)
+    sheet = _sheet(brand, today, bad)
     if bad:                                                 # any other problem is what comes next, which Home says first
         tasks["alerts"].insert(0, {"text": "Some of %s's files could not be read, so this is not the whole picture" % brand.name,
-                                   "say": "Find out why some files could not be read.", "wrong": True})
+                                   "say": PA.ask("unreadable", brand.name), "wrong": True})
     counts = Counter(i["stage"] for i in found)
     results, unreadable = _results(brand, rows, now, tz)
     if unreadable:
         bad.append("%s of the saved results could not be read." % O._n(unreadable, "line"))
     return {"key": brand.id, "name": brand.name, "kind": "Client", "ini": _initials(brand.name), "connected": True,
-            "path": path, "next": upnext,
+            "path": path, "next": upnext, "sheet": sheet,
             "from_topics": None if any(k["could_not_read"] for k in data["kinds"]) else PV.made_from(data),
             "mission": _mission(brand), "counts": {s: counts[s] for s in STAGES}, "items_total": len(found), "batches": bs,
             "tasks": tasks, "failed": [f for f in _failed(brand, rows, today) if not f["over"]], "runway": runway, "week": _week(past, rows, now, today),
             "since": past[-1]["ts"] if past else None, "results": results, "sources": _sources(brand, events(brand), saved, bad)}
+
+
+def board_details(brand, in_review=()):
+    """The board (studio/review/board.py) as its page shows it: what Home counts, and nothing else, waits on the person."""
+    now = _now()
+    try:
+        found, bad, data = items(brand, now, in_review)
+        bs = _batches(found)
+    except StudioError as e:                                # Home cannot count either; the rest of the board still shows
+        found, bad, data, bs = [], [str(e).strip()], B.board(brand, in_review, now), None
+    top = data["top"]
+    said = {why for k in data["kinds"] for why in k["could_not_read"]}
+    top["attention"] += [why for why in bad if why not in said]
+    if bs is None:
+        top["waiting"] = None
+        return data
+    you = _tasks(bs, now)["you"]
+    _one_number(top, you)
+    waits = {i["id"]: i["waits"] for b in bs for i in b["items"] if i.get("waits")}
+    stages = {s["key"]: [] for s in data["stages"]}
+    for s in data["stages"]:
+        for i in s["items"]:
+            i["waits"], i["stage"] = waits.get(_card_id(i), ""), s["key"]
+            if i["waits"]:
+                i["stage"] = "yours"
+            elif i["stage"] == "yours":                     # Home parks a post from before that nobody touched for so long
+                i.update(stage="making", state="parked: untouched for more than %d days" % STALE_DAYS)
+            stages[i["stage"]].append(i)
+    for i in found:                                         # the board has a recording; its finished videos are Home's
+        if i["id"].startswith("video:") and i["id"] in waits:
+            stages["yours"].append({"kind": {"clip": "clips", "stills": "film"}.get(i["made"], "youtube"), "label": "finished video",
+                                    "title": i["title"], "stage": "yours", "state": "finished: watch it, then say OK or send it back",
+                                    "detail": i["batch"], "waits": waits[i["id"]], "link": "/board#final", "go": "Watch it and decide"})
+    for s in data["stages"]:
+        s["items"] = stages[s["key"]]
+    for k in data["kinds"]:                                 # the finished videos were added above, so count what is shown
+        k["count"] = sum(i["kind"] == k["kind"] for s in data["stages"] for i in s["items"])
+    top["waiting"] = sum(t["n"] for t in you)
+    names = {s["stage"]: s["name"] for s in top["flow"]}
+    top["steps"] = PA.with_tasks(top["steps"], you)
+    top["flow"] = [dict(s, name=names[s["stage"]]) for s in F.roll_up(top["steps"], True, True) if s["stage"] in names]
+    return data
 
 
 def _card(brand_id):
@@ -863,7 +1012,7 @@ def snapshot(ids, fresh=False):
     return {"generated": _now().isoformat(timespec="seconds"), "stages": STAGES, "made": MADE,
             "helper": helper if isinstance(helper, str) and helper.strip() else "Your AI",
             "clients": [dict(c, kind=str(named.get(c["key"]) or c["kind"])) for c in (card(i, fresh) for i in ids)], "unread": [u for i in ids for u in unread(i)],
-            "path": PA.names()}
+            "path": PA.names(), "asks": PA.ASKS}
 
 
 # ----------------------------------------------------------------------------- the plan
@@ -883,9 +1032,17 @@ def plans(ids, now=None):
 
 
 # ----------------------------------------------------------------------------- the calendar
-def calendar(ids, days=21, now=None):
+def _first_day(today):
+    """The Sunday that starts the week of a week ago."""
+    week_ago = today - timedelta(days=7)
+    return week_ago - timedelta(days=week_ago.isoweekday() % 7)
+
+
+def calendar(ids, days=28, now=None):
+    """One window of days for every brand on the page. Where it is already tomorrow for one of them, "today" is the earliest
+    of their days: a post that still goes out today is never shown as past."""
     now = now or _now()
-    posts, failed, checked, today, bad = [], [], [], now.date(), []
+    posts, failed, checked, bad, found = [], [], [], [], []
     for brand_id in ids:
         try:
             brand = brands.load(brand_id)
@@ -894,22 +1051,23 @@ def calendar(ids, days=21, now=None):
             bad.append(brand_id)
             continue
         bad += ["%s: %s" % (brand.name, why) for why in unread]
-        tz = ZoneInfo(brand.timezone)
-        today = now.astimezone(tz).date()
-        start, end = (today - timedelta(days=7)).isoformat(), (today + timedelta(days=days - 7)).isoformat()
+        found.append((brand, rows, now.astimezone(ZoneInfo(brand.timezone)).date()))
+    today = min((t for _b, _r, t in found), default=now.date())
+    start, end = _first_day(today).isoformat(), (_first_day(today) + timedelta(days=days)).isoformat()
+    for brand, rows, its_today in found:
         links = {(r.get("platform"), PAST.words_key(r.get("text"))[:60]): r for r in R.latest_by_post(R.load_archive(brand)[0])}
         last = CH.last_result(brand) if A.provider_name(brand) != "none" else None
         if last:
             checked.append(last["checked_at"])
-        failed += _failed(brand, rows, today)
+        failed += _failed(brand, rows, its_today)
         for r in rows:
             if r["state"] not in ("failed", "unsure") and start <= r["day"] < end:
                 seen = links.get((r["platform"], PAST.words_key(r["text"])[:60])) if r["state"] == "out" else None
                 more = {"url": seen.get("url") or "", "views": int(R._number(seen, "views"))} if seen else {}
-                posts.append(dict(_row(brand, r), status="posted" if r["state"] == "out" else "scheduled",
-                                  says=CV.SAYS[r["state"]], **more))
+                posts.append(dict(_row(brand, r), status={"out": "posted", "by-hand": "by-hand"}.get(r["state"], "scheduled"),
+                                  says=CV.SAYS[r["state"]], caption=r["caption"], piece=r["piece"], **more))
     posts.sort(key=lambda p: p["time"])
-    return {"start": (today - timedelta(days=7)).isoformat(), "days": days, "today": today.isoformat(), "posts": posts,
+    return {"start": _first_day(today).isoformat(), "days": days, "today": today.isoformat(), "posts": posts,
             "failed": failed, "failed_checked": min(checked) if checked else None, "could_not_read": bad}
 
 
@@ -986,7 +1144,9 @@ def add_routes(app, ids):
     @app.get("/api/snapshot")
     def mc_snapshot():
         # `own` counts hidden brands too: somebody who has one is never told they have none.
-        return jsonify(dict(snapshot(shown(), request.args.get("refresh") == "1"), setup_open=bool(open_setup()),
+        now = open_setup()
+        return jsonify(dict(snapshot(shown(), request.args.get("refresh") == "1"), setup_open=bool(now),
+                            setup_brand=now.get("brand") if now else None, setups=onboarding.setups(),
                             own=any(i not in status.EXAMPLE_BRANDS for i in ids()), examples=list(status.EXAMPLE_BRANDS)))
 
     @app.get("/api/version")
@@ -1011,7 +1171,7 @@ def add_routes(app, ids):
 
     @app.get("/api/calendar")
     def mc_calendar():
-        return jsonify(calendar(asked(), number("days", 21, 90)))
+        return jsonify(calendar(asked(), number("days", 28, 90)))
 
     @app.get("/api/plan")
     def mc_plan():
@@ -1019,8 +1179,8 @@ def add_routes(app, ids):
 
     @app.get("/api/tour")
     def mc_tour():
-        from smf.board_all import tour                      # it is built with this file's own functions
-        return jsonify(tour.build())
+        from smf.board_all import tour
+        return jsonify({"stops": tour.stops(), "plan": tour.example_plan(_now().astimezone().date())})
 
     @app.get("/video/<brand_id>")
     def mc_video(brand_id):
@@ -1031,11 +1191,11 @@ def add_routes(app, ids):
 
     @app.post("/api/action")
     def mc_action():
-        return saved(lambda b, d: act(b, d.get("op"), d.get("ids"), d.get("note") or "", d.get("made"), d.get("seen")))
+        return saved(lambda b, d: act(b, d.get("op"), d.get("ids"), d.get("note") or "", d.get("made"), d.get("seen"), d.get("listed")))
 
     @app.post("/api/edit")
     def mc_edit():
-        return saved(lambda b, d: edit(b, d.get("id"), d.get("text"), d.get("visual")))
+        return saved(lambda b, d: edit(b, d.get("id"), d.get("text"), d.get("visual"), d.get("seen")))
 
     @app.post("/api/undo")
     def mc_undo():

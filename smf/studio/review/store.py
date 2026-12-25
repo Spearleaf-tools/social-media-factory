@@ -61,8 +61,10 @@ ACTOR = "review-page"
 APPROVABLE_FROM = frozenset({"draft", "lint_pass"})
 # Once a post has left the building, the review page only looks at it.
 LOCKED = frozenset({"scheduled", "posted", "exported"})
-UNDOABLE = frozenset({"edit", "approve", "approve-all", "reject", "remake"})
 REMAKE_KINDS = ("words", "image")
+ATTACHED, REPLACED = "attach", "replace"        # history lines `factory.py posts` adds: new pictures, or new words
+UNDOABLE = frozenset({"edit", "approve", "approve-all", "reject", "remake", REPLACED})
+PICTURE_CHECK = ("pictures", "picture_notes", "media")          # the part of `facts_check` that is about the pictures
 
 # What the page will show, and what export will copy. Anything else in `media_paths` is refused.
 MEDIA_KINDS = {".png": "image", ".jpg": "image", ".jpeg": "image", ".webp": "image", ".gif": "image",
@@ -101,11 +103,20 @@ IN_FLIGHT = {
             "it up to date. It cannot be changed here.",
     "sent-before": "An earlier version of this post already went out from this batch, so this version will not be "
                    "sent as well. If it really is a new post, ask your AI to give it its own id.",
+    "twin": "Another post with exactly these words, files and time is already booked, so this one would go out as a "
+            "repeat. Change it here, turn it down, or ask your AI for another time.",
 }
 
 # Everything undo has to put back, and everything a change can touch.
 _REMEMBERED = ("text", "thread", "media_paths", "alt_text", "first_comment", "link", "status", "feedback",
-               "approved_at", "approved_text_sha", "sourcing", "facts_check", "lint_errors", "lint_warnings")
+               "approved_at", "approved_text_sha", "approved_for", "sourcing", "facts_check", "lint_errors", "lint_warnings")
+# What a rewrite can change besides, so undoing one puts all of the old post back.
+REPLACEABLE = _REMEMBERED + ("topic_id", "source_ref", "pillar", "shape", "lane", "proof_ids", "media_type")
+
+
+def before_state(post, fields=_REMEMBERED):
+    """What undo needs to put a post back, for its line in the history file."""
+    return {k: copy.deepcopy(getattr(post, k)) for k in fields}
 
 
 class Refusal(StudioError):
@@ -202,6 +213,27 @@ _MEDIA_PROBLEMS = {
 }
 
 
+def media_problem(brand, raw, problem):
+    """The finding for a file `resolve_media` turned away. One that is another brand's is never to be moved across."""
+    if problem == "outside":
+        other = other_brand_of(brand, raw)
+        if other:
+            return ("[ERROR] media-other-brand: '%s' is not inside this brand's folder. It belongs to another brand (%s), so it "
+                    "never goes out for %s. Use a picture of %s's own." % (media_name(raw), other, brand.name, brand.name))
+    return _MEDIA_PROBLEMS[problem] % media_name(raw)
+
+
+def other_brand_of(brand, raw):
+    """The id of the other brand whose folder this file is in, or ""."""
+    full = os.path.realpath(raw if os.path.isabs(raw) else os.path.join(brand.home, *re.split(r"[\\/]+", raw)))
+    try:
+        first = os.path.relpath(os.path.normcase(full), os.path.normcase(os.path.realpath(brands.CLIENT_DIR))).split(os.sep)[0]
+    except ValueError:                                    # another drive, on Windows
+        return ""
+    ids = {os.path.normcase(i): i for i in brands.list_brands()}
+    return ids.get(first, "") if ids.get(first) != brand.id else ""
+
+
 # ----------------------------------------------------------------------------- consent and proof
 def consent_findings(brand, post):
     """What the brand's proof library says about this post. The rules are not ours: they belong to
@@ -254,8 +286,9 @@ def relint(brand, rules, post):
     for raw in post.media_paths:
         _path, problem = resolve_media(brand, raw)
         if problem:
-            extra.append(_MEDIA_PROBLEMS[problem] % media_name(raw))
+            extra.append(media_problem(brand, raw, problem))
     extra.extend(consent_findings(brand, post))
+    extra.extend(P.settle_sourcing(post))                 # words or pictures changed since the fact check are unverified
     for finding in extra:
         (post.lint_errors if finding.startswith("[ERROR]") else post.lint_warnings).append(finding)
     return post
@@ -331,9 +364,12 @@ def _stamp(path):
 
 
 class BatchStore(object):
-    """One brand, one or more of its batch files, opened as a single review."""
+    """One brand, one or more of its batch files, opened as a single review.
 
-    def __init__(self, brand, batch_paths):
+    Give `left_out` a list to open what can be opened, the newest first: each batch that cannot is
+    added to it as (path, Refusal). Without it, one batch that cannot be opened stops the review."""
+
+    def __init__(self, brand, batch_paths, left_out=None):
         self.brand = open_brand(brand)
         self.rules = Rules.for_brand(self.brand)
         self.lock = threading.Lock()
@@ -346,14 +382,29 @@ class BatchStore(object):
         if not self.files:
             raise Refusal("There is no batch to review yet for %s. Write some posts first." % self.brand.name, 404)
         owner = {}
-        for path in self.files:
-            posts, _meta, _stamp_ = self.read(path)           # refuses another brand's batch, here, at the door
-            for p in posts:
-                if p.id in owner:
-                    raise Refusal("Two posts share the id '%s' (in %s and %s). Every post in one review needs "
-                                  "its own id. Open the batches one at a time, or ask your AI to fix the ids."
-                                  % (p.id, os.path.basename(owner[p.id]), os.path.basename(path)))
-                owner[p.id] = path
+        for path in self.files if left_out is None else self.files[::-1]:
+            try:
+                owner.update(self._ids(path, owner))
+            except Refusal as e:
+                if left_out is None:
+                    raise
+                left_out.append((path, e))
+        if left_out:
+            self.files = [f for f in self.files if f not in [path for path, _e in left_out]]
+            if not self.files:
+                raise left_out[-1][1]
+
+    def _ids(self, path, owner):
+        """{post id: this batch}. Refuses another brand's batch, here, at the door, and an id that is taken."""
+        mine = {}
+        for p in self.read(path)[0]:
+            if p.id in owner or p.id in mine:
+                raise Refusal("Two posts share the id '%s' (in %s and %s). Every post in one review needs "
+                              "its own id. Open the batches one at a time, or ask your AI to fix the ids."
+                              % (p.id, os.path.basename(owner.get(p.id, path)), os.path.basename(path)),
+                              opens_alone=p.id not in mine)
+            mine[p.id] = path
+        return mine
 
     # reading ---------------------------------------------------------------------------------
     def read(self, path):
@@ -418,11 +469,17 @@ class BatchStore(object):
     def posting_block(self, post, batch_path):
         """(code, sentence) when the posting record says hands off this post, else (None, None).
         See IN_FLIGHT for the codes. A record that cannot be read blocks too: nobody can tell
-        what is on its way out, and the sentence says how to get it repaired."""
+        what is on its way out, and the sentence says how to get it repaired.
+        A send belongs to the post it was made for. When only another post's send matches this one's words, files and
+        time, the code is "twin": it may not be approved or put up by hand as it is, but it may be changed."""
         if post.status in LOCKED:
             return None, None
         try:
-            code, _send = standing(self._posting_record(), post, os.path.basename(batch_path))
+            record, batch = self._posting_record(), os.path.basename(batch_path)
+            code, send = standing(record, post, batch)
+            if send and send.get("post_id") not in (None, "", post.id):
+                own = {k: op for k, op in record.items() if op.get("post_id") in (None, "", post.id)}
+                code = standing(own, post, batch)[0] or "twin"
             if code == "sent" and os.path.basename(os.path.dirname(batch_path)) == P.NEW_VERSIONS:
                 return None, None       # this one waits for a yes BECAUSE the post is booked (posting/first_comment.py)
         except LedgerError as e:
@@ -431,7 +488,7 @@ class BatchStore(object):
 
     def _refuse_if_in_flight(self, post, loc, approving=False):
         code, why = self.posting_block(post, loc.path)
-        if why and (approving or code != "sent-before"):     # a version that will never go out may still be
+        if why and (approving or code not in ("sent-before", "twin")):      # a version that will never go out may still be
             raise Refusal(why, 409, reason=code)              # edited or turned down; it may not be approved
 
     def approval_problem(self, post, acknowledged, linted=False, batch_path=None):
@@ -468,12 +525,15 @@ class BatchStore(object):
                                              "material. Confirm that you checked them yourself to approve it.")
         return None, None
 
-    def _approve(self, post):
+    def _approve(self, post, sha):
+        """`sha` is the fingerprint the person was shown. It is never worked out again here: a picture swapped in
+        this very moment must not get the yes that was meant for the one before it."""
         if post.sourcing != "passed":
             post.feedback = "%s (%s)." % (ACKNOWLEDGED_NOTE, now_iso())
         post.status = "approved"
         post.approved_at = now_iso()
-        post.approved_text_sha = P.approval_sha(post)
+        post.approved_text_sha = sha
+        post.approved_for = P.goes_out_as(post)
 
     # what the page is told -------------------------------------------------------------------
     def describe(self, post, batch_path, history):
@@ -568,8 +628,9 @@ class BatchStore(object):
         self._save(Located(path, posts, meta, 0, stamp))
 
     def _entry(self, post, action, note, before):
+        sha = post.approved_text_sha if action in ("approve", "approve-all") else P.approval_sha(post)
         return {"post_id": post.id, "at": now_iso(), "action": action, "actor": ACTOR, "note": note,
-                "rev": post.rev, "content_sha": P.approval_sha(post), "prev": before}
+                "rev": post.rev, "content_sha": sha, "prev": before}
 
     def _check_rev(self, post, rev, loc):
         if rev != post.rev:
@@ -585,7 +646,7 @@ class BatchStore(object):
             post = loc.post
             self._check_rev(post, rev, loc)
             self._refuse_if_in_flight(post, loc, approving=(action == "approve"))
-            before = {k: copy.deepcopy(getattr(post, k)) for k in _REMEMBERED}
+            before = before_state(post)
             if fn(post, loc) is False:                       # nothing to do; leave the file alone
                 return self.describe(self.relint(post), loc.path, read_history(loc.path))
             self.relint(post)                                # what is saved is always freshly checked
@@ -612,7 +673,8 @@ class BatchStore(object):
 
         def fn(post, _loc):
             self._refuse_if_locked(post)
-            words_before = (post.text, list(post.thread), post.first_comment)
+            words_before, check = P.publishable_text(post), dict(post.facts_check or {})
+            passed = check.get("words") == "passed" and check.get("words_sha") == P.publishable_sha(post)
             shown_before = P.approval_sha(post)
             if media_order is not None:
                 n = len(post.media_paths)
@@ -631,9 +693,11 @@ class BatchStore(object):
                 post.first_comment = first_comment
             if P.approval_sha(post) == shown_before:
                 return False
-            if (post.text, list(post.thread), post.first_comment) != words_before:
-                post.sourcing = "unverified"                  # new words: nobody has checked these facts
-                post.facts_check = dict(post.facts_check or {}, words="unverified", words_sha="")
+            if P.publishable_text(post) != words_before:
+                # One changed word, point or emoji can turn a checked claim round, so only spacing may change and keep the pass.
+                passed = passed and P.publishable_text(post).split() == words_before.split()
+                post.sourcing = "passed" if passed else "unverified"
+                post.facts_check = dict(check, words=post.sourcing, words_sha=P.publishable_sha(post) if passed else "")
             self.relint(post)
             post.approved_at = ""                             # nobody has approved THIS version
             post.approved_text_sha = ""
@@ -652,7 +716,7 @@ class BatchStore(object):
             if why:
                 raise Refusal(why, 400, reason=code, needs_acknowledgement=(code == "needs-acknowledgement"),
                               problems=list(post.lint_errors) if code == "lint" else [])
-            self._approve(post)
+            self._approve(post, content_sha)
             return True
 
         return self.change(post_id, rev, "approve", fn,
@@ -686,12 +750,17 @@ class BatchStore(object):
     def undo(self, post_id, rev):
         def fn(post, loc):
             self._refuse_if_locked(post)
-            stack = undo_stack(read_history(loc.path), post_id)
+            history = read_history(loc.path)
+            stack = undo_stack(history, post_id)
             if not stack:
                 raise Refusal("There is nothing left to undo on this post.")
+            media, check = post.media_paths, post.facts_check or {}
             for key, value in stack[-1]["prev"].items():
-                if key in _REMEMBERED:
+                if key in REPLACEABLE:
                     setattr(post, key, copy.deepcopy(value))
+            if any(e.get("post_id") == post_id and e.get("action") == ATTACHED for e in history[history.index(stack[-1]):]):
+                post.media_paths = media                      # pictures put on since then are not part of that step
+                post.facts_check = dict(post.facts_check or {}, **{k: check[k] for k in PICTURE_CHECK if k in check})
             self.relint(post)
             if post.status == "approved" and (post.lint_errors or not P.approval_is_current(post)):
                 post.status = "draft" if post.lint_errors else "lint_pass"
@@ -747,8 +816,8 @@ class BatchStore(object):
                     skipped.append({"id": pid, "reason": "its facts are unverified, so it has to be approved "
                                     "on its own" if code == "needs-acknowledgement" else why})
                     continue
-                before = {k: copy.deepcopy(getattr(post, k)) for k in _REMEMBERED}
-                self._approve(post)
+                before = before_state(post)
+                self._approve(post, sha)
                 post.rev += 1
                 approved.append(pid)
                 touched.setdefault(fi, []).append(self._entry(post, "approve-all", "approved with others", before))

@@ -74,6 +74,7 @@ SETTINGS_NAME = "settings.json"
 
 TIERS = ("film", "batch", "text", "parked")
 DECISIONS = ("approve", "edit", "park")
+RULED = ("decision", "note", "video_id")        # what a person, or a started video, has put on a group
 DEFAULT_TIERS = {"film": 100, "batch": 20}
 SPLIT_MIN_VOLUME = 250
 SPLIT_RATIO = 0.40              # a second phrase this close to the first probably deserves its own video
@@ -94,9 +95,12 @@ _COLUMN_WORDS = {
 _LEVEL_WORDS = {"low": 25, "medium": 50, "med": 50, "high": 75}
 
 
+HEADING_WITHIN = 10             # the headings are looked for in this many lines from the top
+
+
 def _read_table(path):
-    """Rows of a CSV or tab-separated export. Spreadsheets are saved in several encodings, so the
-    common ones are tried in turn rather than failing on the first odd byte."""
+    """(rows, separator) of a CSV or tab-separated export, from its headings down. Spreadsheets are saved in
+    several encodings, so the common ones are tried in turn rather than failing on the first odd byte."""
     raw = None
     try:
         with open(path, "rb") as f:
@@ -112,9 +116,17 @@ def _read_table(path):
             continue
     if text is None:
         text = raw.decode("utf-8", errors="replace")
-    first = text.splitlines()[0] if text.splitlines() else ""
-    delimiter = max(",;\t", key=first.count) if first else ","
-    return list(csv.reader(io.StringIO(text, newline=""), delimiter=delimiter))
+    lines = text.splitlines(keepends=True)
+    start, delimiter = 0, max(",;\t", key=lines[0].count) if lines else ","
+    for i, line in enumerate(lines[:HEADING_WITHIN]):       # some tools put a title and a date above the headings
+        mark = max(",;\t", key=line.count)
+        cells = [c.strip() for c in next(csv.reader([line], delimiter=mark), [])]
+        found = _columns(cells)
+        if "keyword" in found and ((i == 0 and sum(1 for c in cells if c) > 1) or
+                                   (len(found) > 1 and not any(re.fullmatch(r"[\d.,]+", c) for c in cells))):
+            start, delimiter = i, mark
+            break
+    return list(csv.reader(io.StringIO("".join(lines[start:]), newline=""), delimiter=delimiter)), delimiter
 
 
 def _columns(header):
@@ -130,9 +142,14 @@ def _columns(header):
     return found
 
 
-def _number(text):
-    """(value, estimated). Understands 1,300 and 1.3K, and takes the low end of a range."""
-    s = str(text or "").strip().lower().replace(",", "")
+def _number(text, european=False):
+    """(value, estimated). Understands 1,300 and 1.3K, and takes the low end of a range. `european`: the file has
+    semicolons between its columns, so a comma is a decimal point and 1.300 is thirteen hundred."""
+    s = re.sub(r"(?<=\d)[\s\u00a0\u202f](?=\d{3}\b)", "", str(text or "").strip().lower())
+    if european:
+        s = re.sub(r"\b[1-9]\d{0,2}(?:\.\d{3})+(?!\d)", lambda m: m.group().replace(".", ""), s)
+        s = re.sub(r"(?<=\d),(?=\d{1,2}(?!\d))", ".", s)
+    s = s.replace(",", "")
     if not s:
         return 0.0, False
     estimated = False
@@ -151,7 +168,8 @@ def read_keywords(path):
 
         keyword (exactly as exported), volume, difficulty 0-100, cpc, intent, features [],
         features_known, volume_estimated, source (the file's name)"""
-    table = [r for r in _read_table(path) if any(str(c).strip() for c in r)]
+    table, separator = _read_table(path)
+    table, european = [r for r in table if any(str(c).strip() for c in r)], separator == ";"
     if len(table) < 2:
         raise YouTubeError("The keyword file '%s' has no rows in it." % os.path.basename(str(path)))
     col = _columns(table[0])
@@ -169,19 +187,19 @@ def read_keywords(path):
         keyword = cell(r, "keyword").strip()
         if not keyword:
             continue
-        volume, estimated = _number(cell(r, "volume"))
+        volume, estimated = _number(cell(r, "volume"), european)
         level = cell(r, "difficulty").strip().lower()
         if level in _LEVEL_WORDS:
             difficulty = float(_LEVEL_WORDS[level])
         else:
-            difficulty, _e = _number(level)
+            difficulty, _e = _number(level, european)
             if 0 < difficulty <= 1:
                 difficulty *= 100.0
         features_raw = cell(r, "features").strip()
         rows.append({"keyword": keyword, "volume": int(round(volume)), "difficulty": int(round(min(100.0, difficulty))),
-                     "cpc": _number(cell(r, "cpc"))[0], "intent": cell(r, "intent").strip(),
+                     "cpc": _number(cell(r, "cpc"), european)[0], "intent": cell(r, "intent").strip(),
                      "features": [f.strip() for f in re.split(r"[,;|]", features_raw) if f.strip()],
-                     "features_known": bool(features_raw), "volume_estimated": estimated,
+                     "features_known": bool(features_raw), "volume_estimated": estimated, "volume_known": "volume" in col,
                      "source": os.path.basename(str(path))})
     return rows
 
@@ -192,7 +210,8 @@ def ingest(paths):
     merged, per_file = {}, []
     for path in paths:
         rows = read_keywords(path)
-        per_file.append({"file": os.path.basename(str(path)), "rows": len(rows)})
+        per_file.append({"file": os.path.basename(str(path)), "rows": len(rows),
+                         "volume_known": any(row["volume_known"] for row in rows)})
         for row in rows:
             key = row["keyword"].lower()
             old = merged.get(key)
@@ -254,14 +273,23 @@ way ways we were what whats when where which who whose why will with would you y
 _KEEP_S = {"is", "as", "us", "this", "its", "does", "was", "has", "class", "process", "glass", "business", "stress",
            "loss", "less", "yes", "analysis", "basis"}
 
-_NOT_WORD = re.compile(r"[^a-z0-9\s]+")
+_NOT_WORD = re.compile(r"[^a-z0-9\s\u0080-\U0010ffff]+")
 _SPACES = re.compile(r"\s+")
 _YEAR = re.compile(r"^(?:19|20)\d\d$")
 
 
+def _not_latin(ch):
+    """True for a letter, vowel sign or digit of another alphabet: Japanese, Russian, Arabic, Hindi."""
+    return unicodedata.category(ch)[0] in "LMN" and not unicodedata.name(ch, "LATIN").startswith(("LATIN", "COMBINING", "MODIFIER"))
+
+
 def plain(text):
-    """Lower case, accents flattened, punctuation as spaces. Used only for comparing."""
-    flat = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode("ascii")
+    """Lower case, accents flattened, punctuation as spaces. Letters that are not Latin ones stay as they are.
+    Used only for comparing."""
+    flat = str(text or "")
+    if not flat.isascii():
+        flat = "".join(unicodedata.normalize("NFKD", ch).encode("ascii", "ignore").decode("ascii")
+                       or (ch if _not_latin(ch) else "") for ch in unicodedata.normalize("NFC", flat))
     return _SPACES.sub(" ", _NOT_WORD.sub(" ", flat.lower().replace("'", ""))).strip()
 
 
@@ -604,7 +632,8 @@ def _save(brand, corpus):
 
 def build(brand, paths, today=None):
     """Exports in, slate out. Writes questions.json, review.html and slate.md into the brand's
-    strategy folder. Decisions already made on an earlier slate are carried over by group."""
+    strategy folder. Every phrase of a group already ruled on, noted or made into a video stays on the
+    slate with that ruling, whether or not the new exports hold it, and so does one given its own video."""
     brand = as_brand(brand)
     paths = [str(p) for p in (paths or [])]
     if not paths:
@@ -613,19 +642,35 @@ def build(brand, paths, today=None):
     rows, per_file = ingest(paths)
     if not rows:
         raise YouTubeError("Those files held no keywords.")
+    # a slate that is there and cannot be read stops here: it may hold rulings
+    before = load(brand) if os.path.isfile(os.path.join(folder(brand), CORPUS_NAME)) else {"groups": []}
+    ruled = [g for g in before["groups"] if any(g.get(k) for k in RULED)]
+    have, kept = {row["keyword"].lower() for row in rows}, 0
+    for m in [m for g in ruled for m in g["members"]]:
+        if m["keyword"].lower() not in have:
+            have.add(m["keyword"].lower())
+            rows.append(dict(m))
+            kept += 1
+    if kept:
+        per_file += [f for f in before.get("files") or [] if f["file"] not in {x["file"] for x in per_file}]
     for row in rows:
         row["flags"], row["notes"] = triage(row["keyword"], brand, settings)
-    groups = rank(group(rows, settings), settings)
-    earlier = {}
-    try:
-        earlier = {g["key"]: g for g in load(brand)["groups"]}
-    except YouTubeError:
-        pass
-    for g in groups:
-        old = earlier.get(g["key"])
-        if old:
-            g["decision"], g["note"], g["video_id"] = old.get("decision", ""), old.get("note", ""), old.get("video_id", "")
-    corpus = {"brand": brand.id, "made": today or time.strftime("%Y-%m-%d"), "files": per_file,
+    own = {g["head"].lower(): g for g in ruled if "|own:" in g["key"]}
+    groups = group([r for r in rows if r["keyword"].lower() not in own], settings)
+    for row in [r for r in rows if r["keyword"].lower() in own]:
+        old = own[row["keyword"].lower()]
+        groups.append(dict(group([row], settings)[0], key=old["key"], split_from=old.get("split_from", "")))
+    by_key = {g["key"]: g for g in groups}
+    by_phrase = {m["keyword"].lower(): g for g in groups for m in g["members"]}
+    # A group is found again by its key, or by its phrase when the brand's word list has changed since.
+    for old in sorted(ruled, key=lambda g: g["key"] not in by_key):
+        g = by_key.get(old["key"]) or by_phrase[old["head"].lower()]
+        if g["video_id"] and old.get("video_id"):
+            g["note"] = ("%s (also made: %s)" % (g["note"], old["video_id"])).strip()
+        for field in RULED:
+            g[field] = g[field] or old.get(field, "")
+    rank(groups, settings)
+    corpus = {"brand": brand.id, "made": today or time.strftime("%Y-%m-%d"), "files": per_file, "kept_from_before": kept,
               "settings_used": settings, "groups": groups, "possible_merges": possible_merges(groups)}
     return _save(brand, corpus)
 
@@ -667,7 +712,10 @@ def apply_decisions(brand, decisions):
             g["members"] = [m for m in g["members"] if m["keyword"] != kw]
             g["volume"] = max(0, g["volume"] - member["volume"])
             g["features"] = sorted({f for m in g["members"] for f in m["features"]})
-            new_key = "%s|own:%s" % (key, slugify(kw, "phrase", 40))
+            new_key, n = "%s|own:%s" % (key, slugify(kw, "phrase", 40)), 1
+            while new_key in by_key:
+                n += 1
+                new_key = "%s|own:%s-%d" % (key, slugify(kw, "phrase", 40), n)
             fresh = {"key": new_key, "family": g["family"], "head": kw, "head_volume": member["volume"],
                      "head_difficulty": member["difficulty"], "head_flags": list(member["flags"]),
                      "volume": member["volume"], "features": list(member["features"]),

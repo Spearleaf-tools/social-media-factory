@@ -23,7 +23,8 @@ Three rules hold everywhere:
     Claude" and "> Claude asked:"; both are still read, and mean the same.
 
     Anything written by hand outside entries (an older, hand-made journal) is kept as "older
-    notes"; a line or a section heading marked PRIVATE in it is left out the same way.
+    notes"; a line or a section heading marked PRIVATE in it is left out the same way. So is a
+    paragraph marked PRIVATE that somebody typed under a public entry.
 """
 from __future__ import annotations
 
@@ -31,7 +32,8 @@ import os
 import re
 from datetime import date
 
-from smf.studio.files import StudioError, as_brand, read_text
+from smf.studio.files import StudioError, as_brand, locked, read_text
+from smf.studio.grounding import UNSPACED, fold
 from smf.brands import replace_patiently
 
 JOURNAL_FILE = ("Brand", "journal.md")
@@ -42,8 +44,10 @@ HEADER = ("# Thinking journal",
           "To add to it, say \"save this\" in the chat.")
 ASKED = "> Your AI asked: "
 ASKED_READ = (ASKED, "> Claude asked: ")          # what a question line may start with; the second is the old one
-PRIVATE_WORD = re.compile(r"\bPRIVATE\b")
-RUN_WORDS = 6                    # this many words in a row from a private entry, in a draft, is a leak
+PRIVATE_WORD = re.compile(r"\bPRIVATE\b|^\W*[Pp]rivate\s*:")
+_ONLY_THE_MARK = re.compile(r"^\W*(?:PRIVATE|[Pp]rivate)\W*$")
+RUN_WORDS = 6                    # this many words in a row from a private entry, in a draft, is a leak. In writing
+LETTER = 0.5                     # with no spaces between words, each letter counts as half a word
 
 _ENTRY = re.compile(r"^### entry (\d{4}-\d{2}-\d{2})-(\d+) · (owner's words|note from your AI|note from Claude)( · PRIVATE)?\s*$")
 _DAY = re.compile(r"^## (\d{4}-\d{2}-\d{2})\s*$")
@@ -63,13 +67,15 @@ def journal_path(brand):
 def _parse(text):
     entries, older, private_older = [], [], []
     current, private_level = None, 0
+    hidden = ""                                            # inside a public entry: "paragraph" or "rest" is private
     for line in text.splitlines():
         m = _ENTRY.match(line.strip())
         if m:
             current = {"id": "%s-%s" % (m.group(1), m.group(2)), "date": m.group(1), "n": int(m.group(2)),
                        "kind": "owner" if m.group(3) == "owner's words" else "claude",
-                       "private": bool(m.group(4)), "asked": "", "lines": []}
+                       "private": bool(m.group(4)), "asked": "", "lines": [], "private_lines": []}
             entries.append(current)
+            hidden = ""
             continue
         if _DAY.match(line.strip()):
             current, private_level = None, 0
@@ -78,7 +84,15 @@ def _parse(text):
             asked = next((p for p in ASKED_READ if line.startswith(p)), None)
             if asked:                                      # wherever it stands, a question is never their words
                 current["asked"] = (current["asked"] + " " + line[len(asked):].strip()).strip()
-            else:
+                continue
+            if not line.strip() and hidden == "paragraph":
+                hidden = ""
+            if not current["private"] and PRIVATE_WORD.search(line) and hidden != "rest":
+                # A heading, or the word on a line of its own, covers everything under it.
+                hidden = "rest" if _HEADING.match(line.strip()) or _ONLY_THE_MARK.match(line) else "paragraph"
+            if hidden and line.strip():
+                current["private_lines"].append(line.strip())
+            elif not hidden:
                 current["lines"].append(line)
             continue
         s = line.strip()                                   # older, hand-written notes
@@ -102,13 +116,18 @@ def _parse(text):
             lines.pop(0)
         while lines and not lines[-1].strip():
             lines.pop()
+        if e["private_lines"] and not lines:               # marked from its first line to its last
+            e["private"], lines, e["private_lines"] = True, e["private_lines"], []
+        if e["private_lines"]:                             # one note, so a sentence that runs over two lines is known whole
+            private_older.append("\n".join(e["private_lines"]))
         e["text"] = "\n".join(lines)
     return {"entries": entries, "older": older, "private_older": private_older}
 
 
 def load(brand):
     """{"entries": [...], "older": [lines], "private_older": [lines]}. A brand with no journal yet has none.
-    `private_older` is for the leak check only; nothing that plans or writes is given it."""
+    `private_older`, and the `private_lines` of an entry, are for the leak check and the owner's own list only; nothing
+    that plans or writes is given them."""
     path = journal_path(brand)
     if not os.path.isfile(path):
         return {"entries": [], "older": [], "private_older": []}
@@ -161,15 +180,16 @@ def add(brand, text, kind="owner", private=False, asked="", when=None):
     day = (when or date.today()).strftime("%Y-%m-%d")
 
     path = journal_path(brand)
-    existing = read_text(path)[0] if os.path.isfile(path) else "%s\n\n%s\n" % (HEADER[0], "\n".join(HEADER[1:]))
-    parsed = _parse(existing)
-    n = 1 + max([e["n"] for e in parsed["entries"] if e["date"] == day] or [0])
-    entry_id = "%s-%d" % (day, n)
-    days = [m.group(1) for m in (_DAY.match(line.strip()) for line in existing.splitlines()) if m]
-    heading = "### entry %s · %s%s" % (entry_id, KINDS[kind], " · PRIVATE" if private else "")
-    block = "" if days and days[-1] == day else "\n## %s\n" % day
-    block += "\n%s\n%s%s\n" % (heading, (ASKED + asked + "\n") if asked else "", body)
-    _write(path, existing.rstrip("\n") + "\n" + block)
+    with locked(path):
+        existing = read_text(path)[0] if os.path.isfile(path) else "%s\n\n%s\n" % (HEADER[0], "\n".join(HEADER[1:]))
+        parsed = _parse(existing)
+        n = 1 + max([e["n"] for e in parsed["entries"] if e["date"] == day] or [0])
+        entry_id = "%s-%d" % (day, n)
+        days = [m.group(1) for m in (_DAY.match(line.strip()) for line in existing.splitlines()) if m]
+        heading = "### entry %s · %s%s" % (entry_id, KINDS[kind], " · PRIVATE" if private else "")
+        block = "" if days and days[-1] == day else "\n## %s\n" % day
+        block += "\n%s\n%s%s\n" % (heading, (ASKED + asked + "\n") if asked else "", body)
+        _write(path, existing.rstrip("\n") + "\n" + block)
     return get(brand, entry_id)
 
 
@@ -182,20 +202,35 @@ def set_private(brand, entry_id, private=True):
         known = [e["id"] for e in load(brand)["entries"]]
         raise JournalError("%s's journal has no entry '%s'. It has: %s."
                            % (brand.name, entry_id, ", ".join(known) or "none yet"))
-    text, _cut = read_text(path)
-    out = []
-    for line in text.split("\n"):
-        m = _ENTRY.match(line.strip())
-        if m and "%s-%s" % (m.group(1), m.group(2)) == entry["id"]:
-            line = "### entry %s · %s%s" % (entry["id"], KINDS[entry["kind"]], " · PRIVATE" if private else "")
-        out.append(line)
-    _write(path, "\n".join(out))
+    with locked(path):
+        text, _cut = read_text(path)
+        out = []
+        for line in text.split("\n"):
+            m = _ENTRY.match(line.strip())
+            if m and "%s-%s" % (m.group(1), m.group(2)) == entry["id"]:
+                line = "### entry %s · %s%s" % (entry["id"], KINDS[entry["kind"]], " · PRIVATE" if private else "")
+            out.append(line)
+        _write(path, "\n".join(out))
     return get(brand, entry["id"])
 
 
 # ----------------------------------------------------------------------------- the leak check
 def _words(text):
-    return re.findall(r"[a-z0-9']+", str(text or "").lower().replace("’", "'"))
+    """The words of a text in any alphabet. Where words are not separated by spaces, each letter stands alone."""
+    spread = UNSPACED.sub(lambda m: " %s " % m.group(0), fold(text))
+    return re.findall(r"[^\W_]+(?:'[^\W_]+)*", spread)
+
+
+def _stretches(words):
+    """Every run of words long enough to be a leak, or the whole of anything shorter."""
+    for start in range(len(words)):
+        size, end = 0, start
+        while end < len(words) and size < RUN_WORDS:
+            size += LETTER if UNSPACED.match(words[end]) else 1
+            end += 1
+        if size < RUN_WORDS and start:
+            return
+        yield words[start:end]
 
 
 def private_overlap(brand, text):
@@ -207,10 +242,7 @@ def private_overlap(brand, text):
     private += [("an older private note", line) for line in book["private_older"]]
     hits = []
     for label, words in private:
-        words = _words(words)
-        if not words or label in hits:
-            continue
-        runs = [words[i:i + RUN_WORDS] for i in range(max(1, len(words) - RUN_WORDS + 1))]
-        if any(" %s " % " ".join(r) in said for r in runs):
+        words = _words(re.sub(r"^\W*private\b", "", words, flags=re.IGNORECASE))      # the mark is not part of the secret
+        if label not in hits and any(" %s " % " ".join(r) in said for r in _stretches(words)):
             hits.append(label)
     return hits

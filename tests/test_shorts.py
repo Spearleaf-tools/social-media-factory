@@ -168,6 +168,19 @@ class TestTheInboxIsJustAFolder(ShortsCase):
         self.assertIn("different video with the same name", plan["needs_a_look"][0]["why"])
         self.assertEqual(Path(bakery.path("Inputs", "Edited", "rye loaf.mp4")).read_bytes(), b"an older, different cut")
 
+    def test_a_new_cut_of_the_same_size_is_not_taken_for_the_old_one(self):
+        outside = os.path.join(self.tmp.name, "Cloud Drive")
+        new = Path(drop_video(outside, "rye loaf.mp4", WORDS["rye loaf"], seconds=29))
+        bakery = brands.update("maple-and-main", {"video": {"inbox_folder": outside}})
+        old = Path(drop_video(bakery.path("Inputs", "Edited"), "rye loaf.mp4", seconds=42))
+        self.assertEqual(new.stat().st_size, old.stat().st_size)
+        for save in (False, True):
+            plan = self.plan(bakery, save=save)
+            self.assertEqual(plan["posts"], [])
+            self.assertIn("different video with the same name", plan["needs_a_look"][0]["why"])
+        old.write_bytes(new.read_bytes())                                # the very same video is simply used
+        self.assertEqual(len(self.plan(bakery, save=True)["posts"]), 4)
+
     def test_another_brands_folder_a_climbing_path_and_a_missing_folder_are_refused(self):
         for bad, words in ((self.clinic.path("Inputs", "Edited"), "another brand"),
                            ("../stride-physio/Inputs/Edited", "climbs out"),
@@ -195,6 +208,22 @@ class TestNoAccountYet(ShortsCase):
         self.assertIn("has no connected video account yet", said.splitlines()[0])
         self.assertEqual(said.count("has no connected video account yet"), 1)
         self.assertNotIn("Nothing new to plan", said)
+        self.assertIn("Or post them by hand, which costs nothing", said)
+
+    def test_a_finished_video_goes_into_a_ready_to_post_folder_with_no_service_at_all(self):
+        from smf import cli
+        self.bakery = brands.update(self.bakery.id, {"accounts": {"provider": "none", "targets": []}})
+        self.drop("rye loaf")
+        video = os.path.join(self.inbox(), "rye loaf.mp4")
+        with redirect_stdout(io.StringIO()):
+            for args in (["add", "--identity", "person", "--platform", "instagram", "--draft", video[:-4] + ".txt",
+                          "--media", video, "--media-type", "reel"], ["schedule", "--start", "2030-01-05"]):
+                self.assertEqual(cli.main(["posts", args[0], "--brand", self.bakery.id, "--batch", "clips"] + args[1:]), 0)
+            approve_batch(self.bakery, self.bakery.path("Output", "batches", "clips.json"))
+            self.assertEqual(cli.main(["export", "--brand", self.bakery.id]), 0)
+        folder = next(Path(self.bakery.path("Output", "ready-to-post")).rglob("post.txt")).parent
+        self.assertEqual((folder / "1.mp4").read_bytes(), Path(video).read_bytes())
+        self.assertEqual((folder / "post.txt").read_text(encoding="utf-8"), WORDS["rye loaf"])
 
 
 class TestBooking(ShortsCase):
@@ -251,6 +280,88 @@ class TestBooking(ShortsCase):
         for bad in ({"tiktok": 0}, {"tiktok": 99}, {"tiktok": True}, {"myspace": 2}):
             with self.assertRaises(SH.ShortsError):
                 self.plan(per_day=bad)
+
+    def test_more_shorts_than_posting_times_never_share_a_minute(self):
+        self.drop(*["loaf %d" % n for n in range(10)])
+        for windows, per_day in ((["10:00"], 3), (["09:00", "17:00"], 3), (["22:30"], 10)):
+            late = brands.update("maple-and-main", {"accounts": {"posting_windows": windows}})
+            times = [datetime.fromisoformat(p.scheduled_time_local) for p in self.plan(late, per_day={"tiktok": per_day})["posts"]
+                     if p.platform == "tiktok"]
+            self.assertEqual(len(times), 10)
+            gaps = [(b - a).total_seconds() / 60 for a, b in zip(sorted(times), sorted(times)[1:])]
+            self.assertGreaterEqual(min(gaps), 30, (windows, sorted(times)))
+
+    def test_one_copy_that_cannot_be_read_is_named_once_and_the_rest_is_planned(self):
+        outside = os.path.join(self.tmp.name, "Cloud Drive")
+        for name in ("rye loaf", "class day"):
+            drop_video(outside, name + ".mp4", WORDS[name])
+        bakery = brands.update("maple-and-main", {"video": {"inbox_folder": outside}})
+        copy = drop_video(bakery.path("Inputs", "Edited"), "rye loaf.mp4")
+        real = P.file_sha256
+
+        def locked(path):
+            if os.path.realpath(path) == os.path.realpath(copy):
+                raise PermissionError(13, "invented")
+            return real(path)
+
+        with mock.patch.object(P, "file_sha256", locked):
+            for save in (False, True):
+                plan = self.plan(bakery, save=save)
+                self.assertEqual({p.topic_id for p in plan["posts"]}, {"class day"})
+                self.assertEqual([n["clip"] for n in plan["needs_a_look"]], ["rye loaf"])
+
+    def test_a_shorts_batch_planned_again_keeps_the_plan_right(self):
+        from smf import cli
+        self.drop("rye loaf", "class day")
+        first = self.plan(save=True)
+        name = os.path.basename(first["batch"])
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(["posts", "schedule", "--brand", self.bakery.id, "--batch", name[:-5], "--start", "2030-02-10"]), 0)
+        days = {p.id: p.scheduled_time_local[:10] for p in P.load_batch(first["batch"], self.bakery.id)[0]}
+        self.assertEqual({i: b["day"] for i, b in SH.state_file(self.bakery).read()["bookings"].items()}, days)
+        self.assertTrue(all(d >= "2030-02-10" for d in days.values()))
+
+    def test_a_short_taken_back_leaves_its_minute_free(self):
+        from smf.posting import change as CH
+        brand = brands.update("maple-and-main", {"accounts": {"targets": [target("person", "instagram", 101)], "posting_windows": ["09:00"]}})
+        self.drop("rye loaf")
+        first = self.plan(brand, save=True)
+        approve_batch(brand, first["batch"])
+        provider = self.provider(True)
+        self.assertEqual(SEND.schedule_batch(brand, first["batch"], provider, confirm=True)["counts"], {"sent": 1})
+        self.drop("class day")
+        self.assertNotEqual(self.plan(brand)["posts"][0].scheduled_time_local, first["posts"][0].scheduled_time_local)
+        self.assertEqual(CH.change_posts(brand, provider, CH.booked(brand), confirm=True)[0]["outcome"], "taken-back")
+        self.assertEqual(self.plan(brand)["posts"][0].scheduled_time_local, first["posts"][0].scheduled_time_local)
+
+    def test_a_time_another_post_holds_is_not_used_again(self):
+        self.drop("rye loaf")
+        slot = {p.platform: p.scheduled_time_iso for p in self.plan()["posts"]}["instagram"]
+        path = self.batch(self.bakery, [self.post(self.bakery, "card", when=slot)])
+        self.assertEqual(SEND.schedule_batch(self.bakery, path, self.provider(True), confirm=True)["counts"], {"sent": 1})
+        self.assertNotIn(slot, {p.scheduled_time_iso for p in self.plan()["posts"] if p.platform == "instagram"})
+
+    def test_a_time_the_clock_change_skips_is_planned_as_the_time_it_really_goes_out(self):
+        self.drop("rye loaf")
+        night = brands.update("maple-and-main", {"accounts": {"posting_windows": ["02:30"], "timezone": "America/New_York"}})
+        plan = self.plan(night, today=date(2030, 3, 9))
+        for p in plan["posts"]:
+            self.assertEqual(SEND.local_time(p, night), p.scheduled_time_local)
+        self.assertIn("2030-03-10 03", " ".join(p.scheduled_time_local for p in plan["posts"]))
+
+    def test_saving_a_plan_waits_for_the_lock_every_batch_writer_takes(self):
+        self.drop("rye loaf")
+        locked = []
+        real = P.save_batch
+
+        def save(posts, path, meta=None):
+            locked.append(os.path.exists(str(path) + ".lock"))
+            return real(posts, path, meta)
+
+        with mock.patch.object(P, "save_batch", save):
+            first = SH.save_new_batch(self.bakery, "shorts", self.plan()["posts"], {})
+            second = SH.save_new_batch(self.bakery, "shorts", self.plan()["posts"], {})
+        self.assertEqual((locked, first != second), ([True, True], True))
 
     def test_only_so_many_days_are_planned_at_once_and_the_rest_wait(self):
         self.drop("rye loaf", "class day", "oven tour", "crumb shot", "scoring")

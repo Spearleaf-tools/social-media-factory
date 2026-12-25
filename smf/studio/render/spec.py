@@ -327,6 +327,8 @@ def validate_spec(brand, spec):
         elif not isinstance(spec["avatar"], str):
             c.add("'avatar' is the path of a photo inside the brand's Brand/brand-kit/photos folder.")
     c.text(spec, "footer_line", "The spec", LIMITS["footer_line"])
+    if spec.get("footer_line") and fmt in ("post-screenshot", "bold-text"):
+        c.add("'footer_line' does not apply to the %s format, which has no footer line. Take it out." % fmt)
     if spec.get("plan") is not None and fmt != FREE_FORMAT:
         c.add("'plan' only applies to a free design; the fixed formats have a layout already.")
 

@@ -31,7 +31,7 @@ from smf.scripts.teleprompter import strip_markings
 from smf.studio import grounding, journal, posts as P, topics as topic_bank
 from smf.studio.files import as_brand, relative
 from smf.studio.lint import Rules, straight_quotes
-from smf.youtube import YouTubeError, slugify
+from smf.youtube import YouTubeError
 from smf.youtube import describe as D
 from smf.youtube import script as S
 from smf.youtube import titles as T
@@ -80,8 +80,17 @@ def thumbnail_path(brand, brief):
     given = brief["release"].get("thumbnail")
     if given or not concept(brief):
         return given or ""
-    name = "thumb-%s.png" % slugify(brief["chosen_thumbnail"], "thumbnail", 24)         # as thumbnail.render names it
-    return relative(brand, os.path.join(V.video_dir(brand, brief["video_id"]), "thumbnails", name))
+    from smf.youtube import thumbnail as TH                    # late: it pulls in the picture tools
+    return relative(brand, os.path.join(V.video_dir(brand, brief["video_id"]), "thumbnails", TH.file_names(concept(brief))[0]))
+
+
+def _picture_problem(brand, brief):
+    """[why the drawing of the chosen concept is not one to approve], or []. A picture the person gave is their own."""
+    from smf.youtube import thumbnail as TH
+    if brief["release"].get("thumbnail") or not concept(brief):
+        return []
+    why = TH.why_not_choose(os.path.join(V.video_dir(brand, brief["video_id"]), "thumbnails"), concept(brief))
+    return ["'%s' cannot be used: %s" % (brief["chosen_thumbnail"], why)] if why else []
 
 
 def _script(brand, brief):
@@ -192,8 +201,10 @@ def _check_title(brand, brief):
     options = [o.get("text") for o in brief.get("titles") or []]
     chosen = brief.get("chosen_title")
     own = ("Title %d:" % (options.index(chosen) + 1),) if chosen in options else ()
-    return _from_package(brand, brief, own + ("Titles:", "Chosen title:", "Thumbnail:",
-                                              "Thumbnail %s:" % brief.get("chosen_thumbnail")))
+    rep = _from_package(brand, brief, own + ("Titles:", "Chosen title:", "Thumbnail:",
+                                             "Thumbnail %s:" % brief.get("chosen_thumbnail")))
+    rep.add("Thumbnail", _picture_problem(brand, brief))
+    return rep
 
 
 def _check_opening(brand, brief):
@@ -354,6 +365,7 @@ def _check_final(brand, brief):
     rep = V.check(brand, finished, final=True)
     passed_over = tuple("Title %d:" % i for i, o in enumerate(brief["titles"], 1) if o.get("text") != brief["chosen_title"])
     rep.warnings = [w for w in rep.warnings if not w.startswith(passed_over)]
+    rep.problems = [p for p in rep.problems if not p.startswith(passed_over)]       # only the chosen one goes out
     rep.add("Video", [film["why"]] if film["why"] else [])
     if not film["why"] and not seconds:
         rep.add("Video", [], ["its length could not be read, so the chapter times were NOT checked against it"])
@@ -369,6 +381,7 @@ def _check_final(brand, brief):
                               "--thumbnail-file`"])
     elif os.path.getsize(real) > BIG_THUMBNAIL:
         rep.add("Thumbnail", [], ["the picture is over 2 MB, which YouTube has not always accepted"])
+    rep.add("Thumbnail", _picture_problem(brand, brief))
     if not isinstance(release.get("made_for_kids"), bool):
         rep.add("YouTube's questions", ["is it made for kids? YouTube requires the person's own answer. Save it with "
                                         "`youtube set --made-for-kids yes` or `no`"])
@@ -396,6 +409,12 @@ def check_step(brand, brief, step):
         return _check_final(brand, brief)
     rep = {"title": _check_title, "opening": _check_opening, "script": _check_script}[step](brand, brief)
     return rep, True, _script_sign_off(brand, brief, rep) if step == "script" else False
+
+
+def signed_for(brand, signed_by):
+    """True when this is the name the brand's rules ask for (any name, when they name nobody)."""
+    named = ((brand.data.get("compliance") or {}).get("sign_off_by") or "").strip()
+    return bool(signed_by) and (not named or signed_by.casefold() == named.casefold())
 
 
 # ----------------------------------------------------------------------------- the yes
@@ -428,11 +447,9 @@ def approve(brand, brief, step, quote, signed_by="", facts_checked=False):
                            "they say they have, add --facts-checked. Nothing was approved."
                            % (brand.name, "\n  - ".join(w for w in rep.warnings if w.startswith("Facts: "))))
     signed_by = " ".join(str(signed_by or "").split())
-    if sign:
-        named = ((brand.data.get("compliance") or {}).get("sign_off_by") or "").strip()
-        if not signed_by or (named and signed_by.casefold() != named.casefold()):
-            raise YouTubeError("It says something that needs a named sign-off, from %s. When they have given it, add "
-                               "their name with --signed-by. Nothing was approved." % C.signer(brand))
+    if sign and not signed_for(brand, signed_by):
+        raise YouTubeError("It says something that needs a named sign-off, from %s. When they have given it, add "
+                           "their name with --signed-by. Nothing was approved." % C.signer(brand))
     if parts(brand, brief, step) != before:
         raise YouTubeError("Something changed while it was being checked. Look at it again. Nothing was approved.")
     brief.setdefault("approvals", {})[step] = {

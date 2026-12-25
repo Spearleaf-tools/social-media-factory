@@ -37,6 +37,7 @@ IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp")
 LOGO_EXTENSIONS = IMAGE_EXTENSIONS + (".svg",)
 ROLES = ("display", "body", "mono", "poster")
 GROUNDS = ("main", "soft", "bold", "accent", "black")
+LOGO_MIN_CONTRAST = 1.5         # under this, part of a logo cannot be told from what is behind it
 
 # The fonts that ship in this folder. `weight` is what the file can draw: a range for a
 # variable font, a single number for a static one.
@@ -95,6 +96,33 @@ class Kit:
     def font_files(self):
         return [f.path for f in self.faces]
 
+    # ---------------------------------------------------------------- the logo
+    def logo_shows_on(self, bg):
+        """False, with a note, when the logo would vanish on this background (white on white) or is so narrow that
+        nothing in it could be made out. An SVG cannot be measured here and is always drawn."""
+        if self.logo.suffix.lower() == ".svg":
+            return True
+        try:
+            from PIL import Image
+            with Image.open(str(self.logo)) as im:
+                small = im.convert("RGBA")
+        except Exception:                                   # no imaging library, or a file only the browser can open
+            return True
+        width, height = small.size
+        small.thumbnail((160, 160))
+        seen = [n for n, (_r, _g, _b, a) in small.getcolors(160 * 160) or [] if a > 127]
+        clear = [n for n, (r, g, b, a) in small.getcolors(160 * 160) or []
+                 if a > 127 and contrast("#%02X%02X%02X" % (r, g, b), bg) >= LOGO_MIN_CONTRAST]
+        if width * 2 >= height and sum(clear) >= 0.02 * sum(seen):
+            return True
+        note = ("The logo %s, so the brand's name is written there instead. %s"
+                % (("cannot be made out against the background of some pictures", "Use a version of it in a color that stands out "
+                    "there.") if width * 2 >= height else
+                   ("is too tall and narrow for the bottom of a picture", "A wide version of it would be used.")))
+        if note not in self.notes:
+            self.notes.append(note)
+        return False
+
     # ---------------------------------------------------------------- colours
     def is_dark(self):
         """True when the brand's own background is darker than its headline colour: navy and
@@ -151,6 +179,8 @@ class Kit:
             far = "#FFFFFF" if contrast(head, "#FFFFFF") > contrast(head, "#000000") else "#000000"
             accent = max((c["ground"], c["ink"]), key=lambda col: contrast(head, col))
             poles, pill_bg = [far], head
+        head = ensure_contrast(head, bg, 3.0, poles)            # headlines and rows are large type
+        body = ensure_contrast(body, bg, 3.0 if ground == "accent" else 4.5, poles)     # on the accent, only bold cards have it
         return {
             # Grey text carries the source line and the footer line, so it is held to the same
             # 4.5 to 1 as any small text.

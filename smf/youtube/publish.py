@@ -21,6 +21,7 @@ from datetime import datetime
 
 from smf.brands import replace_patiently
 from smf.posting import accounts as ACC
+from smf.posting import compliance as CO
 from smf.posting import finished
 from smf.posting import hand_posted as H
 from smf.posting import send as SEND
@@ -52,10 +53,15 @@ def saved_post(brand, brief):
         return None
     try:
         posts, _meta = P.load_batch(path, brand.id)
-        return posts[0]
-    except (OSError, ValueError, TypeError, IndexError):
+    except (OSError, ValueError, TypeError):
+        posts = []
+    if not posts:
         raise YouTubeError("The record of whether this video already went out could not be read, so nothing was done. "
                            "It is %s." % relative(brand, path))
+    if [(p.id, p.platform) for p in posts] != [("youtube-" + brief["video_id"], "youtube")]:
+        raise YouTubeError("Other posts are saved under the name this video's own batch needs (%s), so nothing was done and "
+                           "they were left as they are. Rename that batch first." % relative(brand, path))
+    return posts[0]
 
 
 def already_out(brand, brief):
@@ -95,9 +101,16 @@ def approved_post(brand, brief, when="", privacy="private"):
     if stale:
         raise YouTubeError("It cannot go out yet:\n  - %s" % "\n  - ".join(stale))
     record = rows[-1]["record"]
-    rep, facts_ok, _sign = AP.check_step(brand, brief, "final")          # the brand's rules may have changed since
-    if not rep.ok:
-        raise YouTubeError("It was approved, and a check now finds:\n  - %s" % "\n  - ".join(rep.problems))
+    rep, facts_ok, sign = AP.check_step(brand, brief, "final")          # the brand's rules may have changed since
+    said = V.Report()                                                   # and so may the ones for what is said aloud
+    needs = {"script": AP._script_sign_off(brand, brief, said), "final": sign}
+    if not (rep.ok and said.ok):
+        raise YouTubeError("It was approved, and a check now finds:\n  - %s" % "\n  - ".join(said.problems + rep.problems))
+    unsigned = [r["step"] for r in rows if needs.get(r["step"]) and not AP.signed_for(brand, r["record"].get("signed_by"))]
+    if unsigned:
+        raise YouTubeError("The brand's rules now ask for a named sign-off from %s, and it was approved without one: %s. When "
+                           "they have given it, approve that again with --signed-by and their name."
+                           % (CO.signer(brand), " and ".join(AP.NAMES[s].lower() for s in unsigned)))
     if not facts_ok and record["facts"] == "passed":
         raise YouTubeError("%s's recorded facts changed after this was approved, and some of what it says is no longer in "
                            "them. The final video needs a new yes." % brand.name)

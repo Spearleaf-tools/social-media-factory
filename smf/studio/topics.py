@@ -21,7 +21,7 @@ A topic record:
 
 `source_ref` is free text, because good ideas also come from a phone call or a comment. When it
 LOOKS like a pointer into the brand's files (a path, "pillar:<id>", "offer:<id>", "proof:<id>",
-"fact:<id>", "journal:<entry id>", "audience.questions_they_ask[2]") it is checked, and a pointer to
+"fact:<id>", "journal:<entry id>", "step:<id>", "mistake:<id>", "audience.questions_they_ask[2]") it is checked, and a pointer to
 nothing is reported. A pointer to a PRIVATE journal entry is refused: private thinking is never a post.
 
 The owner's influences (the people who inspire them) are shown to planning for two things: the
@@ -38,10 +38,11 @@ import re
 import unicodedata
 from datetime import date, timedelta
 
+from smf.research import store
 from smf.studio import grounding
 from smf.studio import journal
-from smf.studio.files import (StudioError, as_brand, inside, own_lines, read_json, read_text, relative, text_files,
-                              write_json)
+from smf.studio.files import (StudioError, as_brand, inside, locked, own_text, read_json, read_text, relative,
+                              text_files, write_json)
 
 STATUSES = ("proposed", "approved", "cut", "revise")
 LANES = ("evergreen", "news", "opinion")
@@ -86,10 +87,9 @@ def planning_inputs(brand):
                 continue                                  # read below, entry by entry, so private ones stay out
             rel = relative(brand, path)
             text, cut = read_text(path, PER_FILE_CHARS)
-            lines = own_lines(brand, rel, text)
-            if not lines:
+            body = own_text(brand, rel, text)
+            if not body:
                 continue                                  # an untouched template says nothing about the brand
-            body = "\n".join(lines)
             if used + len(body) > ALL_FILES_CHARS:
                 body, cut = body[:max(0, ALL_FILES_CHARS - used)], True
             if not body:
@@ -111,12 +111,18 @@ def planning_inputs(brand):
                     "private_left_out": sum(1 for e in book["entries"] if e["private"]) + len(book["private_older"]),
                     "left_out_for_length": sum(1 for e in book["entries"] if not e["private"]) - len(entries)}
 
-    bank = load_bank(brand)
+    gaps = []
+    existing = [dict(row, run="") for row in load_bank(brand)]
+    for run in list_runs(brand):
+        try:
+            existing += [dict(row, run=run) for row in load_run(brand, run)]
+        except StudioError:
+            gaps.append("The topics of '%s' could not be read, so they are missing from the list of earlier topics." % run)
     proof = [{"proof_id": p["proof_id"], "kind": p["kind"], "title": p["title"], "may_publish": p["may_publish"]}
              for p in grounding.list_proof(brand)]
-    facts, _notes = grounding.load_facts(brand)
+    facts, fact_notes = grounding.load_facts(brand)
+    gaps += fact_notes
 
-    gaps = []
     if not pillars:
         gaps.append("No content pillars yet: the three to five subjects this brand could talk about for a year.")
     if not (audience.get("problems") or audience.get("questions_they_ask")):
@@ -133,16 +139,42 @@ def planning_inputs(brand):
             "pillars": pillars,
             "audience": {"who": audience.get("who", ""), "problems": list(audience.get("problems") or []),
                          "questions_they_ask": list(audience.get("questions_they_ask") or []),
+                         "objections": objections(brand),
                          "by_platform": dict(audience.get("by_platform") or {})},
+            "teaching": teaching(brand),
             "offers": offers, "material": material, "journal": journal_part,
             "influences": influences(brand), "influence_rule": INFLUENCE_RULE,
             "facts": [{"id": f["id"], "claim": f["claim"], "source": f["source"]} for f in facts],
             "proof": proof,
-            "existing_topics": [{"topic_id": t.get("topic_id"), "title": t.get("title"), "status": t.get("status")}
-                                for t in bank],
+            "existing_topics": [{"topic_id": t.get("topic_id"), "title": t.get("title"), "status": t.get("status"),
+                                 "run": t["run"]} for t in existing],
             "gaps": gaps,
             "rule": "Propose topics only from what is on this page. Every topic must carry a source_ref that says "
                     "where on this page it came from. If the page is thin, say what is missing instead of inventing."}
+
+
+TEACHING = (("step", "steps_to_result", "The steps they take people through, in order"),
+            ("mistake", "mistakes", "Mistakes people make"),
+            ("myth", "myths", "Things people believe that are not so"))
+
+
+def teaching(brand):
+    """What the owner said they teach: [{"title", "items": [{"ref", "text"}]}], from the brand settings."""
+    out = []
+    for kind, key, title in TEACHING:
+        rows = [{"ref": "%s:%s" % (kind, x.get("id")), "text": str(x["value"]).strip()}
+                for x in as_brand(brand).data.get(key) or [] if isinstance(x, dict) and str(x.get("value") or "").strip()]
+        if rows:
+            out.append({"title": title, "items": rows})
+    return out
+
+
+def objections(brand):
+    """Why people hesitate, and the brand's answer when it gave one: ["I have no time. (Their answer: ...)"]."""
+    rows = [x for x in (as_brand(brand).data.get("audience") or {}).get("objections") or []
+            if isinstance(x, dict) and str(x.get("value") or "").strip()]
+    return [str(x["value"]).strip() + (" (Their answer: %s)" % str(x["reply"]).strip() if str(x.get("reply") or "").strip()
+                                       else "") for x in rows]
 
 
 def planning_brief(brand):
@@ -160,6 +192,12 @@ def planning_brief(brand):
     out.append("Questions they ask:")
     out += ["- audience.questions_they_ask[%d]  %s" % (i, t)
             for i, t in enumerate(p["audience"]["questions_they_ask"])] or ["- (none yet)"]
+    if p["audience"]["objections"]:
+        out += ["Why they hesitate:"] + ["- " + x for x in p["audience"]["objections"]]
+    if p["teaching"]:
+        out += ["", "## What they teach"]
+        for group in p["teaching"]:
+            out += [group["title"] + ":"] + ["- %s  %s" % (x["ref"], x["text"]) for x in group["items"]]
     out += ["", "## Offers"]
     out += ["- offer:%s  %s%s" % (o.get("id"), o.get("name"), (": " + o["what"]) if o.get("what") else "")
             for o in p["offers"]] or ["- (none yet)"]
@@ -198,8 +236,9 @@ def planning_brief(brand):
         out += ["- %s%s" % (i["name"], (": " + i["why"]) if i["why"] else "") for i in p["influences"]]
         out.append("")
     if p["existing_topics"]:
-        out += ["## Already in the topic bank (do not propose these again)"]
-        out += ["- %s  [%s] %s" % (t["topic_id"], t["status"], t["title"]) for t in p["existing_topics"]]
+        out += ["## Topics they already have: used, waiting or turned down (do not propose these again)"]
+        out += ["- %s  [%s, %s] %s" % (t["topic_id"], t["run"] or "kept for later", t["status"], t["title"])
+                for t in p["existing_topics"]]
         out.append("")
     if p["gaps"]:
         out += ["## What is missing"] + ["- " + g for g in p["gaps"]] + [""]
@@ -267,13 +306,13 @@ def resolve_source_ref(brand, ref):
         ok = int(m.group(2)) < len(items)
         return {"kind": "audience", "ok": ok,
                 "detail": items[int(m.group(2))] if ok else "the brand settings have no such entry"}
-    for prefix, group, key in (("pillar:", brand.data.get("pillars") or [], "id"),
-                               ("offer:", brand.data.get("offers") or [], "id")):
+    for prefix, group, words in [("pillar:", "pillars", "name"), ("offer:", "offers", "name")] + [
+            (kind + ":", key, "value") for kind, key, _title in TEACHING]:
         if ref.lower().startswith(prefix):
             wanted = ref[len(prefix):].strip()
-            hit = [g for g in group if str(g.get(key)) == wanted]
+            hit = [g for g in brand.data.get(group) or [] if isinstance(g, dict) and str(g.get("id")) == wanted]
             return {"kind": prefix[:-1], "ok": bool(hit),
-                    "detail": hit[0].get("name", "") if hit else "the brand settings have no %s called '%s'"
+                    "detail": hit[0].get(words, "") if hit else "the brand settings have no %s called '%s'"
                     % (prefix[:-1], wanted)}
     if ref.lower().startswith("proof:"):
         found, _missing = grounding.load_proof(brand, [ref[6:].strip()])
@@ -302,9 +341,34 @@ def resolve_source_ref(brand, ref):
         if path is None:
             return {"kind": "file", "ok": False, "detail": "that path is outside the brand's folder"}
         # A finished research run is a folder with a record in it, and that folder is the pointer it hands out.
-        ok = os.path.isfile(path) or os.path.isfile(os.path.join(path, "run.json"))
+        ok = os.path.isfile(path)
+        run = path if os.path.isdir(path) else os.path.dirname(path)
+        if os.path.isfile(os.path.join(run, store.RECORD)):
+            try:
+                store.read_run(brand, run)                # a run that names another brand is never this one's source
+            except store.ResearchError as e:
+                why = str(e).rstrip(".")
+                return {"kind": "file", "ok": False, "detail": why[:1].lower() + why[1:]}
+        if os.path.isfile(os.path.join(path, store.RECORD)):
+            entries, wanted = research_entries(brand, path), ref.partition("#")[2].split()
+            if entries and wanted and wanted[0] not in entries:
+                return {"kind": "file", "ok": False, "detail": "that research has no entry '%s'" % wanted[0]}
+            return {"kind": "file", "ok": True, "detail": relative(brand, path),
+                    "research": entries.get(wanted[0]) if wanted else None}
         return {"kind": "file", "ok": ok, "detail": relative(brand, path) if ok else "there is no such file in the brand's folder"}
     return {"kind": "note", "ok": True, "detail": ref}
+
+
+def research_entries(brand, folder):
+    """{"q01": {...}}: the questions or themes one finished research run hands out, by the name after the "#"."""
+    out = {}
+    for name, rows in (("questions.json", lambda d: {q["id"]: q for q in d["questions"]}),
+                       ("topic_candidates.json", lambda d: {c["source_ref"].rpartition("#")[2]: c for c in d})):
+        try:
+            out.update(rows(store.read_json(brand, folder, name)))
+        except (store.ResearchError, KeyError, TypeError, AttributeError):
+            continue                                      # no list, or a damaged one, is no reason to refuse its run
+    return out
 
 
 def check_topics(brand, topics):
@@ -439,19 +503,44 @@ def _unique_id(wanted, taken):
     return "%s-%d" % (wanted, n)
 
 
-def add_topics(brand, run, new):
-    """Add proposed topics to a run. Ids are made unique; nothing already there is changed."""
+def _ids_in_use(brand):
+    """Every topic id in any run of this brand. A post remembers its topic by id alone, so two weeks never share one."""
+    out = set()
+    for run in list_runs(brand):
+        try:
+            out |= {t.get("topic_id") for t in load_run(brand, run)}
+        except StudioError:
+            continue                                      # a damaged old run is no reason to stop this one
+    return out
+
+
+def rework_topic(brand, run, topic_id, changes):
+    """Put a reworked topic in the place of the one that was sent back: the same id, proposed again, and planned again
+    once it is approved. What `changes` leaves out stays as it was, except the note asking for the change."""
     brand = as_brand(brand)
-    topics = load_run(brand, run)
-    taken = {t["topic_id"] for t in topics}
-    added = []
-    for t in new:
-        t = dict(t)
-        t["topic_id"] = _unique_id(t.get("topic_id") or slug(t.get("title", "")), taken)
-        taken.add(t["topic_id"])
-        topics.append(t)
-        added.append(t["topic_id"])
-    warnings = save_run(brand, run, topics)
+    get_topic(brand, run, topic_id)                       # a wrong name is refused before anything is made on disk
+    with locked(run_path(brand, run)):
+        rows = load_run(brand, run)
+        old = next(t for t in rows if t.get("topic_id") == topic_id)
+        old.update({k: v for k, v in changes.items() if v}, topic_id=topic_id, status="proposed", note=changes.get("note") or "")
+        old.pop("plans", None)
+        return old, save_run(brand, run, rows)
+
+
+def add_topics(brand, run, new):
+    """Add proposed topics to a run. Ids are made unique across the brand's runs; nothing already there is changed."""
+    brand = as_brand(brand)
+    with locked(run_path(brand, run)):
+        topics = load_run(brand, run)
+        taken = _ids_in_use(brand)
+        added = []
+        for t in new:
+            t = dict(t)
+            t["topic_id"] = _unique_id(t.get("topic_id") or slug(t.get("title", "")), taken)
+            taken.add(t["topic_id"])
+            topics.append(t)
+            added.append(t["topic_id"])
+        warnings = save_run(brand, run, topics)
     return added, warnings
 
 
@@ -460,18 +549,16 @@ def set_status(brand, run, topic_id, status, note=None, source_ref=None):
     brand = as_brand(brand)
     if status not in STATUSES:
         raise TopicError("A topic is one of: %s." % ", ".join(STATUSES))
-    topics = load_run(brand, run)
-    for t in topics:
-        if t.get("topic_id") == topic_id:
-            if source_ref is not None:
-                t["source_ref"] = str(source_ref).strip()
-            if note is not None:
-                t["note"] = note
-            t["status"] = status
-            warnings = save_run(brand, run, topics)
-            return t, warnings
-    raise TopicError("The run '%s' has no topic with the id '%s'. It has: %s."
-                     % (run, topic_id, ", ".join(t.get("topic_id", "?") for t in topics) or "none yet"))
+    get_topic(brand, run, topic_id)                       # a wrong name is refused before anything is made on disk
+    with locked(run_path(brand, run)):
+        topics = load_run(brand, run)
+        t = next(t for t in topics if t.get("topic_id") == topic_id)
+        if source_ref is not None:
+            t["source_ref"] = str(source_ref).strip()
+        if note is not None:
+            t["note"] = note
+        t["status"] = status
+        return t, save_run(brand, run, topics)
 
 
 def get_topic(brand, run, topic_id):
@@ -499,12 +586,13 @@ def approved_topics(brand, run):
 def keep_in_bank(brand, topics):
     """Copy topics into the long-term bank (new ids only), so a cut idea is not lost."""
     brand = as_brand(brand)
-    bank = load_bank(brand)
-    have = {t.get("topic_id") for t in bank}
-    fresh = [dict(t) for t in topics if t.get("topic_id") not in have]
-    for t in fresh:
-        if t.get("status") == "approved" and not str(t.get("source_ref") or "").strip():
-            t["status"] = "proposed"
-    if fresh:
-        save_bank(brand, bank + fresh)
+    with locked(bank_path(brand)):
+        bank = load_bank(brand)
+        have = {t.get("topic_id") for t in bank}
+        fresh = [dict(t) for t in topics if t.get("topic_id") not in have]
+        for t in fresh:
+            if t.get("status") == "approved" and not str(t.get("source_ref") or "").strip():
+                t["status"] = "proposed"
+        if fresh:
+            save_bank(brand, bank + fresh)
     return [t["topic_id"] for t in fresh]

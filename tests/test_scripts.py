@@ -704,7 +704,7 @@ class TestEverythingStaysInsideTheRightBrand(ScriptsCase):
                         brand=self.clinic)
         self.assertEqual(M.load(self.bakery, BATCH)["scripts"][0]["title"], "Why a loaf comes out dense")
         self.assertEqual(M.load(self.clinic, BATCH)["scripts"][0]["title"], "Why heel pain comes back")
-        self.assertEqual(set(M.already_made(self.clinic)), {"topic:heel", "slug:why-heel-pain-comes-back"})
+        self.assertEqual(set(M.already_made(self.clinic)), {"topic:heel", "title:why heel pain comes back"})
 
     def test_every_step_needs_a_brand_and_an_unknown_brand_is_an_error_not_a_guess(self):
         for step in ("new-batch", "pitch", "approve", "validate", "teleprompter", "index", "status", "audit"):

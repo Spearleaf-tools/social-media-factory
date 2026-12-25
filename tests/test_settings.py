@@ -117,7 +117,7 @@ class TestWhatItShows(SettingsCase):
             self.assertEqual((got["state"], got["get"], got["cost"]), ("missing", s["signup"], services.cost_line(s)))
             self.assertTrue(got["find"], s["id"])
             self.assertEqual([x["name"] for x in got["lines"]], s["keys"])
-        self.assertEqual(self.one(found, "elevenlabs")["say"], "Help me set up ElevenLabs")
+        self.assertEqual(self.one(found, "elevenlabs")["say"], "Help me set up ElevenLabs. Tell me what it does and what it costs first, then take me through it one step at a time.")
 
     def test_an_old_price_is_not_shown_as_todays(self):
         with mock.patch.object(services, "is_stale", return_value=True):

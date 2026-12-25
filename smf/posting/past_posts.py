@@ -14,7 +14,9 @@ record (ledger), which holds only what the Factory sent. A post is known by the 
 Only posts that really went out are brought in. A post still to come is read from the calendar
 when it matters, because someone may move or delete it.
 
-WHAT COUNTS AS THE SAME POST, always on the same account (one identity on one platform)
+WHAT COUNTS AS THE SAME POST, always on the same account. That is the account a post really went to, as the
+scheduling service numbers it, whichever identity it is linked to now. Only when that is not known for one of the
+two (a post put up by hand, a sheet) is it one identity on one platform.
   held        the same words once spaces and capitals are ignored; or the same video file, byte for
               byte; or the same title or video file name, when the record of the older post has one
   looks like  at least LIKELY of the words shared, or one is the start of the other. Only shown: a
@@ -45,7 +47,7 @@ from smf.posting import hand_posted as H
 from smf.posting import results as R
 from smf.posting import send as SEND
 from smf.posting import state as S
-from smf.posting.ledger import WITHDRAWING, Ledger
+from smf.posting.ledger import UNSETTLED, WITHDRAWING, Ledger, _text_sha, network_unknown
 from smf.posting.provider import ProviderError
 from smf.studio import posts as P
 from smf.studio.links import untagged
@@ -61,6 +63,7 @@ LIKELY = 0.8                    # share of the words two posts have in common be
 LIKELY_MIN_WORDS = 6            # shorter than this, sharing most words means nothing
 WHERE = {"factory": "sent through the Factory", "by-hand": "recorded as put up by hand",
          "calendar": "on the scheduling service's calendar", "results": "in the scheduling service's results",
+         "unnamed": "on the scheduling service's calendar, which does not say for which network",
          "sheet": "in the spreadsheet of older posts"}
 
 
@@ -148,7 +151,8 @@ def read(brand):
 def outside_bookings(brand, provider, operations, today, only=None):
     """(posts, problems). Every post on this brand's calendars that the Factory did not book, from
     CALENDAR_BACK_DAYS ago to CALENDAR_FORWARD_DAYS ahead: {id, identity, platform, day, when, text}.
-    Drafts and refused posts are left out: neither is going anywhere. `problems` has one sentence
+    Drafts and refused posts are left out: neither is going anywhere. One the Factory booked and the network
+    refused is in the list with "refused", so nobody is told that it went out. `problems` has one sentence
     per account that could not be read; those accounts are UNKNOWN, not empty. `only` limits the
     look to these (identity, platform) accounts."""
     ours = {str(past["provider_post_id"]) for op in operations.values() for past in [op] + op.get("history", [])
@@ -166,14 +170,17 @@ def outside_bookings(brand, provider, operations, today, only=None):
             continue
         for e in entries:
             statuses = _statuses(e)
+            if statuses == {"ERROR"} and str(e.get("id")) in ours:
+                posts.append({"refused": str(e.get("id"))})
             if e.get("draft") or str(e.get("id")) in ours or statuses == {"ERROR"}:
                 continue
-            for platform in _networks(e):
+            for platform in platforms if network_unknown(e) else _networks(e):   # not said: it may be any of them
                 if platform in platforms:
                     when = (e.get("when") or "")[:16].replace("T", " ")
                     posts.append({"id": "calendar:%s:%s" % (pbid, e.get("id")), "identity": platforms[platform],
                                   "platform": platform, "day": when[:10], "when": when, "text": e.get("text") or "",
-                                  "published": statuses == R.WENT_OUT})
+                                  "published": statuses == R.WENT_OUT, "unnamed": network_unknown(e),
+                                  "provider_brand_id": pbid})
     return posts, problems
 
 
@@ -192,26 +199,38 @@ class Past(object):
 
     def __init__(self, brand, operations=None, outside=(), now=None):
         operations = Ledger(brand).all() if operations is None else operations
-        self.rows, self.notes, tz = defaultdict(list), [], brand.timezone
+        self.rows, self.notes, tz = [], [], brand.timezone
+        self.accounts = {(t["identity"], t["platform"]): (str(t.get("provider_brand_id") or ""), str(t.get("destination") or ""))
+                         for t in brand.targets()}
         now = R._utc_now(now).astimezone(ZoneInfo(tz)).strftime("%Y-%m-%d %H:%M")
         self.tz, self.one_account = tz, one_account_platforms(brand)
+        self.brand, self.posts, self.known, self.refused = brand, [], set(), {r["refused"] for r in outside if r.get("refused")}
 
-        def add(source, r, when, text="", title="", url="", file="", digests=(), published=True, videos=()):
+        def add(source, r, when, text="", title="", url="", file="", digests=(), published=True, videos=(), unsettled=False):
             words = words_key(text)
-            self.rows[(r.get("identity"), r.get("platform"))].append(
-                {"source": source, "post_id": r.get("post_id") or "", "batch": r.get("batch") or "", "when": when,
+            self.rows.append(
+                {"identity": r.get("identity"), "platform": r.get("platform"), "account": str(r.get("provider_brand_id") or ""),
+                 "page": str(r.get("destination") or ""),
+                 "source": source, "post_id": r.get("post_id") or "", "batch": r.get("batch") or "", "when": when,
                  "booked": when > now or not published, "url": url, "words": words, "bag": _bag(words),
                  "digests": set(digests), "titles": {words_key(title), _file_key(file)} - {""},
-                 "clips": {_clip_key(v) for v in videos or [file]} - {None}})
+                 "clips": {_clip_key(v) for v in videos or [file]} - {None}, "unsettled": unsettled,
+                 "sha": r.get("words_sha") or "", "booking": str(r.get("provider_post_id") or "") if source == "factory" else ""})
 
-        sent, bad = S.read_lines(SEND.sent_log_path(brand))
+        def add_sent(r, unsettled=False):
+            videos = [d for name, d in zip(r.get("media") or [], r.get("media_sha256") or []) if _file_key(name)]
+            add("factory", r, _local(r.get("scheduled_time_iso"), tz), r.get("text"), digests=videos,
+                videos=r.get("media_paths") or r.get("media") or [], unsettled=unsettled)
+            self.known.add(r.get("operation"))
+
+        self._add_sent = add_sent
+        sent, bad = SEND.receipts(brand, operations)
         for r in sent:
             op = operations.get(r.get("operation"))
             if r.get("brand") != brand.id or (op and op.get("state") not in ("sent", "confirmed") + tuple(WITHDRAWING)):
                 continue                                    # taken back for certain, or never arrived
-            videos = [d for name, d in zip(r.get("media") or [], r.get("media_sha256") or []) if _file_key(name)]
-            add("factory", r, _local(r.get("scheduled_time_iso"), tz), r.get("text"), digests=videos,
-                videos=r.get("media_paths") or r.get("media") or [])
+            add_sent(r)
+        self.learn(operations)
         marks, more = H.read_marks(brand)
         bad += more
         for m in marks.values():
@@ -227,18 +246,69 @@ class Past(object):
             if r.get("source") == "typed" or r.get("provider_post_id"):
                 continue                                    # known already, as by-hand or as the Factory's own
             youtube = r.get("platform") == "youtube"        # its results carry the title, not the description
-            add("results", {"identity": r.get("identity"), "platform": r.get("platform")},
+            add("results", {k: r.get(k) for k in ("identity", "platform", "provider_brand_id")},
                 _local(r.get("published_at"), tz), "" if youtube else r.get("text"),
                 r.get("text") if youtube else "", r.get("url") or "")
         for r in outside:
-            add("calendar", r, r["when"], r["text"], published=r["published"])
+            if not r.get("refused"):
+                add("unnamed" if r.get("unnamed") else "calendar", r, r["when"], r["text"], published=r["published"])
         answers, more = S.read_lines(_log(brand, ANSWERS))
         bad += more
-        self.answers = {(a.get("post_id"), a.get("identity"), a.get("platform"), a.get("words_sha256"))
-                        for a in answers if a.get("brand") == brand.id}
+        self.answers = [a for a in answers if a.get("brand") == brand.id]
         if bad:
             self.notes.append("%d line(s) of this brand's records of earlier posts could not be read, so a repeat of "
                               "one of those posts would not be noticed." % bad)
+
+    def learn(self, operations):
+        """Take in what the posting record says NOW about sends nobody has a clear answer for, and about any that
+        went out since. Another run may be booking the same post from another batch at this moment."""
+        self.rows[:] = [r for r in self.rows if not r["unsettled"]]
+        for key, op in sorted(operations.items()):
+            unsettled = op.get("state") in UNSETTLED - WITHDRAWING
+            if unsettled or (op.get("state") in ("sent", "confirmed") and key not in self.known):
+                self._add_sent(SEND.as_sent(self.brand, key, op, self.posts), unsettled)
+                if unsettled:
+                    self.known.discard(key)
+
+    def _same_account(self, r, identity, platform):
+        """Did (or will) this older post go to the account this identity posts to now?"""
+        if r["platform"] != platform:
+            return False
+        account, page = self.accounts.get((identity, platform), ("", ""))
+        if r["account"] and account:
+            if r["account"] == account:
+                return True
+            if r["page"] and page:                          # another profile there can still be the same page
+                return r["page"] == page
+        return r["identity"] == identity
+
+    def at_that_minute(self, post, batch):
+        """What else is booked on this post's account at its very minute, or "". Said, never held."""
+        when = _local(post.scheduled_time_iso, self.tz)
+        r = next((r for r in self.rows if when and r["booked"] and r["when"] == when and r["booking"] not in self.refused
+                  and self._same_account(r, post.identity, post.platform)
+                  and not (r["post_id"] == post.id and r["batch"] == batch)), None)
+        return r and "another post is already %s on this account at exactly this time (%s)" % (
+            "being sent" if r["unsettled"] else "booked", WHERE.get(r["source"], "on record")) or ""
+
+    def _allowed(self, post_id, identity, platform, words, batch, digests):
+        """Did a person say "post it anyway" for this post, in this batch, with this video? An answer that names no
+        batch (a short that was not in one yet, or an answer saved before December 2026) counts for the only
+        batch that has the post, and for none when there are two."""
+        for a in self.answers:
+            if (a.get("post_id"), a.get("identity"), a.get("platform"), a.get("words_sha256")) != (
+                    post_id, identity, platform, _sha(words)):
+                continue
+            home = a.get("batch")
+            if not home:
+                if not self.posts:
+                    self.posts.append(SEND.all_posts(self.brand))
+                homes = {os.path.basename(path) for path, p in self.posts[0] if p.id == post_id}
+                home = "" if not homes else homes.pop() if len(homes) == 1 else None
+            if home == batch and (a.get("videos_sha256") is None
+                                  or sorted(a["videos_sha256"]) == sorted(digests() if digests else [])):
+                return True
+        return False
 
     def check(self, post_id, identity, platform, text, videos=(), digests=None, batch="", title=""):
         """{"held": why, "looks_like": why}, each "" when it does not apply. `videos` are the names of
@@ -246,52 +316,53 @@ class Past(object):
         an older post has one to compare with, because reading a whole video can be slow."""
         nothing = {"held": "", "looks_like": ""}
         words = words_key(text)
-        if (post_id, identity, platform, _sha(words)) in self.answers:
+        if self._allowed(post_id, identity, platform, words, batch, digests):
             return nothing
         if videos and platform in self.one_account:
             why = self._on_another_account(identity, platform, words, videos, digests, title)
             if why:
                 return dict(nothing, held=why)
-        rows = [r for r in self.rows[(identity, platform)]
-                if not (r["source"] == "factory" and (r["batch"] == batch if batch else r["post_id"] == post_id))]
+        rows = [r for r in self.rows if self._same_account(r, identity, platform)
+                and not (r["source"] == "factory" and (r["batch"] == batch if batch else r["post_id"] == post_id))]
         rows.sort(key=lambda r: r["when"], reverse=True)    # the newest is the one worth naming
         titles = ({words_key(title or _title(text))} | {_file_key(v) for v in videos}) - {""}
-        for what, same in (("the same words", lambda r: words and r["words"] == words),
+        sha = _text_sha(text)
+        for what, same in (("the same words", lambda r: words and (r["sha"] == sha if r["sha"] else r["words"] == words)),
                            ("the same title or video name", lambda r: r["titles"] & titles)):
             found = next((r for r in rows if same(r)), None)
             if found:
-                return dict(nothing, held=self._say(what, found, identity, platform))
+                return dict(nothing, held=self._say(what, found))
         if digests and any(r["digests"] for r in rows):
             mine = set(digests())
             found = next((r for r in rows if r["digests"] & mine), None)
             if found:
-                return dict(nothing, held=self._say("the same video file", found, identity, platform))
+                return dict(nothing, held=self._say("the same video file", found))
         bag = _bag(words)
         found = next((r for r in rows if words and r["words"] and _looks_like(words, bag, r)), None)
-        return dict(nothing, looks_like=self._say("very similar words", found, identity, platform)) if found else nothing
+        return dict(nothing, looks_like=self._say("very similar words", found)) if found else nothing
 
     def _on_another_account(self, identity, platform, words, videos, digests, title):
         clips = [] if title else [_clip_key(v) for v in videos if _clip_key(v)]     # a long video's file is often just "final"
         mine = None
-        for (other, where), rows in list(self.rows.items()):
-            if where != platform or other == identity:
+        for r in self.rows:                                 # an account that is not linked any more still carries the clip
+            if r["platform"] != platform or self._same_account(r, identity, platform):
                 continue
-            for r in rows:
-                if mine is None and digests and r["digests"]:
-                    mine = set(digests())
-                if (words and r["words"] == words) or any(_same_clip(a, b) for a in clips for b in r["clips"]) \
-                        or (mine and r["digests"] & mine):
-                    return self._say("this clip", r, other, platform) + ", and this brand puts a clip on one %s account only" % platform
+            if mine is None and digests and r["digests"]:
+                mine = set(digests())
+            if (words and r["words"] == words) or any(_same_clip(a, b) for a in clips for b in r["clips"]) \
+                    or (mine and r["digests"] & mine):
+                return self._say("this clip", r) + ", and this brand puts a clip on one %s account only" % platform
         return ""
 
     def going(self, post, digests, batch):
         """This post passed and is on its way, so the next one in the same run is compared with it too."""
         videos = [(m, d) for m, d in zip(post.media_paths, digests) if _file_key(m)]
         words = words_key(post.text)
-        self.rows[(post.identity, post.platform)].append(
-            {"source": "factory", "post_id": post.id, "batch": batch, "when": _local(post.scheduled_time_iso, self.tz),
+        account, page = self.accounts.get((post.identity, post.platform), ("", ""))
+        self.rows.append(
+            {"identity": post.identity, "platform": post.platform, "account": account, "page": page, "source": "factory", "post_id": post.id, "batch": batch, "when": _local(post.scheduled_time_iso, self.tz),
              "booked": True, "url": "", "words": words, "bag": _bag(words), "digests": {d for _m, d in videos},
-             "titles": set(), "clips": {_clip_key(m) for m, _d in videos}})
+             "titles": set(), "clips": {_clip_key(m) for m, _d in videos}, "unsettled": False, "sha": "", "booking": ""})
 
     def check_post(self, post, digests, batch=""):
         """`check` for a post in a batch. `digests` are its files' fingerprints, one per file, in order."""
@@ -300,9 +371,14 @@ class Past(object):
                           digests=lambda: [d for _m, d in videos], batch=batch,
                           title=(post.youtube or {}).get("title") or "")          # a long video has its own title
 
-    @staticmethod
-    def _say(what, r, identity, platform):
-        plural = what.endswith("words")
+    def _say(self, what, r):
+        plural, identity, platform = what.endswith("words"), r["identity"], r["platform"]
+        if r["unsettled"]:
+            return ("%s %s in another send on %s as '%s', %s, and nobody knows yet whether that one goes out. Run a results "
+                    "check first" % (what, "are" if plural else "is", platform, identity, r["when"]))
+        if r["booking"] and r["booking"] in self.refused:
+            return ("%s %s booked on %s as '%s', %s, and the network refused that post. Give that one (%s) a new time instead of "
+                    "sending a second one" % (what, "were" if plural else "was", platform, identity, r["when"], r["post_id"]))
         verb = ("are" if plural else "is") + " already booked" if r["booked"] else "already went out"
         return "%s %s on %s as '%s', %s (%s%s)" % (what, verb, platform, identity, r["when"] or "on a day not recorded",
                                                   WHERE.get(r["source"], "on record"), ", " + r["url"] if r["url"] else "")
@@ -324,8 +400,10 @@ def post_anyway(brand, post_id, batch=None, confirm=False, now=None):
             raise PastError("'%s' is in a ready-to-post folder, for you to post by hand on %s. 'Post it anyway' does not "
                             "send it to the scheduling service, and the scheduling step will keep leaving it alone. "
                             "Nothing was saved." % (post_id, H._network(post.platform)))
-        found = {"identity": post.identity, "platform": post.platform, "text": post.text,
-                 "why": Past(brand, now=now).check_post(post, P.media_digests(post), batch_name)["held"]}
+        digests = P.media_digests(post)
+        found = {"identity": post.identity, "platform": post.platform, "text": post.text, "batch": batch_name,
+                 "videos_sha256": [d for m, d in zip(post.media_paths, digests) if _file_key(m)],
+                 "why": Past(brand, now=now).check_post(post, digests, batch_name)["held"]}
     except H.HandPostedError:
         from smf.posting import shorts as SH           # it reads this module too, so it is imported when used
         found = None
@@ -338,7 +416,8 @@ def post_anyway(brand, post_id, batch=None, confirm=False, now=None):
             raise
     line = {"action": "post-anyway", "brand": brand.id, "post_id": post_id, "identity": found["identity"],
             "platform": found["platform"], "words_sha256": _sha(words_key(found["text"])),
-            "text_start": " ".join(found["text"].split())[:80], "answered_at": H._z(R._utc_now(now))}
+            "text_start": " ".join(found["text"].split())[:80], "answered_at": H._z(R._utc_now(now)),
+            "batch": found.get("batch") or "", "videos_sha256": found.get("videos_sha256")}
     lines = ["%s that '%s' may go out on %s as '%s' %s:"
              % ("Saved" if confirm else "This would save", post_id, found["platform"], found["identity"],
                 "even though it repeats an earlier post" if found.get("why") else
@@ -348,7 +427,7 @@ def post_anyway(brand, post_id, batch=None, confirm=False, now=None):
         lines.append("  " + found["why"] + ".")
     if confirm:
         _add(brand, ANSWERS, [line])
-        lines.append("It counts for this post with exactly these words. Nothing was sent.")
+        lines.append("It counts for this post only, in its own batch, with exactly these words. Nothing was sent.")
     else:
         lines.append("Nothing was saved. Run this again with --confirm to save it.")
     return {"saved": bool(confirm), "lines": lines}
@@ -456,9 +535,9 @@ def bring_in_from_service(brand, provider, start, end=None, confirm=False, now=N
     included). Reads only, in pieces. A preview unless confirm=True. Only posts the service says
     were published are taken; everything left out is counted with its reason."""
     R._require_provider_matches(brand, provider)
-    accounts = R._accounts(brand)
-    if not accounts:
+    if not R._accounts(brand):
         raise PastError("%s has no accounts linked yet, so there is nowhere to look." % brand.name)
+    accounts, left = R._readable_or_stop(brand, provider, "Nothing was read.")
     now = R._utc_now(now)
     tz = brand.timezone
     now_local = now.astimezone(ZoneInfo(tz)).strftime("%Y-%m-%d %H:%M")
@@ -467,6 +546,7 @@ def bring_in_from_service(brand, provider, start, end=None, confirm=False, now=N
     if first > last:
         raise PastError("The first day has to come before the last day, and before today. Nothing was read.")
     got = _Import(brand)
+    got.unread.extend("%s as '%s': %s" % (platform, identity, why) for _pbid, platform, identity, why in left)
     ours = {str(op.get("provider_post_id")) for op in Ledger(brand).all().values() if op.get("provider_post_id")}
     by_id, by_words = R._sends_for_linking(brand)
     by_hand = {H.same_link(m["url"]) for m in H.read_marks(brand)[0].values()}
@@ -673,7 +753,7 @@ def cli_history(args):
                 provider = A.open_provider(brand, allow_writes=False)
             except A.AccountsError as e:          # its advice is about sending; here the other road is a spreadsheet
                 raise PastError("%s\nOlder posts can also come in from a spreadsheet, with no account: "
-                                "factory.py history --brand %s --template" % (str(e).split(" Choose one")[0], brand.id))
+                                "factory.py history --brand %s --template" % (str(e).split(" To schedule through")[0], brand.id))
             out = bring_in_from_service(brand, provider, *a.bring_in, confirm=a.confirm)
         elif a.from_sheet:
             out = bring_in_from_sheet(brand, a.from_sheet, confirm=a.confirm)

@@ -16,10 +16,13 @@ from __future__ import annotations
 import json
 import os
 import re
+from contextlib import contextmanager
 
 from smf import brands
+from smf.posting.ledger import LedgerError, Lock
 
 TEXT_EXTENSIONS = (".md", ".txt", ".csv")
+_HEADING = re.compile(r"^(#{1,6})\s+(.*[^\s#])")
 _TABLE_RULE = re.compile(r"^\|?[\s:|-]+\|?$")
 
 
@@ -54,6 +57,23 @@ def read_json(path, what):
 def write_json(path, data):
     """Atomic write: the old file stays whole until the new one is complete."""
     brands._write_json_atomic(path, data)
+
+
+@contextmanager
+def locked(path):
+    """Hold this while one of the brand's files is read, changed and written back, so two runs that save at the same
+    moment both keep their change. It is the lock the batches use, in a file beside the one it protects."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    lock = Lock(path + ".lock")
+    try:
+        lock.__enter__()
+    except LedgerError:
+        raise StudioError("Something else is saving to %s right now. Wait a moment and try again. Nothing was changed."
+                          % os.path.basename(path))
+    try:
+        yield
+    finally:
+        lock.__exit__(None, None, None)
 
 
 def read_text(path, limit=None):
@@ -114,14 +134,39 @@ def _template_lines(brand, rel):
     return {line.strip() for line in text.splitlines() if line.strip()}
 
 
-def own_lines(brand, rel, text):
-    """The lines of a brand file that the person actually wrote: not headings, not table rules,
-    and not the guidance that ships in the blank template. An untouched template returns []."""
-    shipped = _template_lines(brand, rel)
-    out = []
+def own_sections(brand, rel, text):
+    """[(heading, [lines])]: the lines of a brand file that the person actually wrote, each under the heading it
+    stands under ("" for none). Not table rules, and not the guidance that ships in the blank template. An untouched
+    template returns []."""
+    # The strategy page is made from the settings: its title and its note are the Factory's words, not the person's.
+    shipped = _template_lines(brand, rel) | set(brands.strategy_markdown(brand.name, {}).splitlines())
+    out, path = [], []
     for line in text.splitlines():
         s = line.strip()
-        if not s or s.startswith("#") or s == "---" or _TABLE_RULE.match(s) or s in shipped:
+        heading = _HEADING.match(s)
+        if heading:
+            level = len(heading.group(1))
+            path = [p for p in path if p[0] < level]
+            if level > 1 or s not in shipped:                   # the page's own title says nothing about its lines
+                path.append((level, heading.group(2)))
             continue
-        out.append(s)
+        if not s or s.startswith(("#", "<!--")) or s == "---" or _TABLE_RULE.match(s) or s in shipped:
+            continue
+        under = " > ".join(words for _level, words in path)
+        if not out or out[-1][0] != under:
+            out.append((under, []))
+        out[-1][1].append(s)
     return out
+
+
+def own_lines(brand, rel, text):
+    """The same lines without their headings."""
+    return [line for _heading, lines in own_sections(brand, rel, text) for line in lines]
+
+
+def own_text(brand, rel, text):
+    """The same lines with their headings, for a page somebody reads: under "We do not", a line is a "do not"."""
+    out = []
+    for heading, lines in own_sections(brand, rel, text):
+        out += ([heading if heading[-1] in ":?!." else heading + ":"] if heading else []) + lines
+    return "\n".join(out)

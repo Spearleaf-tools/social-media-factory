@@ -41,7 +41,9 @@ class TestASmallRulesChange(BrandCase):
 
     def test_a_new_brand_still_gets_the_plain_defaults(self):
         ans = to_brand.build(self.intake({"rules": self.RULES}))[1]
-        self.assertEqual((ans["business"]["regulated"], ans["compliance"]["pack"]), ("none", "generic"))
+        d = brands.create("plain-one", "Plain One", ans).data
+        self.assertEqual((d["business"]["regulated"], d["compliance"]["pack"]), ("none", "generic"))
+        self.assertNotIn("business", ans)                       # not said, so an existing brand's own is never reset by it
 
 
 class TestTheSummaryIsHonest(BrandCase):

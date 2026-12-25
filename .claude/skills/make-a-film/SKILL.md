@@ -48,7 +48,8 @@ not a temp folder that will be wiped. Ask them to put their footage and pictures
 what they point you at into it (never move or delete an original). Then:
 
 `factory.py montage footage --brand <id>` lists what is there, with each file's length, in a list
-kept beside the files. For every file it reports as having no note yet, look at a few frames with
+kept beside the files, and names any file it cannot use (an iPhone photo ending in .HEIC has to be saved as a JPEG
+first). For every file it reports as having no note yet, look at a few frames with
 the person and write, in the list, **what is in it** (`"shows"`, in plain words) and **whose it
 is** (`"credit"`: their own, or whose and under what licence). A file that disappears is marked
 missing, never forgotten. Run it again whenever they add something.

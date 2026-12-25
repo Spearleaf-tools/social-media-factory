@@ -26,7 +26,7 @@ import time
 
 from smf import brands
 from smf.brands import replace_patiently
-from smf.video.common import (VideoError, as_brand, fmt_ts, has_audio, locate, probe_duration, programs, read_json, run,
+from smf.video.common import (VideoError, as_brand, fmt_ts, has_audio, locate, own_or_outside, probe_duration, programs, read_json, run,
                               slug, write_json_atomic)
 
 LIBRARY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sound_library")
@@ -185,6 +185,7 @@ def add(brand, path, source, licence, may_use=False, kind="music", mood=""):
     brand = as_brand(brand)
     if not path or not os.path.isfile(path):
         raise VideoError("That file could not be found. Nothing was added.")
+    own_or_outside(brand, path)
     if not source.strip() or not licence.strip():
         raise VideoError("Ask the person where this sound came from, and what the licence lets them do (or that they "
                          "made it themselves). Put their answers in --source and --licence. Nothing was added.")

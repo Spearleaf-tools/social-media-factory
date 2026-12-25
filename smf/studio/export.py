@@ -26,13 +26,17 @@ outside the brand's folder, is left out and named in the report with the reason.
 fingerprinted again as it is copied, on the very bytes that land in the folder, so a file
 swapped at the last moment is caught too. A post the posting record says is on its way out
 through the scheduling service is left out as well: posting it by hand would post it twice.
+All of that is asked again, holding the batch's lock, at the moment the folders are handed over: a
+post turned down or booked while its files were being copied does not go out.
 
 SAFE TO RUN TWICE
 Each post folder is built under a temporary name and renamed into place, so a folder with a
-real name is always complete. Then the manifest is written, then the posts are marked `exported`
-in their batch (one atomic write per batch), then the README and the table. If the run stops
-anywhere in between, the next run finds what is already there, finishes the marking, and copies
-nothing twice. Nothing in a ready-to-post folder is ever overwritten or deleted.
+real name is always complete. The table, the README and the manifest are written just before that, so
+no post folder ever stands there unlisted, and the posts are marked `exported` in their batch last (one
+atomic write per batch). If the run stops anywhere in between, the next run, on any day, finds what is
+already there, finishes the marking, and copies nothing twice. A
+folder that does not hold exactly what is approved now is refused, never adopted. No post folder is
+ever overwritten or deleted, and what a person typed in schedule.csv is carried over or set aside.
 
 NAMES
 Every file and folder name is safe on Windows as well as on a Mac: none of <>:"/\\|?*, no
@@ -57,6 +61,7 @@ from smf.studio import claims
 from smf.studio import posts as P
 from smf.studio.files import StudioError, read_json, write_json
 from smf.studio.review.store import BatchStore, append_history, now_iso, resolve_media
+from smf import brands
 from smf.brands import replace_patiently
 
 EXPORTABLE = ("approved",)
@@ -159,10 +164,14 @@ def _write_text(path, text, encoding="utf-8"):
     """Atomic, and newline-exact: what was approved is what lands in the file."""
     folder = os.path.dirname(path)
     fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=folder)
-    with os.fdopen(fd, "w", encoding=encoding, newline="") as f:
-        f.write(text)
-    _open_up(tmp, 0o644)
-    replace_patiently(tmp, path)
+    try:
+        with os.fdopen(fd, "w", encoding=encoding, newline="") as f:
+            f.write(text)
+        _open_up(tmp, 0o644)
+        replace_patiently(tmp, path)
+    except OSError:
+        brands._remove_quietly(tmp)
+        raise
 
 
 def _open_up(path, mode):
@@ -185,22 +194,30 @@ def _copy_verified(source, dest, approved_sha256):
                            "review page and approve it again" % os.path.basename(source))
 
 
-def _build_post_folder(brand, post, run_dir, name, digests):
-    """`digests` are the approved fingerprints of the post's files, one per path, in order."""
+def _text_files(post):
+    """{file name: words} for everything in a post's folder that is not a picture or a video."""
+    optional = {"alt-text.txt": post.alt_text, "first-comment.txt": post.first_comment, "link.txt": post.link}
+    return dict({"post.txt": post_text(post)}, **{name: v for name, v in optional.items() if v and v.strip()})
+
+
+def _media_file(n, real):
+    return "%d%s" % (n, os.path.splitext(real)[1].lower())
+
+
+def _build_post_folder(brand, post, run_dir, digests):
+    """The post's folder, complete, still under a temporary name. `digests` are the approved
+    fingerprints of the post's files, one per path, in order."""
     tmp = tempfile.mkdtemp(prefix=_TMP_PREFIX, dir=run_dir)
     _open_up(tmp, 0o755)
     try:
-        _write_text(os.path.join(tmp, "post.txt"), post_text(post))
         for n, (raw, digest) in enumerate(zip(post.media_paths, digests), start=1):
             real, problem = resolve_media(brand, raw)
             if problem:                                   # checked before we got here; check again anyway
                 raise ExportError("a media file went missing while the folder was being made")
-            _copy_verified(real, os.path.join(tmp, "%d%s" % (n, os.path.splitext(real)[1].lower())), digest)
-        for fname, value in (("alt-text.txt", post.alt_text), ("first-comment.txt", post.first_comment),
-                             ("link.txt", post.link)):
-            if value and value.strip():
-                _write_text(os.path.join(tmp, fname), value)
-        os.replace(tmp, os.path.join(run_dir, name))      # a folder with a real name is always complete
+            _copy_verified(real, os.path.join(tmp, _media_file(n, real)), digest)
+        for fname, value in _text_files(post).items():
+            _write_text(os.path.join(tmp, fname), value)
+        return tmp
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
@@ -228,6 +245,23 @@ def _manifests(brand):
     return out
 
 
+def _listed_here(brand, run_dir):
+    """The posts this run's folder already lists. A list that is not this brand's stops the export."""
+    path = os.path.join(run_dir, MANIFEST)
+    if not os.path.isfile(path):
+        return []
+    data = read_json(path, "This folder's list of posts (manifest.json)")
+    if not (isinstance(data, dict) and data.get("brand") == brand.id and isinstance(data.get("posts"), list)):
+        raise ExportError("The ready-to-post folder '%s' does not belong to %s, so nothing was written and nothing in "
+                          "it was changed. Move that folder somewhere else, then run this again."
+                          % (os.path.basename(run_dir), brand.name))
+    return [e for e in data["posts"] if isinstance(e, dict)]
+
+
+def _key(entry):
+    return str(entry.get("batch") or ""), entry.get("post_id")
+
+
 def _entry(brand, post, name, batch_path, sha):
     m = re.match(r"^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})$", post.scheduled_time_local or "")
     first = next((ln.strip() for ln in post.text.splitlines() if ln.strip()), "")
@@ -252,11 +286,15 @@ def _cell(value):
     return "'" + s if s[:1] in ("=", "+", "-", "@", "\t", "\r") else s
 
 
-def _schedule_csv(brand, entries):
+_COLUMNS = ["order", "date", "time", "timezone", "network", "voice", "folder", "files", "tweets", "first_comment",
+            "alt_text", "link", "facts_checked", "subject", "first_line", "post_id", "batch"]
+
+
+def _schedule_csv(brand, entries, added=(), typed=None):
+    """`added` are the headings of the columns a person put in, `typed` is {(batch, post id): their cells}."""
     buf = io.StringIO(newline="")
     w = csv.writer(buf, lineterminator="\r\n")
-    w.writerow(["order", "date", "time", "timezone", "network", "voice", "folder", "files", "tweets",
-                "first_comment", "alt_text", "link", "facts_checked", "subject", "first_line", "post_id", "batch"])
+    w.writerow(_COLUMNS + list(added))
     for n, e in enumerate(_in_posting_order(entries), start=1):
         w.writerow([_cell(v) for v in (
             n, e.get("date", ""), e.get("time", ""), brand.timezone, NETWORK_NAMES.get(e["platform"], e["platform"]),
@@ -264,8 +302,63 @@ def _schedule_csv(brand, entries):
             "yes" if e.get("first_comment") else "", "yes" if e.get("alt_text") else "",
             "yes" if e.get("link") else "",
             "yes" if e.get("facts_checked") else "no: approved on the reviewer's own word",
-            e.get("subject", ""), e.get("first_line", ""), e["post_id"], e.get("batch", ""))])
+            e.get("subject", ""), e.get("first_line", ""), e["post_id"], e.get("batch", ""))]
+                   + (typed or {}).get((_cell(e.get("batch", "")), _cell(e["post_id"])), [""] * len(added)))
     return buf.getvalue()
+
+
+def _table_rows(text):
+    """The rows of a table as a spreadsheet saved it, all one width. Some put ; or a tab between the cells."""
+    first = text.partition("\n")[0]
+    rows = [r for r in csv.reader(io.StringIO(text, newline=""), delimiter=max(",;\t", key=first.count)) if any(r)]
+    width = max(map(len, rows), default=0)
+    return [r + [""] * (width - len(r)) for r in rows]
+
+
+def _write_schedule(brand, run_dir, entries, replaced):
+    """Write the table again without losing a mark. Columns a person added are carried over. If anything else they
+    typed would be gone (a cell of ours changed, a row of their own), their copy is kept beside the new one.
+    `replaced` are the posts that are here in a new version: a mark on the old one says nothing about this one."""
+    path = os.path.join(run_dir, "schedule.csv")
+    text, aside = _schedule_csv(brand, entries), False
+    if os.path.isfile(path):
+        raw = Path(path).read_bytes()
+        try:
+            old = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            old = raw.decode("cp1252", errors="replace")      # how Excel on Windows saves a plain CSV
+        try:
+            rows = _table_rows(old)
+        except csv.Error:
+            rows, aside = [], True
+        head = rows[0] if rows else []
+        if "post_id" in head and "batch" in head:
+            mine = [i for i, name in enumerate(head) if name not in _COLUMNS and any(r[i] for r in rows)]
+            typed = {(r[head.index("batch")], r[head.index("post_id")]): [r[i] for i in mine] for r in rows[1:]}
+            for batch, post_id in replaced:
+                typed.pop((_cell(batch), _cell(post_id)), None)
+            text = _schedule_csv(brand, entries, [head[i] for i in mine], typed)
+        else:
+            aside = aside or bool(rows)                       # not the table it was
+
+        def cells(table):
+            return [{(name, cell) for name, cell in zip(table[0], r) if cell and not (name == "order" and cell.isdigit())}
+                    for r in table[1:]]
+
+        kept = cells(_table_rows(text))
+        aside = aside or any(not any(row <= new for new in kept) for row in cells(rows))
+    try:
+        if aside:
+            n, copy = 1, os.path.join(run_dir, "schedule, as you left it.csv")
+            while os.path.exists(copy):
+                n += 1
+                copy = os.path.join(run_dir, "schedule, as you left it %d.csv" % n)
+            replace_patiently(path, copy)
+        _write_text(path, text, encoding="utf-8-sig")         # the mark lets Excel read accents correctly
+    except PermissionError:
+        raise ExportError("The table schedule.csv in the ready-to-post folder '%s' is open in another program, so this "
+                          "stopped before it was finished. Close it, then run this again. Nothing was lost."
+                          % os.path.basename(run_dir))
 
 
 def _readme(brand, run_name, entries):
@@ -291,6 +384,8 @@ def _readme(brand, run_name, entries):
         "Work down this list. The times are in %s time and are the ones you approved. If a time has" % brand.timezone,
         "already passed, post at the next good moment and carry on. schedule.csv holds the same list as a",
         "table (it opens in Excel, Numbers or Google Sheets), with a column to tick posts off if you add one.",
+        "Your column stays when more posts join this folder. If you changed anything else in the table, your own",
+        "copy is kept beside the new one.",
         *([brand.times_note] if (brand.data.get("accounts") or {}).get("timezone_from") == "unknown" else []),
         "",
     ]
@@ -326,21 +421,21 @@ def export_posts(brand, batch_paths, only_status="approved", run_date=None, chec
     run_dir = os.path.join(_ready_root(brand), run_name)
     report = ExportReport(folder=run_dir, checked_only=check_only)
 
-    earlier = {}                                          # post_id -> (run folder, manifest entry)
+    earlier = {}                                          # (batch, post id) -> (run folder, manifest entry)
     for folder, data in _manifests(brand).items():
-        for e in data["posts"]:
-            if isinstance(e, dict) and e.get("post_id"):
-                earlier[e["post_id"]] = (folder, e)
+        for e in data["posts"]:                           # one whose folder the person removed no longer stands in the way
+            if isinstance(e, dict) and e.get("post_id") and os.path.isdir(os.path.join(folder, str(e.get("folder")))):
+                earlier[_key(e)] = (folder, e)
 
     from smf.posting import past_posts as PAST            # it reads the posting modules, so imported when used
     past = PAST.Past(brand)                               # posting by hand must not repeat a post either
     todo, to_mark = [], {}
-    taken = {str(e.get("folder", "")).lower() for folder, data in _manifests(brand).items()
-             if os.path.normcase(folder) == os.path.normcase(run_dir) for e in data["posts"] if isinstance(e, dict)}
+    taken = {str(e["folder"]).lower() for folder, e in earlier.values()
+             if os.path.normcase(folder) == os.path.normcase(run_dir)}
     for path in store.files:
         posts, _meta, _stamp = store.read(path)
         for post in posts:
-            known = earlier.get(post.id)
+            known = earlier.get((os.path.basename(path), post.id))
             if post.status == "exported":
                 report.already.append({"post_id": post.id, "folder": os.path.join(known[0], known[1]["folder"])
                                        if known else ""})
@@ -354,6 +449,9 @@ def export_posts(brand, batch_paths, only_status="approved", run_date=None, chec
             if not reason and known and known[1].get("sha") != sha:
                 reason = ("it was exported before with different words (folder '%s'). Rename or remove that folder "
                           "yourself if the new version should replace it, then run this again" % known[1]["folder"])
+            if not reason and known and _moved(brand, post, known[1]):
+                reason = ("it was exported before for another time or account (folder '%s'). Rename or remove that "
+                          "folder yourself, then run this again" % known[1]["folder"])
             if not reason and not known:
                 held = past.check_post(post, digests, os.path.basename(path))["held"]
                 reason = held and PAST.HELD % held
@@ -378,55 +476,95 @@ def export_posts(brand, batch_paths, only_status="approved", run_date=None, chec
         if report.refused:
             raise ExportError("Nothing could be exported:\n  - " + "\n  - ".join(
                 "%s: %s." % (r["post_id"], r["reason"]) for r in report.refused))
+        if report.waiting and not set(report.waiting) - {"rejected", "scheduled", "posted"}:
+            raise ExportError("There is nothing to export: every post here was turned down, or is already scheduled or posted.")
         raise ExportError("There are no approved posts to export yet. Open the review page, approve the posts "
                           "you are happy with, then run this again.")
+    if todo:
+        _listed_here(brand, run_dir)                      # another brand's folder stops it here, before anything is touched
     if check_only:
         report.exported = [{"post_id": post.id, "folder": os.path.join(run_dir, name)} for _p, post, name, _d in todo]
         return report
 
     if todo:
-        os.makedirs(run_dir, exist_ok=True)
-        for stale in os.listdir(run_dir):                 # leftovers of a run that was stopped half way
-            if stale.startswith(_TMP_PREFIX):
-                shutil.rmtree(os.path.join(run_dir, stale), ignore_errors=True)
-        manifest_path = os.path.join(run_dir, MANIFEST)
-        manifest = {"brand": brand.id, "brand_name": brand.name, "run": run_name, "posts": []}
-        if os.path.isfile(manifest_path):
-            old = read_json(manifest_path, "This folder's list of posts (manifest.json)")
-            if isinstance(old, dict) and isinstance(old.get("posts"), list):
-                manifest["posts"] = [e for e in old["posts"] if isinstance(e, dict)]
-
-        for path, post, name, digests in todo:
-            final = os.path.join(run_dir, name)
-            if os.path.exists(final):                     # finished by a stopped run, never listed: adopt or refuse
-                if _same_words(final, post):
-                    report.already.append({"post_id": post.id, "folder": final})
-                else:
-                    report.refused.append({"post_id": post.id, "reason": "a folder called '%s' is already there "
-                                           "with different words. Rename or remove it yourself, then run this "
-                                           "again" % name})
-                    continue
-            else:
-                try:
-                    _build_post_folder(brand, post, run_dir, name, digests)
-                except MediaChanged as e:                 # swapped between the check and the copy: only this post
-                    report.refused.append({"post_id": post.id, "reason": str(e)})
-                    continue
-                report.exported.append({"post_id": post.id, "folder": final})
-            sha = P.approval_sha(post, digests)
-            manifest["posts"].append(_entry(brand, post, name, path, sha))
-            to_mark.setdefault(path, {})[post.id] = sha
-
-        write_json(manifest_path, manifest)
-        _write_text(os.path.join(run_dir, "README.txt"), _readme(brand, run_name, manifest["posts"]))
-        _write_text(os.path.join(run_dir, "schedule.csv"), _schedule_csv(brand, manifest["posts"]),
-                    encoding="utf-8-sig")                 # the mark lets Excel read accents correctly
-    elif report.already:
+        _hand_over(store, run_dir, todo, to_mark, report)
+    else:
         folders = sorted({os.path.dirname(a["folder"]) for a in report.already if a["folder"]})
         report.folder = folders[-1] if folders else run_dir
-
-    _mark_exported(store, to_mark)
+        if to_mark:
+            with store.writing(to_mark):
+                _mark_exported(store, to_mark)
     return report
+
+
+def _hand_over(store, run_dir, todo, to_mark, report):
+    """Copy the files first, under temporary names. Then hold the batches' locks, the ones the review page and a
+    send take: ask again of each post whether it may still go, and only then give the folders their names, write
+    the lists and mark the posts."""
+    brand, made, ready = store.brand, {}, []
+    os.makedirs(run_dir, exist_ok=True)
+    for stale in os.listdir(run_dir):                     # leftovers of a run that was stopped half way
+        if stale.startswith(_TMP_PREFIX):
+            shutil.rmtree(os.path.join(run_dir, stale), ignore_errors=True)
+    try:
+        for path, post, name, digests in todo:
+            try:
+                if not os.path.exists(os.path.join(run_dir, name)):
+                    made[name] = _build_post_folder(brand, post, run_dir, digests)
+                ready.append((path, post, name, digests))
+            except MediaChanged as e:                     # swapped between the check and the copy: only this post
+                report.refused.append({"post_id": post.id, "reason": str(e)})
+
+        paths = {path for path, *_rest in ready}
+        with store.writing(paths | set(to_mark)):
+            now = {(path, p.id): p for path in paths for p in store.read(path)[0]}
+            new, going = [], []
+            for path, post, name, digests in ready:
+                final, sha = os.path.join(run_dir, name), P.approval_sha(post, digests)
+                reason = _changed_meanwhile(store, now.get((path, post.id)), post, path, digests, sha)
+                found = os.path.exists(final)             # finished by a stopped run, never listed: adopt or refuse
+                if not reason and found and not _holds(brand, final, post, digests):
+                    reason = ("a folder called '%s' is already there, and what is in it is not what you approved. "
+                              "Rename or remove it yourself, then run this again" % name)
+                if reason:
+                    report.refused.append({"post_id": post.id, "reason": reason})
+                    continue
+                if not found:
+                    going.append((made[name], final))
+                (report.already if found else report.exported).append({"post_id": post.id, "folder": final})
+                new.append(_entry(brand, post, name, path, sha))
+                to_mark.setdefault(path, {})[post.id] = sha
+            if new:
+                run_name, keys, before = os.path.basename(run_dir), {_key(e) for e in new}, _listed_here(brand, run_dir)
+                entries = [e for e in before if _key(e) not in keys] + new
+                _write_schedule(brand, run_dir, entries, keys & {_key(e) for e in before})
+                _write_text(os.path.join(run_dir, "README.txt"), _readme(brand, run_name, entries))
+                write_json(os.path.join(run_dir, MANIFEST),
+                           {"brand": brand.id, "brand_name": brand.name, "run": run_name, "posts": entries})
+            for tmp, final in going:                      # listed first: a stop before this leaves no copy nobody knows of
+                replace_patiently(tmp, final)             # a folder with a real name is always complete
+            _mark_exported(store, to_mark)
+    finally:
+        for tmp in made.values():
+            shutil.rmtree(tmp, ignore_errors=True)
+        try:
+            os.rmdir(run_dir)                             # it only goes when nothing at all was put in it
+        except OSError:
+            pass
+
+
+def _changed_meanwhile(store, fresh, post, path, digests, sha):
+    """Why a post may not be handed over after all, by what its batch says now, or None."""
+    if fresh is None or fresh.status != "approved" or P.approval_sha(fresh, digests) != sha \
+            or folder_name(fresh) != folder_name(post):
+        return "it was changed, turned down or booked while its folder was being made. Look at it on the review page"
+    return _why_not(store, fresh, path, digests)
+
+
+def _moved(brand, post, entry):
+    """Is the post for another time or account now than when it was exported?"""
+    now = _entry(brand, post, "", "", "")
+    return any(entry.get(k, now[k]) != now[k] for k in ("date", "time", "platform", "identity"))
 
 
 # What the posting record can say about a post (`store.posting_block`), worded for a folder of
@@ -438,6 +576,8 @@ _ON_ITS_WAY_OUT = {
     "sent": "it has already been scheduled through the scheduling service. Run a results check to bring the batch "
             "up to date",
     "sent-before": "an earlier version of it already went out through the scheduling service",
+    "twin": "another post with exactly the same words, files and time is already booked through the scheduling service, so "
+            "posting it by hand would post it twice",
 }
 
 
@@ -453,8 +593,9 @@ def _why_not(store, post, batch_path, digests):
     if in_flight:
         return _ON_ITS_WAY_OUT.get(code) or in_flight.rstrip(".")
     store.relint(post)
-    if post.lint_errors:
-        first = re.sub(r"^\[ERROR\]\s*[^:]+:\s*", "", post.lint_errors[0])
+    errors = [e for e in post.lint_errors if not e.startswith("[ERROR] %s:" % P.SERVICE_ONLY)]      # a person can add that comment
+    if errors:
+        first = re.sub(r"^\[ERROR\]\s*[^:]+:\s*", "", errors[0])
         return "it no longer passes this brand's checks (%s)" % first.rstrip(".")
     if post.sourcing == "blocked":
         return "the fact check found something in it that does not match the brand's own material"
@@ -462,30 +603,35 @@ def _why_not(store, post, batch_path, digests):
         or claims.hold(store.brand, P.publishable_text(post)).rstrip(".") or None
 
 
-def _same_words(folder, post):
-    try:
-        with open(os.path.join(folder, "post.txt"), "r", encoding="utf-8", newline="") as f:
-            return f.read() == post_text(post)
+def _holds(brand, folder, post, digests):
+    """Is what is in the folder what is approved now: the words, every picture, the comment, and nothing else?"""
+    want = {name: hashlib.sha256(words.encode("utf-8")).hexdigest() for name, words in _text_files(post).items()}
+    for n, (raw, digest) in enumerate(zip(post.media_paths, digests), start=1):
+        want[_media_file(n, resolve_media(brand, raw)[0] or "")] = digest
+    try:                                                  # what a computer drops in by itself says nothing about the post
+        there = [n for n in os.listdir(folder) if n[0] != "." and n.lower() not in ("thumbs.db", "desktop.ini")]
+        return {n: P.file_sha256(os.path.join(folder, n)) for n in there} == want
     except OSError:
         return False
 
 
 def _mark_exported(store, to_mark):
-    """One atomic write per batch. A post is only marked if it is still exactly what was exported."""
+    """One atomic write per batch, whose lock the caller holds. A post is only marked if it is still exactly
+    what was exported."""
     for path, wanted in to_mark.items():
-        with store.writing([path]):
-            posts, meta, stamp = store.read(path)
-            lines = []
-            for post in posts:
-                if post.id in wanted and post.status == "approved" and P.approval_sha(post) == wanted[post.id]:
-                    post.status = "exported"
-                    post.rev += 1
-                    lines.append({"post_id": post.id, "at": now_iso(), "action": "exported", "actor": "export",
-                                  "note": "written to the ready-to-post folder", "rev": post.rev})
-            if lines:
-                store.write(path, posts, meta, stamp)
-                for line in lines:
-                    append_history(path, line)
+        posts, meta, stamp = store.read(path)
+        lines = []
+        for post in posts:
+            if post.id in wanted and post.status == "approved" and P.approval_sha(post) == wanted[post.id] \
+                    and not store.posting_block(post, path)[1]:
+                post.status = "exported"
+                post.rev += 1
+                lines.append({"post_id": post.id, "at": now_iso(), "action": "exported", "actor": "export",
+                              "note": "written to the ready-to-post folder", "rev": post.rev})
+        if lines:
+            store.write(path, posts, meta, stamp)
+            for line in lines:
+                append_history(path, line)
 
 
 def export_ready_folder(brand, batch_paths, only_status="approved"):

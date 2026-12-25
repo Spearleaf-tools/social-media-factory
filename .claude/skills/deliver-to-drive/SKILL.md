@@ -74,7 +74,8 @@ After a yes: the same command with `send` in place of `preview`, and `--confirm`
 `python factory.py deliver send --brand ID --clips "RECORDING" --confirm`
 
 It is safe to run again: what is there already is not copied twice, and a stopped delivery carries on. If a
-different file already has the name, the new one is saved beside it as "(version 2)". Tell them which ones.
+different file already has the name, the new one is saved beside it as "(version 2)"; for a post, its whole
+folder is. Tell them which ones.
 
 ## 4. For review, not approved yet
 

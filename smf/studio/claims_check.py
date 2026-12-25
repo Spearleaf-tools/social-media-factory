@@ -162,6 +162,8 @@ def prepare(brand, only=(), again=False, **which):
                 continue
             row = rows.setdefault(CR.plain(sentence), {"claim": sentence, "in": []})     # said twice, judged once
             row["in"] += [p["about"]] if p["about"] not in row["in"] else []
+    # Verdicts name the exact words they judged: an answer written for an earlier version, or another brand, fits nothing here.
+    code = claims.fingerprint("\n".join([brand.id] + [p["about"] + "\n" + p["text"] for p in todo]))[:4]
     shown = {}
     with CR.Record(brand, own.values()) as record:
         for n, row in enumerate(rows.values(), 1):
@@ -169,7 +171,7 @@ def prepare(brand, only=(), again=False, **which):
             mine = list({own[a]["id"]: own[a] for a in row["in"] if a in own}.values())
             backing = mine + [x for x in found["for"] if x["id"] not in {m["id"] for m in mine}]
             shown.update({x["id"]: x for x in backing + [a for a, _why in found["against"]] + found["others"]})
-            packet["claims"].append(dict(row, id="C%d" % n, more=found["more"], **{
+            packet["claims"].append(dict(row, id="C%d-%s" % (n, code), more=found["more"], **{
                 "for": [x["id"] for x in backing], "against": [[a["id"], why] for a, why in found["against"]],
                 "others": [x["id"] for x in found["others"]]}))
         packet["notes"] = record.notes
@@ -181,14 +183,15 @@ def prepare(brand, only=(), again=False, **which):
 
 
 HOW_TO_WRITE = """HOW TO WRITE THE VERDICTS
-Save them as a JSON file in .factory/tmp/ with exactly this shape, one row for every claim:
+Save them as a JSON file in .factory/tmp/ with exactly this shape, one row for every claim, with its whole name as it stands
+above (C1 and the four signs after it):
 {"verdicts": [
-  {"claim": "C1", "verdict": "supported", "for": [{"passage": "r1a2b3c4", "words": "..."}], "against": [], "why": "..."},
-  {"claim": "C2", "verdict": "contradicted", "for": [], "against": [{"passage": "...", "words": "..."}], "why": "..."},
-  {"claim": "C3", "verdict": "condition missing", "for": [{"passage": "...", "words": "..."}],
+  {"claim": "C1-....", "verdict": "supported", "for": [{"passage": "r1a2b3c4", "words": "..."}], "against": [], "why": "..."},
+  {"claim": "C2-....", "verdict": "contradicted", "for": [], "against": [{"passage": "...", "words": "..."}], "why": "..."},
+  {"claim": "C3-....", "verdict": "condition missing", "for": [{"passage": "...", "words": "..."}],
    "condition": {"passage": "...", "words": "..."}, "why": "..."},
-  {"claim": "C4", "verdict": "not on record", "why": "what you looked for"},
-  {"claim": "C5", "verdict": "not a claim", "why": "an invitation, it states nothing"}]}
+  {"claim": "C4-....", "verdict": "not on record", "why": "what you looked for"},
+  {"claim": "C5-....", "verdict": "not a claim", "why": "an invitation, it states nothing"}]}
 - Read AGAINST first. These lists come from a word search, so a passage can sit in the wrong one. You decide.
 - supported means the passage says the same thing, as strongly, with the same amount and the same conditions. Close, or
   "it follows from", is not on record. When unsure, choose the verdict that says less.
@@ -346,7 +349,8 @@ def check(brand, name, verdict_path):
     positions, by_claim, problems = claims.load_positions(brand), {}, []
     for r in rows:
         if r.get("claim") not in {c["id"] for c in packet["claims"]} or r["claim"] in by_claim:
-            problems.append("'%s' is not a claim in this packet, or it is answered twice." % r.get("claim"))
+            problems.append("'%s' is not a claim in this packet, or it is answered twice. If the words changed since, read the "
+                            "new packet and judge those." % r.get("claim"))
         else:
             by_claim[r["claim"]] = r
     with CR.Record(brand, _own_passages(packet["pieces"]).values()) as record:

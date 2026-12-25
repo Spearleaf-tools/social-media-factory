@@ -34,6 +34,12 @@ class TestFormat(unittest.TestCase):
         self.assertEqual(self.said("Order at maple-example.com today", allow_link=True), "")
         self.assertEqual(self.said("We proof for 18.5 hours, e.g. overnight. A U.S. recipe."), "")
 
+    def test_a_degree_and_a_tools_name_are_words_and_not_links(self):
+        self.assertEqual(self.said("Dr. Lindqvist has a Ph.D. in cereal science."), "")
+        self.assertEqual(self.said("We rebuilt the site in Node.js last week."), "")
+        self.assertIn("will be a link", self.said("See https://example.com/menu.pdf today"))
+        self.assertIn("no space", self.said("She has a Ph.D. in bread.It shows."))
+
     def test_line_breaks(self):
         self.assertEqual(self.said("One.\n\nTwo.\r\n\r\nThree."), "")
         self.assertEqual(self.said("What changed:\n- flour\n- water"), "")
@@ -59,6 +65,36 @@ class TestRoutine(ScoreCase):
         post.topic_id = added[0]
         self.batch(self.bakery, [post], "day.json")
         self.assertEqual(X.ideas(self.bakery)[:2], ([], 1))
+
+    def test_two_topics_with_one_title_never_swap_their_ideas(self):
+        def idea(text, day):
+            self.run_x("save", "--text", text)
+            entry = X.ideas(self.bakery)[0][-1]["entry"]
+            row = topics.new_topic("What happened at the market", source_ref="journal:" + entry)
+            topics.save_run(self.bakery, "x-2026-12-" + day, [row])      # as saved before ids were unique across runs
+            return row["topic_id"]
+        post = self.post(self.bakery, "a", platform="twitter")
+        post.topic_id = idea("We sold out by nine.", "19")
+        self.batch(self.bakery, [post], "first.json")
+        self.assertEqual(idea("A chef asked for forty rolls.", "26"), post.topic_id)
+        unused, used, _bad = X.ideas(self.bakery)
+        self.assertEqual(([i["text"] for i in unused], used), (["A chef asked for forty rolls."], 1))
+        second = self.post(self.bakery, "b", platform="twitter")
+        second.topic_id = post.topic_id
+        self.batch(self.bakery, [second], "second.json")
+        self.assertEqual(X.ideas(self.bakery)[:2], ([], 2))
+
+    def test_another_brands_file_is_never_read_in(self):
+        theirs = Path(self.clinic.path("Brand", "note.txt"))
+        theirs.parent.mkdir(parents=True, exist_ok=True)
+        theirs.write_text("This document is only for the clinic.", encoding="utf-8")
+        mine = Path(self.bakery.path("Brand", "note.txt"))
+        mine.write_text("The rye sold out.", encoding="utf-8")
+        for action in ("save", "check"):
+            code, said = self.run_x(action, "--file", str(theirs))
+            self.assertEqual((code, "belongs to another brand" in said), (1, True), said)
+        self.assertEqual(X.ideas(self.bakery)[0], [])
+        self.assertEqual(self.run_x("save", "--file", str(mine))[0], 0)
 
     def test_the_rhythm_has_a_default_and_can_be_changed(self):
         code, said = self.run_x("today")

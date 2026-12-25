@@ -1,6 +1,6 @@
 ---
 name: onboard-brand
-description: "Capture a brand so the Social Media Factory can write and design for it. Use when the person says \"onboard my brand\", \"set up my brand\", \"add a client\", \"add a brand\", \"tell you about my business\", \"change my colours / voice / audience / offers\", or when another skill reports that no brand exists yet. Interviews them one question at a time, can read their website first to draft the answers, captures their voice from their own words, and ends with a working brand plus a first sample post and carousel."
+description: "Capture a brand so the Social Media Factory can write and design for it. Use when the person says \"onboard my brand\", \"set up my brand\", \"add a client\", \"add a brand\", \"tell you about my business\", \"change my colours / voice / audience / offers\", or when another skill reports that no brand exists yet. Interviews them one question at a time, can read their website first to draft the answers, captures their voice from their own words, and ends with a working brand and a sample picture in its look, ready for the first real post."
 ---
 
 Open `.claude/skills/onboard-brand/SKILL.md` (from the top of this project folder), read all of it, and follow it

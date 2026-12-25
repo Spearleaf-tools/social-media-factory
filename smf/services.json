@@ -105,6 +105,7 @@
      "for": "turning speech into exact words, and telling speakers apart. If you ask, also reading a film's narration aloud and making its music",
      "needed_for": "answering the onboarding page by voice, clips from your recordings, and narration or music made for a film",
      "cost": "About 22 cents per hour of audio. The free plan includes about 30 minutes of transcription a month, enough to answer the onboarding page by voice. For clips and regular business use, choose the cheapest paid plan (about $6 a month when checked): the free plan may not include commercial use. Narration and music use credits from the same plan.",
+     "short_for": {"answer-video": "about 8 cents per 1,000 characters read aloud, roughly a minute of speech"},
      "price_per_hour_usd": 0.22,
      "speech": {"checked": "2026-12-23", "source": "https://elevenlabs.io/pricing/api", "models": {
        "eleven_v4": {"usd_per_1000_characters": 0.08, "credits_per_character": 1},

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import html as _html
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
 # How much room each picture size leaves. A tall (story) picture is seen full screen on TikTok,
@@ -89,6 +90,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:geometricPrecision;font-o
 /* the brand stamp along the bottom */
 .foot{flex:0 0 var(--foot);height:var(--foot);display:flex;justify-content:space-between;
   align-items:center;gap:40px;position:relative;z-index:2;overflow:hidden;}
+.stacked{flex-direction:column;align-items:flex-start;justify-content:center;gap:4px;padding-bottom:26px;}
 .wm{display:inline-flex;align-items:center;gap:.42em;font-family:"smf-display",sans-serif;font-weight:650;
   letter-spacing:-0.02em;color:var(--head);white-space:nowrap;}
 .wm .chip{width:.42em;height:.42em;border-radius:.1em;background:var(--accent);display:block;flex:0 0 auto;}
@@ -110,6 +112,12 @@ class Slide:
     size: tuple
     label: str = ""                 # "Slide 2 of 6", used in messages
     warnings: list = field(default_factory=list)
+
+
+def marked_capitals(text):
+    """True when these words in capitals carry marks above or below them (\u00c5, \u00d6, \u1ed8), which need more room
+    between the lines than plain capitals do."""
+    return any(unicodedata.combining(ch) >= 200 for ch in unicodedata.normalize("NFD", str(text).upper()))
 
 
 def esc(text):
@@ -134,18 +142,24 @@ def start_size(text, base, size):
 
 
 def rich(text, accent=None, warnings=None, where="the headline"):
-    """Escaped text with line breaks kept and each accent phrase coloured once.
+    """Escaped text with line breaks kept and each accent phrase coloured once, as a whole word where there is one.
     An accent phrase that is not in the text is reported rather than ignored silently."""
-    out = esc(text)
-    phrases = [accent] if isinstance(accent, str) else list(accent or [])
-    for phrase in phrases:
+    text, spans = str(text), []
+    for phrase in [accent] if isinstance(accent, str) else list(accent or []):
         if not str(phrase).strip():
             continue
-        pattern = re.compile("(%s)" % re.escape(esc(phrase)), re.IGNORECASE)
-        out, count = pattern.subn(r'<span class="mark">\1</span>', out, count=1)
-        if not count and warnings is not None:
+        found = [m.span() for shape in (r"(?<!\w)%s(?!\w)", "%s")
+                 for m in re.finditer(shape % re.escape(str(phrase)), text, re.IGNORECASE)]
+        clear = [(a, b) for a, b in found if all(b <= start or a >= end for start, end in spans)]
+        if clear:
+            spans.append(clear[0])
+        elif not found and warnings is not None:
             warnings.append("The words to highlight, '%s', are not in %s, so nothing was coloured." % (phrase, where))
-    return out.replace("\n", "<br>")
+    out, at = "", 0
+    for start, end in sorted(spans):                        # found in the plain words, before anything is written as code
+        out += esc(text[at:start]) + '<span class="mark">%s</span>' % esc(text[start:end])
+        at = end
+    return (out + esc(text[at:])).replace("\n", "<br>")
 
 
 def emph(text):
@@ -158,7 +172,7 @@ def fit(field_name, inner_html, size_px, floor_px, cls="", tag="div", group="", 
     and is brought down to size_px on its own before the rest of its box gives way."""
     floor_px = max(int(floor_px), MIN_TEXT_PX)
     size_px = max(int(size_px), floor_px)
-    attrs = 'data-fit="%s" data-min="%d"' % (esc(field_name), int(floor_px))
+    attrs = 'dir="auto" data-fit="%s" data-min="%d"' % (esc(field_name), int(floor_px))
     if group:
         attrs += ' data-fitgroup="%s"' % esc(group)
     if lead and lead > 1:
@@ -194,12 +208,12 @@ def pill(text, size, base=31):
 def footer(kit, ground, size, line=None):
     """The brand stamp: its logo on its own background, its name as text everywhere else."""
     handle = kit.handle if line is None else line
-    if kit.logo is not None and ground in ("main", "soft"):
+    if kit.logo is not None and ground in ("main", "soft") and kit.logo_shows_on(kit.palette(ground)["bg"]):
         mark = '<img class="logo" src="%s" alt="">' % esc(kit.logo.as_uri())
     else:
         mark = fit("wordmark", '<i class="chip"></i>' + esc(kit.wordmark), px(34, size), 16, "wm", "span")
     right = fit("footer line", esc(handle), px(20, size), 13, "handle", "span") if handle else ""
-    return '<div class="foot" data-fitbox="footer">%s%s</div>' % (mark, right)
+    return '<div class="foot" data-fitbox="footer" data-stack>%s%s</div>' % (mark, right)
 
 
 def pager(index, total):

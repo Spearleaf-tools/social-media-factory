@@ -132,6 +132,7 @@ button.talk .mic { flex:none; }
 .busy::after { content:""; display:inline-block; width:12px; height:12px; margin-left:8px; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:spin .8s linear infinite; vertical-align:-2px; }
 @keyframes spin { to { transform:rotate(360deg); } }
 [hidden] { display:none !important; }
+.sampled { margin:0; } .sampled img { max-width:min(320px, 100%); }
 @media (max-width:640px) { h1 { font-size:24px; } h2.ask { font-size:19px; } .field { padding:16px; } .tiles { grid-template-columns:1fr 1fr; } .progress { max-width:none; } }
 @media (prefers-reduced-motion:reduce) { * { transition:none !important; animation:none !important; scroll-behavior:auto !important; } }
 /* UX audit, round 1 (Oct 19, agreed with ChatGPT; refined in design review): one primary button, a quiet skip,

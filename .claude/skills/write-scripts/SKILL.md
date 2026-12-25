@@ -1,6 +1,6 @@
 ---
 name: write-scripts
-description: Write short-form video scripts for a brand, each with its visual directions and a teleprompter file. Use when the person says "write me some video scripts", "scripts for Reels / TikTok / Shorts", "I need something to film", "a teleprompter script", "turn this podcast into scripts", "what should I film this week", "what kinds of videos can I make", "the usual mix", or "how did my last batch of videos do". Every batch starts with the menu (how to film it, how to lay it out, what it is for). Works from the brand's topics or a topic list, or from a recording's cut list. Always staged: a pitch sheet first, the person approves, then the scripts are written, checked, given teleprompter files and indexed.
+description: Write short-form video scripts for a brand, each with its visual directions and a teleprompter file. Use when the person says "write a video script", "write me some video scripts", "scripts for Reels / TikTok / Shorts", "I need something to film", "a teleprompter script", "turn this podcast into scripts", "what should I film this week", "what kinds of videos can I make", "the usual mix", or "how did my last batch of videos do". Every batch starts with the menu (how to film it, how to lay it out, what it is for). Works from the brand's topics or a topic list, or from a recording's cut list. Always staged: a pitch sheet first, the person approves, then the scripts are written, checked, given teleprompter files and indexed.
 ---
 
 # Write scripts
@@ -68,6 +68,8 @@ raw output) and ask which mix they want, adding up to the batch size. They only 
 they care about: "three talking, two rankings" is a full answer, and you choose the rest script by
 script. If a usual mix is saved, offer it as the default, so "the usual" is a full answer. If none
 is saved, suggest a mix that suits what they can film, and say why in one sentence.
+
+**A reaction video is the style `react`.** Say "reaction video" to the person, and use `react` in a mix.
 
 **Never suggest `point` or `characters`,** in a mix or in the middle of a script. Use one only when
 the person asks for it themselves, by naming it in that batch's mix.
@@ -370,8 +372,8 @@ new to a camera. Read them the three or four points that fit.
   numbers. Ask for each video's views, saves and sends, and if they have them how many were still
   watching at three seconds and how much of the video people watched. Put them in a small file
   (script number plus the numbers) and hand the batch to the `script-audit` agent, or run
-  `factory.py scripts audit --brand <id> --batch <name> --numbers <file>` yourself. If
-  `check-results` has already saved numbers for this brand, the audit reads those too.
+  `factory.py scripts audit --brand <id> --batch <name> --numbers <file>` yourself. The
+  numbers that `check-results` saves are not tied to a script, so write them in that file with the script's number.
   The audit ends in **one** thing to test in the next batch. Pass on that one thing. Do not add
   to it.
 

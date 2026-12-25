@@ -154,7 +154,8 @@ def build(brand, now):
 
 
 def decide(brand, file, sha256, action, note, now=None):
-    """A person's button. Returns "" when saved, else why not. The video must still be the one they watched."""
+    """A person's button. Returns "" when saved, else why not. The video must still be the one they watched. An undo takes
+    back what was said about that one video, also when a new one has its name by now."""
     note = " ".join(str(note or "").split())[:NOTE_LIMIT]
     if action not in (FIN.OK, FIN.BACK, FIN.UNDO):
         return "The page does not know that button. Nothing was saved."
@@ -163,11 +164,13 @@ def decide(brand, file, sha256, action, note, now=None):
     real = playable(brand, file)
     if not real:
         return "That video is not in this brand's Output folder. Nothing was saved."
-    if P.file_sha256(real) != sha256:
+    if action != FIN.UNDO and P.file_sha256(real) != sha256:
         return "This video changed after the page showed it to you. Watch it again. Nothing was saved."
-    _rows, unreadable = FIN.read(brand)
+    rows, unreadable = FIN.read(brand)
     if unreadable:
         return "The record of finished videos could not be read, so nothing was saved. Ask your AI to repair it."
+    if action == FIN.UNDO and sha256 not in FIN.latest(rows):
+        return "This video was made again since then, so there is nothing to take back. Nothing was changed."
     name = os.path.basename(real)
     if name == MO.FILM_FILE:                        # every film file has the same name; its folder is the film's
         name = os.path.basename(os.path.dirname(real))

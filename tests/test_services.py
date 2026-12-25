@@ -107,6 +107,14 @@ class TestEverywhereReadsTheOneList(unittest.TestCase):
         self.assertEqual(guide.SERVICE_FOR_KEY["METRICOOL_USER_TOKEN"], "Metricool (Advanced plan or higher)")
         self.assertIn("SERVICES.md", guide.INTRO)
 
+    def test_a_feature_that_pays_for_narration_does_not_quote_the_price_of_transcripts(self):
+        eleven = services.by_id("elevenlabs")
+        said = guide._needs_line({"id": "answer-video", "needs": {"keys": ["ELEVENLABS_API_KEY"]}})
+        dearest = max(m["usd_per_1000_characters"] for m in eleven["speech"]["models"].values())
+        self.assertIn("about %d cents per 1,000 characters" % round(dearest * 100), said)
+        self.assertNotIn(eleven["short"], said)
+        self.assertIn(eleven["short"], guide._needs_line({"id": "clips", "needs": {"keys": ["ELEVENLABS_API_KEY"]}}))
+
     def test_no_price_is_hard_coded_in_the_setup_skill(self):
         skill = (ROOT / ".claude" / "skills" / "setup" / "SKILL.md").read_text(encoding="utf-8")
         self.assertIsNone(re.search(r"\$\d|\d+ cents", skill))

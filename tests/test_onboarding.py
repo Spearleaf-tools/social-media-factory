@@ -238,6 +238,12 @@ class TestTheAnswersFile(PageCase):
         self.assertIn("what_you_do", intake["answers"])
 
 
+def kept_by(brand_id):
+    """What --keep-answers writes before a result is handed over: whose setup this is."""
+    at = S.load_session()["intake"]
+    S.write_json(at, dict(S.read_json(at), kept_as=brand_id))
+
+
 class TestTheKeyCheck(unittest.TestCase):
     def test_keys_tokens_and_stated_passwords_are_caught(self):
         for text in (FAKE_KEY, "my key is " + FAKE_KEY, "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2", "AKIA" + "ABCDEFGHIJKLMNOP",
@@ -319,6 +325,7 @@ class TestTheHandOff(PageCase):
     def test_only_the_fields_the_page_shows_are_kept_from_a_result(self):
         session = self.start()
         self.finish(session)
+        kept_by("maple-and-main")
         S.set_result({"version": 1, "ok": True, "message": "Ready.", "brand": "maple-and-main",
                       "steps": {"saved": True}, "traceback": "Error in line 4", "keys_file": "keys.env"})
         kept = S.load_session()["result"]
@@ -860,6 +867,7 @@ class TestTheEnding(BrandCase):
         result = {"version": 1, "ok": True, "brand": self.brand.id, "message": "Your brand is ready.",
                   "steps": {"saved": True, "checked": True, "sample": True}}
         result.update(extra)
+        kept_by(self.brand.id)
         S.set_result(result)
 
     def test_open_my_brand_folder_opens_only_this_sessions_brand(self):

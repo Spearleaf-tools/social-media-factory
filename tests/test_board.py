@@ -85,7 +85,7 @@ class BoardCase(SendCase):
         brand = brand or self.bakery
         M.set_status(brand, batch, [sid], "approved")
         entry = M.find(M.load(brand, batch), sid)
-        text = script_text(sid=sid, batch=batch, title=entry["title"])
+        text = script_text(brand=brand.id, sid=sid, batch=batch, title=entry["title"])
         path = SP.file_in_batch(brand, batch, entry["script_file"])
         Path(path).write_text(text, encoding="utf-8")
         M.record_check(brand, batch, sid, {"ok": passed, "sourcing": "passed", "errors": [] if passed else ["one"],
@@ -141,7 +141,7 @@ class TestAnEmptyBrand(BoardCase):
         new = brands.create("new-shop", "New Shop")
         board = self.look(new)
         self.assertEqual([s["title"] for s in board["stages"]],
-                         ["Ideas and topics", "Being written or made", "Waiting on you", "Ready to film or send",
+                         ["Ideas and topics", "Being written or made", "Waiting on you", "Ready to make or send",
                           "Filmed or made", "Scheduled, or saved to post by hand", "Out"])
         self.assertEqual([s["items"] for s in board["stages"]], [[]] * 7)
         self.assertEqual([(k["count"], k["could_not_read"]) for k in board["kinds"]], [(0, [])] * 6)
@@ -398,7 +398,7 @@ class TestTheBoardOnTheWeb(BoardCase):
     def test_the_page_is_served_locked_down_like_the_review_page(self):
         r = self.client().get("/board")
         self.assertEqual(r.status_code, 200)
-        self.assertIn("<title>Mission Control</title>", r.get_data(as_text=True))
+        self.assertIn("<title>Social Media Factory</title>", r.get_data(as_text=True))
         with self.client().get("/board-details") as old:
             self.assertIn("Social Media Factory board", old.get_data(as_text=True))
         policy = r.headers["Content-Security-Policy"]
@@ -416,6 +416,10 @@ class TestTheBoardOnTheWeb(BoardCase):
         self.assertEqual(r.status_code, 404)
         self.assertIn("no batch to review yet", r.get_json()["error"])
         from smf.studio.review.server import create_app
+        page = c.get("/")                                                  # opened by itself: no Home to go to, and no bar
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("has no posts yet", page.get_data(as_text=True))
+        self.assertNotIn('href="/', page.get_data(as_text=True).replace('href="/mc/app.css"', ""))
         with self.assertRaises(Refusal):                                  # the review command itself is unchanged
             create_app(self.bakery, [])
 

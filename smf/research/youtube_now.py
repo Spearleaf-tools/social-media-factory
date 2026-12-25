@@ -70,12 +70,15 @@ def analyse_search(items, now=None):
         beating = [v for v in fresh if v["views"] >= med]
 
         owner, share = None, 0.0
-        counts = {}
-        for v in ranked:
-            name = str(v.get("channel") or "unknown")
-            counts[name] = counts.get(name, 0) + 1
+        counts, names = {}, {}
+        for v in ranked:                    # a result that does not say whose it is belongs to nobody
+            channel = str(v.get("channel_id") or v.get("channel_url") or v.get("channel") or "")
+            if channel:
+                counts[channel] = counts.get(channel, 0) + 1
+                names[channel] = names.get(channel) or str(v.get("channel") or "")
         if counts:
-            owner, top = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[0]
+            channel, top = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[0]
+            owner = names[channel] or channel
             share = top / float(len(ranked))
 
         if len(ranked) < MIN_RESULTS:

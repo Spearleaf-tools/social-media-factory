@@ -33,6 +33,8 @@ THE BOOKING RULES (checked against everything already booked, not just this run)
     `accounts.one_account_per_clip`
   * new bookings start after what is already booked: gaps left earlier are never back-filled
   * an account takes at most its weekly number too, where the brand set one (Monday to Sunday)
+  * two posts never share a time on one account: when the posting times of a day are used up, the next one
+    goes out an hour or more after another
 "Already booked" is read from three places: what this planner booked before, the posting
 ledger, and (when a connection is given) the service's own calendar. A post somebody booked there
 outside the Factory takes one of that day's places, whatever it is: the calendar does not say
@@ -68,6 +70,7 @@ from smf.posting import state as S
 from smf.posting.ledger import ACTIVE, Ledger
 from smf.studio import posts as P
 from smf.studio.links import tag_post, untagged
+from smf.studio.review.store import batch_lock
 from smf.brands import replace_patiently
 
 VIDEO_EXTENSIONS = (".mp4", ".mov", ".m4v")
@@ -82,6 +85,7 @@ STATE_FILE = "shorts.json"
 LANDING = ("Inputs", "Edited")
 MAX_PER_DAY, MAX_PER_WEEK = 10, 70
 ACCOUNT_STAGGER_MIN = 4
+SAME_ACCOUNT_GAP_MIN = 60       # between two posts on one account, unless the brand's own posting times are closer
 _MOOV_LIMIT = 64 * 1024 * 1024
 
 
@@ -316,6 +320,12 @@ class Bookings(object):
         self.seen_posts = set()
         self.outside = []                       # posts on the service's calendar the Factory did not book
         self.found_outside = set()              # the part of `done` that is known only from there
+        self.minutes = defaultdict(set)         # (identity, platform, day) -> minutes of the day that are taken
+
+    def takes(self, identity, platform, local):
+        """`local` is "YYYY-MM-DD HH:MM" on the brand's clock. Whatever holds it, nothing else is planned there."""
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", local or ""):
+            self.minutes[(identity, platform, local[:10])].add(int(local[11:13]) * 60 + int(local[14:]))
 
     def add(self, clip_id, identity, platform, lane, day, occupies=True, post_id=None):
         if post_id is not None:
@@ -353,13 +363,7 @@ class Bookings(object):
 
 
 def _local_day(iso, tz):
-    try:
-        when = datetime.fromisoformat((iso or "").replace("Z", "+00:00"))
-    except ValueError:
-        return ""
-    if when.tzinfo is None:
-        return when.strftime("%Y-%m-%d")
-    return when.astimezone(ZoneInfo(tz)).strftime("%Y-%m-%d")
+    return PAST._local(iso, tz)[:10]
 
 
 def _lane_of(post_id):
@@ -385,19 +389,26 @@ def existing_bookings(brand, data, provider=None, words_index=None, today=None):
     book, dropped, notes = Bookings(), [], []
     batches = {}
 
-    def post_status(batch_name, post_id):
+    def batch_post(batch_name, post_id):
         if batch_name not in batches:
             path = brand.path("Output", "batches", batch_name)
             try:
-                batches[batch_name] = {p.id: p.status for p in P.load_batch(path, brand.id)[0]}
+                batches[batch_name] = {p.id: p for p in P.load_batch(path, brand.id)[0]}
             except (OSError, ValueError):
                 batches[batch_name] = None
         found = batches[batch_name]
         return None if found is None else found.get(post_id)
 
+    for path, p in SEND.all_posts(brand):                # sent or not: a test wave and a plain post hold theirs too
+        b = (data.get("bookings") or {}).get(p.id)
+        its_own = b if isinstance(b, dict) and b.get("batch") == os.path.basename(path) else {}
+        if holds_its_day(its_own, p.status):             # a short that was taken back leaves its minute with its day
+            book.takes(p.identity, p.platform, PAST._local(p.scheduled_time_iso, brand.timezone))
     operations = Ledger(brand).all()
     for op in operations.values():
         lane = _lane_of(op.get("post_id"))
+        if op.get("state") in ACTIVE:
+            book.takes(op.get("identity"), op.get("platform"), PAST._local(op.get("scheduled_time_iso"), brand.timezone))
         if lane and op.get("state") in ACTIVE:
             book.add(_hash_of(op["post_id"]), op["identity"], op["platform"], lane,
                      _local_day(op.get("scheduled_time_iso"), brand.timezone), post_id=op["post_id"])
@@ -406,13 +417,13 @@ def existing_bookings(brand, data, provider=None, words_index=None, today=None):
             raise S.StateError("The record of which shorts are booked has an entry that cannot be understood "
                                "(%s). Nothing was planned, so nothing gets booked twice. Ask your AI assistant to repair it."
                                % post_id)
-        status = post_status(b.get("batch") or "", post_id)
-        if status is None:
+        post = batch_post(b.get("batch") or "", post_id)
+        if post is None:
             if post_id not in book.seen_posts:
                 dropped.append(post_id)                  # its batch is gone and it was never sent: free the day
             continue
         book.add(b["clip"], b["identity"], b["platform"], b["lane"], b["day"],
-                 occupies=holds_its_day(b, status), post_id=post_id)
+                 occupies=holds_its_day(b, post.status), post_id=post_id)
 
     if provider is not None and words_index:
         today = today or datetime.now(ZoneInfo(brand.timezone)).date()
@@ -420,7 +431,10 @@ def existing_bookings(brand, data, provider=None, words_index=None, today=None):
         notes.extend("The scheduling service's calendar could not be read, so this plan only knows what this computer "
                      "has booked. %s" % why for why in problems)
         for e in book.outside:
+            if e.get("refused"):
+                continue
             identity, platform = e["identity"], e["platform"]
+            book.takes(identity, platform, e["when"])
             found = words_index.get((platform, SEND.text_sha(untagged(e["text"]))))
             if found:
                 lane, clip_id = found
@@ -473,25 +487,79 @@ def video_accounts(brand):
     return accounts, left_out
 
 
-def _slot(brand, day, account_index, nth_that_day):
-    windows = sorted(int(w[:2]) * 60 + int(w[3:]) for w in brand.posting_windows)
-    minute = windows[(account_index + nth_that_day) % len(windows)] + (account_index % 12) * ACCOUNT_STAGGER_MIN
-    minute = min(minute, 23 * 60 + 59)
-    local = datetime.strptime(day, "%Y-%m-%d").replace(hour=minute // 60, minute=minute % 60,
-                                                       tzinfo=ZoneInfo(brand.timezone))
-    return (local.strftime("%Y-%m-%d %H:%M"), local.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+def at_minute(brand, day, minute):
+    """(local "YYYY-MM-DD HH:MM", UTC iso) for a minute of that day. On the night the clocks go forward an hour
+    does not exist: the time after it is used, and it is the one that is shown."""
+    utc = datetime.strptime(day, "%Y-%m-%d").replace(hour=minute // 60, minute=minute % 60,
+                                                     tzinfo=ZoneInfo(brand.timezone)).astimezone(timezone.utc)
+    return utc.astimezone(ZoneInfo(brand.timezone)).strftime("%Y-%m-%d %H:%M"), utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _slot(brand, day, account_index, nth_that_day, taken=()):
+    """`at_minute` for the next free posting time of that day, or None when there is none. `taken` holds the
+    minutes this account already uses that day."""
+    windows = sorted({int(w[:2]) * 60 + int(w[3:]) for w in brand.posting_windows})
+    apart = min([SAME_ACCOUNT_GAP_MIN] + [b - a for a, b in zip(windows, windows[1:])])
+    first = [min(windows[(account_index + nth_that_day + k) % len(windows)] + (account_index % 12) * ACCOUNT_STAGGER_MIN,
+                 23 * 60 + 59) for k in range(len(windows))]
+    later = [m + way * hours * 60 for way in (1, -1) for hours in range(1, 24) for m in first]
+    return first_free_minute(brand, day, first + later, taken, apart)
+
+
+def first_free_minute(brand, day, minutes, taken, apart):
+    """`at_minute` for the first of these minutes that is at least `apart` from everything in `taken`, else the first
+    that is not the very same minute, else None. Compared as the clock really shows them that day."""
+    for gap in (apart, 1):
+        for minute in minutes:
+            if 0 <= minute < 24 * 60:
+                local, iso = at_minute(brand, day, minute)
+                if all(abs(minute_of(local) - t) >= gap for t in taken):
+                    return local, iso
+    return None
+
+
+def minute_of(local):
+    return int(local[11:13]) * 60 + int(local[14:16])
+
+
+def follow_batch(brand, batch):
+    """The posts of this batch were given other times: the shorts plan keeps the day each one really has."""
+    store = state_file(brand)
+    try:
+        days = {p.id: p.scheduled_time_local[:10] for p in P.load_batch(brand.path("Output", "batches", batch), brand.id)[0]
+                if p.scheduled_time_local}
+    except (OSError, ValueError):
+        return
+    stale = {i: days[i] for i, b in store.read()["bookings"].items() if b.get("batch") == batch and days.get(i, b.get("day")) != b.get("day")}
+    if stale:
+        with store.edit() as data:
+            for i, day in stale.items():
+                if i in data["bookings"]:
+                    data["bookings"][i]["day"] = day
+
+
+def _brought_in(brand, source, rel):
+    """(where a copy of this outside video goes, relative to the brand; is the very same video there already)."""
+    parts = LANDING + tuple(p for p in rel.split("/") if p not in ("", ".", ".."))
+    dest = brand.path(*parts)
+    here = os.path.isfile(dest)
+    try:
+        same = here and os.path.getsize(dest) == os.path.getsize(source) and P.file_sha256(dest) == P.file_sha256(source)
+    except OSError:
+        raise ShortsError("the video, or the copy that was brought in earlier, could not be read")
+    if here and not same:
+        raise ShortsError("a different video with the same name was brought in earlier. Rename the new one.")
+    return "/".join(parts), here
 
 
 def bring_in(brand, source, rel):
     """Copy one outside video into the brand's folder and return its path relative to the brand.
     The copy is written beside its final name and swapped in, so a half-copied video can never
-    be posted. An existing copy of the same size is reused; a different one is never overwritten."""
-    parts = [p for p in rel.split("/") if p not in ("", ".", "..")]
-    dest = brand.path(*(LANDING + tuple(parts)))
-    if os.path.isfile(dest):
-        if os.path.getsize(dest) == os.path.getsize(source):
-            return "/".join(LANDING + tuple(parts))
-        raise ShortsError("a different video with the same name was brought in earlier. Rename the new one.")
+    be posted. An existing copy of the very same video is reused; a different one is never overwritten."""
+    landing, here = _brought_in(brand, source, rel)
+    if here:
+        return landing
+    dest = brand.path(*landing.split("/"))
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=os.path.dirname(dest))
     os.close(fd)
@@ -505,7 +573,7 @@ def bring_in(brand, source, rel):
             pass
         raise ShortsError("it could not be copied into the brand's folder (is the drive running, and is there "
                           "room on this computer?)")
-    return "/".join(LANDING + tuple(parts))
+    return landing
 
 
 def media_path_for(brand, found, file_entry, copy):
@@ -514,7 +582,19 @@ def media_path_for(brand, found, file_entry, copy):
         return os.path.relpath(full, os.path.realpath(brand.home)).replace(os.sep, "/")
     if copy:
         return bring_in(brand, file_entry["path"], file_entry["rel"])
-    return "/".join(LANDING + tuple(p for p in file_entry["rel"].split("/") if p not in ("", ".", "..")))
+    return _brought_in(brand, file_entry["path"], file_entry["rel"])[0]
+
+
+def save_new_batch(brand, prefix, posts, meta):
+    """Write these posts as a batch file of their own, never over another. Returns its path."""
+    stem, n = "%s-%s" % (prefix, datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")), 1
+    os.makedirs(brand.path("Output", "batches"), exist_ok=True)
+    while True:
+        path = brand.path("Output", "batches", stem + ("-%d" % n if n > 1 else "") + ".json")
+        with batch_lock(path):
+            if not os.path.exists(path):
+                return P.save_batch(posts, path, meta)
+        n += 1
 
 
 def loop_is_on(brand):
@@ -549,7 +629,10 @@ def plan_shorts(brand, provider=None, days=14, start=None, per_day=None, save=Fa
               "no_account": not accounts}
     if not accounts:
         result["notes"].insert(0, "%s has no connected video account yet. One short a day is booked through Metricool, "
-                               "which costs money. %s Once the accounts are linked, plan again."
+                               "which costs money. %s Once the accounts are linked, plan again.\n"
+                               "  Or post them by hand, which costs nothing: each finished video can go into a "
+                               "ready-to-post folder once you have said yes to it.\n"
+                               "  For your AI: the post skill, \"A finished video, posted by hand\", has the steps."
                                % (brand.name, services.cost_line(services.by_id("metricool"))))
         return result
 
@@ -580,6 +663,10 @@ def plan_shorts(brand, provider=None, days=14, start=None, per_day=None, save=Fa
                 words_index.setdefault((platform, SEND.text_sha(untagged(text))), (lane, clip_hash(clip["key"])))
 
     store = state_file(brand)
+
+    def look_at(clip, why):
+        if {"clip": clip, "why": why} not in result["needs_a_look"]:           # once, not once for each account
+            result["needs_a_look"].append({"clip": clip, "why": why})
 
     def work(data):
         book, dropped, notes = existing_bookings(brand, data, provider, words_index, today)
@@ -619,21 +706,30 @@ def plan_shorts(brand, provider=None, days=14, start=None, per_day=None, save=Fa
                     result["held_for_later"] += 1
                     continue
                 post_id = "%s-%s-%s-%s" % (lane, cid, identity, platform)
-                repeat = past.check(post_id, identity, platform, text, videos=[f["rel"]],
-                                    digests=lambda f=f: [P.file_sha256(f["path"])])
+                try:
+                    repeat = past.check(post_id, identity, platform, text, videos=[f["rel"]],
+                                        digests=lambda f=f: [P.file_sha256(f["path"])])
+                except OSError:
+                    look_at(clip["key"], "the video could not be read")
+                    continue
                 for why, listed in ((repeat["held"], "already_out"), (repeat["looks_like"], "looks_like")):
                     if why:
                         result[listed].append({"id": post_id, "clip": clip["key"], "identity": identity,
                                                "platform": platform, "text": text, "why": why})
                 if repeat["held"]:
                     continue
+                slot = _slot(brand, day, accounts.index((identity, platform)), book.count[(identity, platform, lane, day)],
+                             book.minutes[(identity, platform, day)])
+                if slot is None:
+                    result["held_for_later"] += 1
+                    continue
                 try:
                     media = media_path_for(brand, found, f, copy=save)
                 except ShortsError as e:
-                    result["needs_a_look"].append({"clip": clip["key"], "why": str(e)})
+                    look_at(clip["key"], str(e))
                     continue
-                nth = book.count[(identity, platform, lane, day)]
-                local, iso = _slot(brand, day, accounts.index((identity, platform)), nth)
+                local, iso = slot
+                book.takes(identity, platform, local)
                 book.add(cid, identity, platform, lane, day, post_id=post_id)
                 posts.append(P.new_post(brand, id=post_id, identity=identity, platform=platform, text=text,
                                         media_paths=[media], topic_id=clip["key"],
@@ -656,14 +752,8 @@ def plan_shorts(brand, provider=None, days=14, start=None, per_day=None, save=Fa
                 {"id": p.id, "time": p.scheduled_time_local[-5:], "identity": p.identity, "platform": p.platform,
                  "clip": p.topic_id, "video": os.path.basename(p.media_paths[0]), "status": p.status})
         if save and posts:
-            name = "shorts-%s.json" % datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-            path = brand.path("Output", "batches", name)
-            n = 1
-            while os.path.exists(path):
-                n += 1
-                path = brand.path("Output", "batches", name[:-5] + "-%d.json" % n)
-            P.save_batch(posts, path, {"kind": "shorts", "made_by": "shorts planner",
-                                       "routing_rule_set": ROUTING_RULE_SET})
+            path = save_new_batch(brand, "shorts", posts, {"kind": "shorts", "made_by": "shorts planner",
+                                                           "routing_rule_set": ROUTING_RULE_SET})
             for post_id, b in new_bookings.items():
                 data["bookings"][post_id] = dict(b, batch=os.path.basename(path))
             result["saved"], result["batch"] = True, path

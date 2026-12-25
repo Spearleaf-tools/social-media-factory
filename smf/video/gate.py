@@ -23,7 +23,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from smf.studio.lint import Rules, claim_words, straight_quotes
+from smf.studio.lint import Rules, claim_words, makes_claim, says, straight_quotes
 from smf.video.common import VideoError, as_brand, norm_token
 
 PASS, HOLD, DROP = "PASS", "HOLD", "DROP"
@@ -156,16 +156,16 @@ def check(text, rules):
     if not isinstance(rules, GateRules):
         raise TypeError("check() needs the brand's GateRules (GateRules.for_brand(brand)); there is no default brand")
     text = straight_quotes(text or "")            # the brand's own lines and names are kept with straight quotes too
-    found = []
-    for term in rules.drop_terms:
-        if _term_pattern(term).search(text):
+    found, low = [], " ".join(text.lower().split())
+    for term in rules.drop_terms:                 # "we never promise X" does not promise it
+        if makes_claim(term, low):
             found.append((DROP, "'%s' is on %s's never-publish list" % (term, rules.brand_name)))
     for status, why, pattern in rules._patterns:
         m = pattern.search(text)
         if m:
             found.append((status, "%s: '%s'" % (why, m.group(0).strip())))
     for term in rules.hold_terms:
-        if _term_pattern(term).search(text):
+        if says(term, low):
             found.append((HOLD, "'%s' needs %s's disclaimer and a sign-off" % (term, rules.brand_name)))
     for pattern, canonical in rules._never:
         if pattern.search(text):

@@ -63,6 +63,8 @@ WHAT THE PAGE IS GIVEN
     pictures  an image from the brand's own photos folder, named from the brand's folder with
               "brand:" in front:   <img src="brand:Brand/brand-kit/photos/loaf.jpg">
               or in the styling:   background-image:url(brand:Brand/brand-kit/photos/loaf.jpg)
+              A name with a space, quote or bracket in it is written with %20 and so on, exactly
+              as `visuals --images` prints it.
               The brand's own photos, stock photos filed there and generated images all work
               (see library.py). The report lists which pictures each drawing used.
     fitting   optional. Text marked data-fit="name" inside a box marked data-fitbox="name" is

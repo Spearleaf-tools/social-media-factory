@@ -197,5 +197,5 @@ around a safety check. If a posting record, a brand file or a batch is reported 
 tell them plainly. Never delete or overwrite it to make an error go away.
 
 If the person says something isn't working, or normal troubleshooting doesn't fix it, read `HELP.md` and
-follow its steps, including the report for Joe at the end. Never put secrets or environment-variable
+follow its steps, including the report at the end. Never put secrets or environment-variable
 values in that report.

@@ -99,6 +99,7 @@ CSS = """
   padding:17px 34px;border-radius:9999px;box-shadow:0 18px 34px -14px rgba(0,0,0,.45);white-space:nowrap;
   max-width:calc(var(--w) - 120px);overflow:hidden;}
 .footbar .wm{color:var(--bar-fg);} .footbar .handle{color:var(--bar-muted);}
+.footbar.stacked{align-items:center;gap:0;padding:12px 34px;border-radius:32px;} .footbar.stacked .sep{display:none;}
 .footbar .sep{width:1px;height:24px;background:var(--bar-muted);opacity:.5;flex:0 0 auto;}
 """
 
@@ -173,7 +174,7 @@ def _stat(kit, s, size, warnings):
     return ground, pal, inner
 
 
-def _compare(kit, s, size, warnings):
+def _compare(kit, s, size, warnings, line=None):
     """Two columns laid out as ONE grid: a row on the left is always as tall as the row beside
     it, so the pairs read across. Each cell is its own box for fitting, and texts of the same
     kind share a group so the two columns finish at the same sizes."""
@@ -201,9 +202,10 @@ def _compare(kit, s, size, warnings):
                                   % (L.ICONS[icon], L.esc(side["items"][i])), item_px, 17, "item", group="cmp-row")))
 
     # The brand stamp floats over both columns, so it carries its own colours.
-    handle = ('<span class="sep"></span>' + L.fit("footer line", L.esc(kit.handle), L.px(16, size), 12, "handle", "span")
-              if kit.handle else "")
-    footbar = ('<div class="footbar" data-fitbox="footer" style="--bar-bg:%s;--bar-fg:%s;--bar-muted:%s;'
+    line = kit.handle if line is None else line
+    handle = ('<span class="sep"></span>' + L.fit("footer line", L.esc(line), L.px(16, size), 12, "handle", "span")
+              if line else "")
+    footbar = ('<div class="footbar" data-fitbox="footer" data-stack style="--bar-bg:%s;--bar-fg:%s;--bar-muted:%s;'
                '--bar-line:%s;">%s%s</div>'
                % (was_pal["panel"], was_pal["head"], was_pal["muted"], was_pal["rule"],
                   L.fit("wordmark", '<i class="chip"></i>' + L.esc(kit.wordmark), L.px(27, size), 15, "wm", "span"),
@@ -216,7 +218,7 @@ def _compare(kit, s, size, warnings):
     return "compare", now_pal, inner
 
 
-BUILDERS = {"steps": _steps, "checklist": _checklist, "stat": _stat, "compare": _compare}
+BUILDERS = {"steps": _steps, "checklist": _checklist, "stat": _stat}
 
 
 def build(kit, spec, size):
@@ -231,6 +233,8 @@ def build(kit, spec, size):
         if kind in ("cover", "point", "cta"):
             base, floor = {"cover": (112, 46), "point": (88, 40), "cta": (88, 40)}[kind]
             ground, pal, inner = _statement(kit, s, size, warnings, kind, base, floor)
+        elif kind == "compare":
+            ground, pal, inner = _compare(kit, s, size, warnings, spec.get("footer_line"))
         else:
             ground, pal, inner = BUILDERS[kind](kit, s, size, warnings)
         if kind == "compare":

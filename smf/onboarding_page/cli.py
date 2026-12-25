@@ -7,6 +7,8 @@
                          classic the first page (eight questions), both at an address of their own
     onboard-page --resume [--port N] [--no-browser]
                          open the page again where they left off, when it stopped before they finished a new brand
+    onboard-page --setups    every setup that is not a brand yet, with its mark: the person can have several
+    onboard-page --setup MARK    open that one and carry on in it. With --brand-answers, build from that one
     onboard-page --wait  wait until the person clicks Finish. Prints "complete" and the answers file,
                          or "still answering" after about 9 minutes: then simply run it again
     onboard-page --status    in progress / complete / finished / stopped, never the answers
@@ -26,6 +28,7 @@ import argparse
 import os
 import json
 
+from smf import brands
 from smf.onboarding_page import session as S
 
 STILL_ANSWERING = 3
@@ -41,6 +44,7 @@ def _parser():
     act.add_argument("--wait", action="store_true", help="wait until the person finishes the page")
     act.add_argument("--status", action="store_true", help="where the onboarding page is up to")
     act.add_argument("--resume", action="store_true", help="open the latest unfinished page again, where they left off")
+    act.add_argument("--setups", action="store_true", help="every setup that is not a brand yet")
     act.add_argument("--result", metavar="FILE", help="hand the page the built brand's result")
     act.add_argument("--stop", action="store_true", help="close the onboarding page")
     act.add_argument("--brand-answers", metavar="FILE", help="write the confirmed answers as brand answers")
@@ -55,9 +59,12 @@ def _parser():
     p.add_argument("--answers-file", metavar="FILE", help="with --brand-answers or --keep-answers: the chat's own answers file, not the page's")
     p.add_argument("--demo", action="store_true", help="open the page with the made-up bakery and its book, to try every screen")
     p.add_argument("--brand", metavar="ID", help="update this existing brand instead of making a new one")
+    p.add_argument("--setup", metavar="MARK", help="which setup, from --setups: open it, or with --brand-answers build from it")
+    p.add_argument("--from-app", action="store_true", help=argparse.SUPPRESS)      # Mission Control started it: no AI is waiting
     p.add_argument("--layout", choices=sorted(S.LAYOUTS) + ["classic"], default=DEFAULT_LAYOUT,
                    help="the page design: steps (B, one question at a time, the default), one-page (A) or classic (the first page, eight questions)")
-    p.add_argument("--port", type=int, help="the port to try first")
+    p.add_argument("--port", type=int, help="the port to try first for the page's own program. The address to open stays "
+                                              "Mission Control's; only --layout one-page and classic open on this port")
     p.add_argument("--no-browser", action="store_true", help="do not open the browser")
     p.add_argument("--timeout", type=int, default=S.WAIT_LIMIT, help=argparse.SUPPRESS)
     return p
@@ -80,12 +87,14 @@ def cli_onboard_page(args):
             return _wait(a.timeout)
         if a.status:
             return _status()
+        if a.setups:
+            return _setups()
         if a.result:
             S.set_result(_read_file(a.result, "The result file"))
             print("finished: the page is showing the result.")
             return 0
         if a.brand_answers:
-            return _brand_answers(a.brand_answers, a.answers_file)
+            return _brand_answers(a.brand_answers, a.answers_file, a.setup, a.brand)
         if a.summary:
             return _summary(a.summary)
         if a.keep_answers:
@@ -95,7 +104,6 @@ def cli_onboard_page(args):
                 raise S.SessionError("Say which brand: add --brand <id>.")
             return _dont_use(a.dont_use, a.brand, a.settled) if a.dont_use else _proof_added(a.brand, *a.proof_added)
         if a.material is not None:
-            from smf import brands
             print(S.material_dir(brands.load(a.material) if a.material else None))
             return 0
         if a.stop:
@@ -109,24 +117,43 @@ def cli_onboard_page(args):
                 raise S.SessionError("--resume opens the last page as it was, so use it on its own.")
             from smf.onboarding_page import server
             return server.serve(port=a.port, open_browser=not a.no_browser, resume=True)
+        if a.setup:
+            if a.draft or a.demo or a.brand:
+                raise S.SessionError("--setup opens that setup as it was, so use it on its own.")
+            from smf.onboarding_page import server
+            return server.serve(port=a.port, open_browser=not a.no_browser, layout=S.APP_LAYOUT, setup=a.setup, from_app=a.from_app)
         if a.demo and not a.draft:                  # a made-up bakery with a book: "What we found", quotes, the order
             a.draft = os.path.join(os.path.dirname(os.path.abspath(__file__)), "demo_draft.json")
         draft = _read_file(a.draft, "The website draft") if a.draft else None
         if a.brand:
-            from smf import brands
             brands.load(a.brand)                       # an unknown brand is refused before anything opens
         from smf.onboarding_page import server
         layout = None if a.layout == "classic" else a.layout
-        return server.serve(draft=draft, brand=a.brand, port=a.port, open_browser=not a.no_browser, layout=layout)
-    except S.SessionError as e:
+        return server.serve(draft=draft, brand=a.brand, port=a.port, open_browser=not a.no_browser, layout=layout, from_app=a.from_app)
+    except (S.SessionError, brands.BrandError) as e:
         print(str(e))
         return 1
 
 
+def _setups():
+    found = S.setups()
+    for s in found:
+        print("%s  %s: %s" % (s["mark"], ("changes to " if s["brand"] else "") + (s["name"] or "no name yet"),
+                             {"answering": "not finished yet", "ready": "finished, ready to build", "building": "being built"}[s["state"]]))
+    if not found:
+        print("No setup is waiting: every one that was started is a brand.")
+    return 0
+
+
 def _wait(limit):
     state, session = S.wait(limit=limit)
+    if state == "another setup":
+        print("another setup: they opened a different one, so this one may be for another brand. The earlier one is kept. See "
+              "`factory.py onboard-page --setups`, then run --wait again.")
+        return STILL_ANSWERING
     if state == "complete":
         print("complete")
+        print("Setup: %s, for %s" % (S.setup_mark(session["intake"]), S.setup_name(S.load_intake(session)) or "a brand with no name yet"))
         print("Answers file: %s" % session["intake"])
         left = S.placeholders(S.load_intake(session))
         if left:
@@ -157,6 +184,7 @@ def _status():
     if st.get("address") and st["state"] != "stopped":
         print("Page: %s" % st["address"])
     print("Answers file: %s" % st.get("answers_file"))
+    print("Setup: %s" % S.setup_mark(st.get("answers_file")))
     if st.get("still_open"):
         print("Not confirmed yet: %s" % ", ".join(st["still_open"]))
     if st.get("microphone"):
@@ -183,11 +211,18 @@ def _chat_answers(path):
     return intake
 
 
-def _brand_answers(out_path, answers_file=None):
-    import os
+def _brand_answers(out_path, answers_file=None, setup=None, brand_id=None):
     from smf.onboarding_page import to_brand
     if answers_file:                                # the chat route: the same answers, the same rules, the same build
         intake = _chat_answers(answers_file)
+        theirs = intake.get("brand") or intake.get("kept_as")
+        if brand_id and theirs and theirs != brand_id:
+            raise S.SessionError("Those answers belong to %s, not %s, so nothing was built." % (theirs, brand_id))
+        if (brand_id or intake.get("brand")) and "opened_fingerprint" not in intake:      # only what was just asked
+            intake = S.onto_kept(brands.load(brand_id or intake["brand"]), intake)
+            S.write_json(answers_file, intake)
+    elif setup:
+        intake = S.find_setup(setup, built=True)[1]        # a second try after it was kept is fine
     else:
         session = S.load_session()
         if session is None:
@@ -200,13 +235,13 @@ def _brand_answers(out_path, answers_file=None):
         raise S.SessionError("The answers file is not in the shape the page writes: " + "; ".join(problems[:5]))
     current = None
     if intake.get("brand"):                         # an update session: lists merge with the brand's own ids
-        from smf import brands
         try:
             brand = brands.load(intake["brand"], allow_invalid=True)
             current = brand.data
         except brands.BrandError:
             brand = current = None
         if brand is not None:
+            S.apply_dont_use(intake, brand)         # marked since this setup was opened
             pend = [k for k, w in (S.read_json(S.brand_answers_path(brand)).get("withdrawals") or {}).items()
                     if w.get("status") == "pending"] if os.path.exists(S.brand_answers_path(brand)) else []
             if pend:
@@ -217,20 +252,26 @@ def _brand_answers(out_path, answers_file=None):
                                  "Open the page again (onboard-page --brand %s): it shows the brand's newer values to "
                                  "check, and keeps the person's answers beside them." % intake["brand"])
     name, answers, notes, voice_md = to_brand.build(intake, current=current)
+    if current:                                     # only what is new: never an old answer over a newer setting
+        for before in (intake.get("opened_answers") or {}, to_brand.said_yes(S.answers_from_brand(brand))):
+            answers = to_brand.only_new(answers, to_brand.build(dict(intake, answers=before), current=current)[1], current)
     if not answers_file and not intake.get("brand") and intake.get("browser_timezone"):
         answers["browser_timezone"] = intake["browser_timezone"]    # brands.create checks it again, and may not need it
     S.write_json(out_path, answers)
     print("Brand answers: %s" % out_path)
     print("Name: %s" % (name or "(not confirmed: ask for it in the chat)"))
+    voice_path = os.path.splitext(out_path)[0] + "-voice-samples.md"
+    if not voice_md and os.path.exists(voice_path):
+        os.remove(voice_path)                       # an earlier brand's own words: never this one's
     if voice_md:
-        voice_path = os.path.splitext(out_path)[0] + "-voice-samples.md"
         with open(voice_path, "w", encoding="utf-8") as f:
             f.write(voice_md)
         print("Voice samples, word for word (use as Brand/voice-samples.md): %s" % voice_path)
+        if intake.get("samples_removed"):
+            print("Taken out on the page, so no longer in that file: %d sample(s)." % len(intake["samples_removed"]))
     proof = to_brand.proof_items(intake)
     made = intake.get("brand") or intake.get("kept_as")    # a new brand's session, retried after it was kept
     if proof and made:
-        from smf import brands
         try:
             done = S.recorded_proof_ids(brands.load(made, allow_invalid=True))
         except brands.BrandError:
@@ -253,16 +294,15 @@ def _brand_answers(out_path, answers_file=None):
 
 
 def _keep_answers(brand_id, answers_file=None):
-    from smf import brands
     if answers_file:
         intake = _chat_answers(answers_file)
+        if not S.setup_mark(answers_file):          # the chat's own file: its material is in the folder --material gave
+            intake.setdefault("material_folder", S.free_folder())
         path, moved = S.keep_answers(brands.load(brand_id), intake, save=lambda x: S.write_json(answers_file, x))
     else:
-        session = S.load_session()
-        if session is None:
-            raise S.SessionError("No onboarding page has been started here.")
-        intake = S.load_intake(session)
-        path, moved = S.keep_answers(brands.load(brand_id), intake, save=lambda x: S.write_json(session["intake"], x))
+        brand = brands.load(brand_id)
+        at, intake = S.setup_of(brand)
+        path, moved = S.keep_answers(brand, intake, save=lambda x: S.write_json(at, x))
     print("Answers kept for adding more later: %s" % path)
     if moved:
         print("Material moved into the brand: %d file%s (Inputs/Material)" % (moved, "" if moved == 1 else "s"))
@@ -270,7 +310,6 @@ def _keep_answers(brand_id, answers_file=None):
 
 
 def _summary(brand_id):
-    from smf import brands
     from smf.onboarding_page import summary
     left = []
     try:
@@ -342,7 +381,6 @@ def _dont_use(src, brand_id, settled=False):
     stays "pending" until the brand is checked clean and anything left to the chat is settled (`--settled`)."""
     import glob
     import os
-    from smf import brands
     brand = brands.load(brand_id)
     path = S.brand_answers_path(brand)
     if not os.path.exists(path):
@@ -377,6 +415,9 @@ def _dont_use(src, brand_id, settled=False):
     S.write_json(path, kept)                        # the whole plan is safe first ...
     if live is not None:
         S.write_json(session["intake"], live)       # ... then the open page is cleaned
+    for at, other in S._unbuilt():                  # setups of this brand that wait, not on the page now
+        if other.get("brand") == brand.id and not (live is not None and at == session["intake"]) and S.apply_dont_use(other, brand):
+            S.write_json(at, other)
     S.write_json(brand.path("_state", "inventory.json"), inv)
     problems = []
     if plan.get("removals"):
@@ -443,7 +484,6 @@ def _dont_use(src, brand_id, settled=False):
 
 
 def _proof_added(brand_id, intake_id, proof_id):
-    from smf import brands
     brand = brands.load(brand_id)
     path = S.brand_answers_path(brand)
     prov = {}

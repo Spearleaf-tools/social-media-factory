@@ -22,6 +22,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 
 from smf import bootstrap, brands, keys, services, status, verify_keys
 from smf.board_all import mission
+from smf.board_all import path as PA
 from smf.board_all.appicon import HOST
 from smf.studio.review.store import Refusal
 
@@ -95,7 +96,7 @@ def _service(s, state, unreached):
             "cost": services.cost_line(s), "checked": "" if stale else services.checked_words(s), "prices": s["source"],
             "get": s["signup"], "find": next((x[len(FIND):] for x in s["steps"] if x.startswith(FIND)), ""),
             "lines": [{"name": k, "what": (s.get("key_words") or {}).get(k, "the key")} for k in s["keys"]],
-            "say": "Help me set up %s" % s["name"].split(" (")[0]}
+            "say": "Help me set up %s. Tell me what it does and what it costs first, then take me through it one step at a time." % s["name"].split(" (")[0]}
 
 
 def _own_brands():
@@ -117,7 +118,7 @@ def view(unreached=()):
     keys.load(force=True)
     state = bootstrap.load_state()
     return {"services": [_service(s, state, unreached) for s in services.load()["services"]], "problems": keys.problems(),
-            "can_check": CHECKED, "brands": _own_brands()}
+            "can_check": CHECKED, "brands": _own_brands(), "asks": {k: PA.ASKS[k] for k in ("setup", "add_brand")}}
 
 
 def check():

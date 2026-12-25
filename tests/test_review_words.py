@@ -18,7 +18,7 @@ NODE = shutil.which("node")
 
 @unittest.skipUnless(NODE, "Node runs the page's script")
 class PageCase(ReviewCase):
-    def page(self, posts, approve=(), steps=(), hash="", **changes):
+    def page(self, posts, approve=(), steps=(), hash="", unseen=(), **changes):
         """The page for these posts, after a yes to `approve`. `changes` alters a post as the page receives it. What is on
         the page at the end, with every look on the way in `looks`."""
         store = S.BatchStore(self.brand, [self.batch(posts)])
@@ -29,7 +29,8 @@ class PageCase(ReviewCase):
         for p in info["posts"]:
             p.update(changes.get(p["id"], {}))
         ran = subprocess.run([NODE, str(ROOT / "tests" / "review_page.js")], input=json.dumps(
-                                 {"page": str(PAGE), "info": info, "steps": list(steps), "hash": hash}),
+                                 {"page": str(PAGE), "info": info, "steps": list(steps), "hash": hash,
+                                  "unseen": list(unseen)}),
                              capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(ran.returncode, 0, ran.stderr)
         out = json.loads(ran.stdout)
@@ -163,6 +164,152 @@ class TestWhatPassedIsNamed(PageCase):
         self.assertIn("Passed the wording and length checks", feed)
         self.assertNotIn("Passed every check", feed)
         self.assertIn("Passed every check", self.page([self.post("a")], a={"lint_warnings": []})["feed"])
+
+
+TYPED = "MY LONG NEW VERSION"
+FIRST = "Save or cancel what you are writing first."
+
+
+class TestOnePressOneThing(PageCase):
+    def many(self, steps, **kw):
+        return self.page([self.post(p) for p in "abcd"], steps=[{"on": "a"}] + steps, **kw)
+
+    def test_a_held_key_approves_one_post_and_a_second_press_the_next(self):
+        for sly in (False, True):                            # some keyboards send a held key as new presses
+            with self.subTest(sly=sly):
+                page = self.many([{"key": "a", "times": 9, "sly": sly}, {"key": "a"}])
+                self.assertEqual([look["status"]["a"] + look["status"]["b"] + look["status"]["c"] for look in page["looks"][2:]],
+                                 ["approvedlint_passlint_pass", "approvedapprovedlint_pass"])
+
+    def test_no_other_held_key_does_it_twice(self):
+        for key in "uexrf ":
+            with self.subTest(key):
+                once, held = (self.many([{"key": "a"}, {"on": "a"}, {"key": key, "times": n}]) for n in (1, 7))
+                self.assertEqual((held["sent"], held["boxes"], held["cards"]), (once["sent"], once["boxes"], once["cards"]))
+
+    def test_a_double_click_approves_once_and_says_so(self):
+        for detail in (0, 1):                                # 1: two quick clicks that did not count as a double click
+            with self.subTest(detail=detail):
+                page = self.many([{"press": ["b", "approve"], "times": 2, "detail": detail}])
+                self.assertEqual([what for _id, what, _body in page["sent"] if what != "seen"], ["approve"])
+                self.assertNotIn("Nothing you did was saved", page["feed"])
+                self.assertEqual(page["said"], ["Approved. Press U to undo."])
+
+    def test_the_second_click_of_a_double_click_presses_nothing_that_moved_under_it(self):
+        page = self.many([{"press": ["b", "approve"]}, {"press": ["b", "edit"], "detail": 2}])
+        self.assertEqual((page["status"]["b"], page["boxes"]["b"]), ("approved", {}))
+
+
+class TestTypingIsNeverThrownAway(PageCase):
+    def typing(self, *steps, posts=None, **kw):
+        """The page after one post is being changed and `steps` were done."""
+        open_ = [{"press": ["a", "edit"]}, {"type": ["a", "text", TYPED]}]
+        return self.page(posts or [self.post("a"), self.post("b")], steps=open_ + list(steps), **kw)
+
+    def test_nothing_that_draws_the_posts_again_loses_it(self):
+        for step in ({"press": ["b", "edit"]}, {"press": ["b", "remake"]}, {"press": ["b", "refuse"]}, {"press": ["all-open"]},
+                     {"filter": ["platform", "linkedin"]}, {"filter": ["state", "approved"]}):
+            with self.subTest(step):
+                page = self.typing(step)
+                self.assertEqual((page["boxes"]["a"].get("text"), page["said"]), (TYPED, [FIRST]))
+        page = self.typing({"on": "a"}, {"key": "e"})        # E on the post that is already open
+        self.assertEqual(page["boxes"]["a"]["text"], TYPED)
+        page = self.typing({"on": "a"}, {"key": "a"})        # and A does not approve the words it is about to replace
+        self.assertEqual((page["boxes"]["a"]["text"], page["status"]["a"]), (TYPED, "lint_pass"))
+
+    def test_an_editor_nobody_typed_in_stands_in_nobodys_way(self):
+        page = self.page([self.post("a"), self.post("b")], steps=[{"press": ["a", "edit"]}, {"press": ["b", "edit"]}])
+        self.assertEqual((page["boxes"]["a"], page["boxes"]["b"]["text"], page["said"]), ({}, self.post("b").text, []))
+        page = self.page([self.post("a"), self.post("b")], steps=[{"press": ["a", "edit"]}, {"filter": ["state", "approved"]}])
+        self.assertEqual(page["cards"], [])
+
+    def test_a_save_after_the_post_moved_on_keeps_the_typing_and_the_next_save_takes_it(self):
+        new = {"text": "New words.\r\nTwo lines.", "first_comment": "A newer comment."}
+        page = self.typing({"disk": {"a": new}}, {"press": ["a", "save"]}, {"press": ["a", "save"]})
+        refused, saved = page["looks"][-2:]
+        self.assertEqual(refused["boxes"]["a"], {"text": TYPED, "first_comment": "A newer comment."})
+        self.assertIn("Not saved yet", refused["feed"])
+        self.assertIn("It now says: New words.", refused["feed"])
+        self.assertNotIn("Nothing you did was saved", refused["feed"])
+        self.assertEqual(saved["boxes"]["a"], {})
+        last = [body for _id, what, body in page["sent"] if what == "edit"]
+        self.assertEqual([(b["text"], b["rev"]) for b in last], [(TYPED, 0), (TYPED, 1)])
+        self.assertEqual(last[1]["first_comment"], "A newer comment.")
+
+    def test_a_thread_that_grew_meanwhile_loses_no_part(self):
+        page = self.typing({"disk": {"a": {"thread": ["Two.", "Three."]}}}, {"press": ["a", "save"]}, {"press": ["a", "save"]},
+                           posts=[self.post("a", platform="twitter", thread=["Two."])])
+        self.assertEqual(page["sent"][-1][2]["thread"], ["Two.", "Three."])
+
+    def test_a_note_stays_until_it_is_saved(self):
+        write = [{"press": ["a", "remake"]}, {"type": ["a", "remake-note", "shorter please"]}]
+        page = self.page([self.post("a"), self.post("b")], steps=write + [{"press": ["b", "edit"]}])
+        self.assertEqual((page["boxes"]["a"], page["said"]), ({"remake-note": "shorter please"}, [FIRST]))
+        page = self.page([self.post("a")], steps=write + [{"disk": {"a": {"text": "New."}}}, {"press": ["a", "remake-go"]},
+                                                          {"press": ["a", "latest"]}])
+        self.assertEqual(page["boxes"]["a"], {"remake-note": "shorter please"})
+        page = self.page([self.post("a")], steps=write + [{"press": ["a", "remake-go"]}])
+        self.assertEqual((page["boxes"]["a"], page["status"]["a"]), ({}, "regen_queued"))
+
+
+class TestAYesIsForWhatWasShown(PageCase):
+    def test_the_tick_goes_when_the_words_change(self):
+        page = self.page([self.post("a", sourcing="unverified")],
+                         steps=["tick", {"disk": {"a": {"text": "Other words."}}}, {"press": ["a", "approve"]}, {"on": "a"}, {"key": "a"},
+                                {"press": ["a", "latest"]}])
+        self.assertEqual([look["ticked"] for look in page["looks"]], [[], ["a"], ["a"], [], [], [], []])
+        self.assertIn("Other words.", page["feed"])
+        self.assertEqual((page["buttons"]["a"][0], page["status"]["a"]), ("Approve (greyed)", "lint_pass"))
+
+    def test_words_under_the_changed_notice_cannot_be_approved_unread(self):
+        page = self.page([self.post("a")], steps=[{"on": "a"}, {"disk": {"a": {"text": "Other words."}}}, {"key": "a"}, {"on": "a"},
+                                                  {"key": "a"}, {"press": ["a", "latest"]}, {"on": "a"}, {"key": "a"}])
+        self.assertEqual([look["status"]["a"] for look in page["looks"][-4:]], ["lint_pass"] * 3 + ["approved"])
+
+    def test_after_a_lost_connection_approve_is_for_the_words_on_the_page(self):
+        for name, box, words in (("remake", "remake-note", "shorter please"), ("edit", "text", TYPED)):
+            with self.subTest(name):
+                page = self.page([self.post("a"), self.post("b")],
+                                 steps=[{"press": ["a", name]}, {"type": ["a", box, words]}, {"down": True},
+                                        {"press": ["a", {"edit": "save"}.get(name, "remake-go")]},
+                                        {"disk": {"b": {"text": "We close Sunday."}, "a": {"status": "approved", "approval": "current"}}},
+                                        {"down": False}, {"press": ["b", "approve"]}])
+                back = page["looks"][-2]
+                self.assertIn("We close Sunday.", back["feed"])                 # shown before it can be approved
+                self.assertEqual(back["boxes"]["a"][box], words)                # and the typing is still there, though a moved on
+                self.assertEqual(page["status"]["b"], "approved")
+
+    def test_approve_all_never_takes_other_words_than_an_open_box_shows(self):
+        """While the question is open, another window puts post a back. Its editor or note was open and not typed in."""
+        back = {"text": "We are closed on Fridays.", "needs_acknowledgement": False, "seen": True}
+        for row in ("edit", "remake", "refuse"):
+            with self.subTest(row):
+                page = self.page([self.post("a", text="We are open on Fridays."), self.post("b")], a={"needs_acknowledgement": True},
+                                 steps=[{"press": ["a", row]}, {"press": ["all-open"]}, {"disk": {"a": back}}, {"press": ["all-go"]},
+                                        {"press": ["all-open"]}, {"press": ["all-go"]}])
+                self.assertNotIn("open on Fridays", page["feed"] + str(page["boxes"]))       # nowhere, once the posts were read again
+                self.assertIn("closed on Fridays", page["boxes"]["a"].get("text", page["feed"]))
+                first, second = [body["posts"] for _id, what, body in page["sent"] if what == "approve-all"]
+                self.assertEqual([i["id"] for i in first], ["b"])
+                self.assertIn(("a", 1), [(i["id"], i["rev"]) for i in second])               # the version on the page, and only that
+
+    def test_a_note_typed_before_the_posts_were_read_again_is_kept_under_the_new_words(self):
+        for row, box in (("remake", "remake-note"), ("refuse", "refuse-note")):
+            with self.subTest(row):
+                page = self.page([self.post("a", text="We are open on Fridays.")],
+                                 steps=[{"press": ["a", row]}, {"type": ["a", box, "wrong day"]}, {"down": True}, {"press": ["a", row + "-go"]},
+                                        {"disk": {"a": {"text": "We are closed on Fridays."}}}, {"down": False}])
+                self.assertEqual(page["boxes"]["a"], {box: "wrong day"})
+                self.assertIn("closed on Fridays", page["feed"])
+                self.assertNotIn("open on Fridays", page["feed"])
+
+    def test_approve_all_takes_exactly_the_posts_it_counted(self):
+        page = self.page([self.post("a"), self.post("b")], unseen=["b"],
+                         steps=[{"press": ["all-open"]}, {"look": "b"}, {"press": ["all-go"]}])
+        self.assertEqual(page["looks"][1]["go"], "Approve 1")
+        self.assertIn("b", page["seen"])                     # looked at while the question was open
+        body = next(body for _id, what, body in page["sent"] if what == "approve-all")
+        self.assertEqual([(i["id"], i["rev"], bool(i["content_sha"])) for i in body["posts"]], [("a", 0, True)])
 
 
 class TestTheCountsAgree(PageCase):

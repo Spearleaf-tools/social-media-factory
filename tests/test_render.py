@@ -32,7 +32,7 @@ sys.path.insert(0, str(ROOT))
 from smf import brands                                              # noqa: E402
 from smf.brands import BrandError, contrast                         # noqa: E402
 from smf.studio import render                                       # noqa: E402
-from smf.studio.render import carousel, engine, kit as K, raw       # noqa: E402
+from smf.studio.render import carousel, engine, kit as K, layout as L, library, raw       # noqa: E402
 from smf.studio.render.demo import demo_specs                       # noqa: E402
 from smf.studio.render.pdf import PdfError, images_to_pdf           # noqa: E402
 from smf.studio.render.spec import NO_KEY_FORMATS, SpecError, validate_spec   # noqa: E402
@@ -213,6 +213,9 @@ class TestTheBrandIsAlwaysExplicit(RenderCase):
         folder = render.default_out_dir(self.clinic, {"format": "stat", "name": "Knee Pain"})
         self.assertEqual(folder.parent, Path(self.clinic.path("Output", "visuals")))
         self.assertTrue(folder.name.endswith("-knee-pain"))
+        with mock.patch.object(render.time, "strftime", return_value="2030-01-01-090000"):
+            two = [render.default_out_dir(self.clinic, {"name": "set"}) for _ in range(2)]
+        self.assertEqual(len(set(two)), 2, "two sets started in the same second never share a folder")
 
     def test_one_brands_pages_carry_nothing_of_the_other(self):
         spec = self.carousel_spec()
@@ -364,6 +367,78 @@ class TestPagesAreSelfContained(RenderCase):
         slide = carousel.build(K.resolve(self.bakery), spec, (1080, 1350))[0]
         self.assertTrue(any("'sourdough'" in w for w in slide.warnings))
 
+    def test_a_highlight_never_lands_in_the_pages_own_code(self):
+        mark = '<span class="mark">%s</span>'
+        for text, accent, want in (
+                ("Don't wait 27 days", "27", "Don&#x27;t wait " + mark % "27" + " days"),
+                ("It's Saturday: 7 loaves", "7", "It&#x27;s Saturday: " + mark % "7" + " loaves"),
+                ("Your class starts", ["Your", "class"], mark % "Your" + " " + mark % "class" + " starts"),
+                ("Starting is an art", "art", "Starting is an " + mark % "art"),
+                ("Startling", "art", "St" + mark % "art" + "ling"),
+                ("R&D\nhere", ["R&D", "r"], mark % "R&amp;D" + "<br>he" + mark % "r" + "e")):
+            warnings = []
+            self.assertEqual(L.rich(text, accent, warnings), want)
+            self.assertEqual(warnings, [])
+
+    def test_the_footer_line_of_a_spec_is_on_every_slide_or_refused(self):
+        compare = {"kind": "compare", "left": {"title": "Old", "items": ["a", "b"]}, "right": {"title": "New", "items": ["c", "d"]}}
+        spec = self.carousel_spec(footer_line="only this once")
+        spec["slides"].insert(1, compare)
+        for slide in carousel.build(K.resolve(self.bakery), spec, (1080, 1350)):
+            self.assertIn("only this once", slide.html, slide.label)
+        for fmt, slide in (("bold-text", {"headline": "Bake"}), ("post-screenshot", {"text": "Bake"})):
+            problems = validate_spec(self.bakery, {"format": fmt, "identity": "person", "footer_line": "x", "slides": [slide]})
+            self.assertTrue(any("footer_line" in p for p in problems), fmt)
+
+    def test_hard_to_read_brand_colours_are_corrected_like_every_other(self):
+        for bid, ground, ink in (("pale-co", "#FFFDE7", "#C9C0A0"), ("grey-co", "#808080", "#999999")):
+            kit = K.resolve(brands.create(bid, bid, {"visual": {"colors": {"ground": ground, "ink": ink, "accent": "#0B7A5C"},
+                                                                "wordmark": bid}}))
+            for where in K.GROUNDS:
+                pal = kit.palette(where)
+                self.assertGreaterEqual(contrast(pal["head"], pal["bg"]), 3.0, (bid, where))
+                self.assertGreaterEqual(contrast(pal["body"], pal["bg"]), 3.0, (bid, where))
+
+    @needs_pillow
+    def test_a_logo_that_would_vanish_gives_way_to_the_name(self):
+        from PIL import Image, ImageDraw
+        path = Path(self.empty.kit_dir) / "logos" / "logo.png"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        brand = brands.update(self.empty.id, {"visual": {"logo": "Brand/brand-kit/logos/logo.png"}})
+        for size, colour, shown in (((400, 160), (247, 244, 236, 255), False), ((400, 160), (200, 30, 30, 255), True),
+                                    ((40, 300), (200, 30, 30, 255), False)):
+            im = Image.new("RGBA", size, (0, 0, 0, 0))
+            ImageDraw.Draw(im).ellipse((2, 2, size[0] - 2, size[1] - 2), fill=colour)
+            im.save(path)
+            kit = K.resolve(brand)
+            foot = L.footer(kit, "main", (1080, 1350)) + L.footer(kit, "soft", (1080, 1350))
+            self.assertEqual("<img" in foot, shown, (size, colour))
+            self.assertEqual(len(kit.notes), 0 if shown else 1, "said once")
+
+    def test_a_picture_is_found_by_an_awkward_name_and_never_taken_from_another_brand(self):
+        photos = Path(self.bakery.kit_dir) / "photos"
+        for name in ("my loaf (1).png", "Ava's 50% loaf.png", "caf\u00e9.png"):
+            path = write_png(photos / name, (30, 30), (9, 9, 9))
+            ref = library.in_a_design("Brand/brand-kit/photos/" + name)
+            named = render.free.pictures_named({"html": '<img src="%s">' % ref, "css": "x{background:url(%s)}" % ref})
+            self.assertEqual([library.brand_image(self.bakery, rel) for rel in named], [path])
+        with self.assertRaises(BrandError):
+            library.brand_image(self.bakery, "Brand/brand-kit/photos/%2e%2e/%2e%2e/%2e%2e/%2e%2e/stride-physio/brand-master.json")
+        for brand, ok in ((self.bakery, True), (self.clinic, False)):
+            if ok:
+                self.assertTrue(library.file_image(brand, photos / "caf\u00e9.png", "own", name="again"))
+                continue
+            with self.assertRaises(BrandError) as e:
+                library.file_image(brand, photos / "caf\u00e9.png", "own")
+            self.assertIn("another brand's folder", str(e.exception))
+            shouted = Path(str(photos).upper()) / "CAF\u00c9.PNG"
+            if shouted.is_file():                           # a disk that ignores capitals, as Macs and Windows have
+                with self.assertRaises(BrandError):
+                    library.file_image(brand, shouted, "own")
+        self.assertEqual(library.list_images(self.clinic), [])
+        outside = write_png(Path(self.tmp.name) / "download.png", (30, 30), (9, 9, 9))
+        self.assertTrue(library.file_image(self.clinic, outside, "own"), "a file from anywhere else is fine")
+
 
 class TestSlideOrder(unittest.TestCase):
     def test_numbered_files_sort_the_way_people_count(self):
@@ -497,6 +572,35 @@ class TestEveryNoKeyFormatDraws(RenderCase):
             self.assertEqual(carousel_files[-1].name, carousel_report["pdf"])
             self.assertTrue(carousel_files[-1].read_bytes().startswith(b"%PDF"))
             self.assertIn("smf-display", carousel_report["fonts_drawn"])
+
+    def test_a_long_name_and_footer_line_go_one_above_the_other(self):
+        brand = brands.update(self.empty.id, {"visual": {"wordmark": "Alder Falls Physiotherapy & Rehabilitation",
+                                                         "handle": "www.alderfallsphysiotherapy.example.com"}})
+        spec = self.carousel_spec(identity="company")
+        spec["slides"].insert(1, {"kind": "compare", "left": {"title": "Old", "items": ["a", "b"]},
+                                  "right": {"title": "New", "items": ["c", "d"]}})
+        self.assertEqual(len(render.render_post_visuals(brand, spec, self.out)), 5)
+        brand = brands.update(self.empty.id, {"visual": {"wordmark": "Alder Falls " * 9}})
+        with self.assertRaises(render.RenderError) as e:
+            render.render_post_visuals(brand, spec, self.out)
+        self.assertIn("from its settings", str(e.exception))
+
+    def test_what_is_too_long_is_named(self):
+        kit = K.resolve(self.empty)
+
+        def said(inner, css):
+            with self.assertRaises(render.RenderError) as e, engine.Renderer() as r:
+                r.render(L.page(kit, kit.palette("main"), (1080, 1350), inner, css), self.out / "x.png")
+            return str(e.exception)
+        tall = said('<div class="b" data-fitbox="b">%s%s</div>' % (
+            L.fit("left title", "a very long title " * 9, 60, 60), L.fit("left note", "from class notes", 24, 24)),
+            ".b{height:200px;width:500px;overflow:hidden;}")
+        self.assertIn("left title", tall)
+        self.assertNotIn("class notes", tall)
+        row = said(L.top_row("A long eyebrow about bread and", (1080, 1350), "quite a long tag here"), ".top{width:700px}")
+        self.assertIn("beside each other", row)
+        for words in ("LONG EYEBROW", "quite a long tag"):
+            self.assertIn(words, row)
 
     def test_the_other_two_sizes_are_exact(self):
         for name, size in (("square", (1080, 1080)), ("story", (1080, 1920)), ("9:16", (1080, 1920))):

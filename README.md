@@ -10,12 +10,10 @@ material, shows you everything before anything goes out, and never makes up a fa
 
 Built by Spearleaf. Free to use. Not to be resold. Agencies may use it for their own clients.
 
-**New here? Start with the setup guide:
-[How to Set Up and Run the Social Media Factory (PDF)](How%20to%20Set%20Up%20and%20Run%20the%20Social%20Media%20Factory.pdf).**
-Every step comes with the words to type, from installing to your first approved post. It's also in
-your Social Media Factory folder: double-click it. That PDF is written for Claude. With any other AI,
-open `guides/start-here.html` in your browser instead: the same steps, and it helps you choose. Every
-tool, with what to type, is in `guides/playbook.html`.
+**New here? Start with the setup guide: in your Social Media Factory folder, open `guides`, then
+double-click `start-here.html`.** Every step comes with the words to type, from installing to your first
+approved post, and it helps you choose which AI to use. Every tool, with what to type, is in
+`playbook.html`, beside it. Once you are set up, both are in the app under Help.
 
 ---
 
@@ -98,9 +96,14 @@ video tools, makes and cuts a test video, then fixes what it finds.
 
 ### To remove it
 
-Delete the folder. Everything it installed lives inside it, apart from two shared download
-caches that are safe to delete: the page renderer (`ms-playwright`) and the speech model
-(`huggingface`), both in your user cache folder.
+First say `turn off everything that runs by itself, and remove the app icon`, if you added either: they live
+outside the folder. Then delete the folder.
+
+A few downloads it shares with other programs stay behind. They are safe to delete if nothing else uses them:
+the page renderer (`ms-playwright`) and the speech model (`huggingface`) in your user cache folder, the browser
+that draws motion titles (`hyperframes`, in the `.cache` folder in your home folder), and the private Python (a
+folder called `uv`: in `.local/share` in your home folder on a Mac, in `AppData\Roaming` on Windows). On Windows,
+if your folder had a very long path, there is also `AppData\Local\SocialMediaFactory`.
 
 ---
 
@@ -152,6 +155,9 @@ look up yours in [Choosing your AI](SERVICES.md#choosing-your-ai).** You can als
 [keep your keys out of the folder](HELP.md#keep-your-keys-out-of-the-folder).
 
 ## Updating
+
+**First, in the old folder,** say `turn off everything that runs by itself, and remove the app icon`, if you
+added either. They belong to that folder and would keep opening it. Switch them on again in the new one.
 
 Download the newest file from the
 [latest release](https://github.com/Spearleaf-tools/social-media-factory/releases/latest), unzip it, and

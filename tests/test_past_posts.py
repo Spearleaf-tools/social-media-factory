@@ -297,6 +297,30 @@ class TestNothingGoesOutTwice(PastCase):
         with self.assertRaises(H.HandPostedError):
             PAST.post_anyway(self.bakery, "no-such-post", confirm=True)
 
+    def test_post_anyway_counts_for_its_own_batch_only(self):
+        self.old(RYE)
+        first = self.batch(self.bakery, [self.post(self.bakery, "in-1", text=RYE)], "a.json")
+        PAST.post_anyway(self.bakery, "in-1", confirm=True, now=NOW)
+        later = self.batch(self.bakery, [self.post(self.bakery, "in-1", text=RYE, when="2030-02-05T15:00:00Z")], "b.json")
+
+        def look(path):
+            return SEND.schedule_batch(self.bakery, path, self.provider(False), now=NOW)["counts"]
+
+        self.assertEqual((look(first), look(later)), ({"would-send": 1}, {"blocked": 1}))
+        answers = Path(self.bakery.state_dir, PAST.ANSWERS)                 # as an earlier version saved it: no batch in it
+        line = json.loads(answers.read_text(encoding="utf-8"))
+        del line["batch"], line["videos_sha256"]
+        answers.write_text(json.dumps(line) + "\n", encoding="utf-8")
+        self.assertEqual((look(first), look(later)), ({"blocked": 1}, {"blocked": 1}))      # which one was meant? ask again
+        os.unlink(later)
+        self.assertEqual(look(first), {"would-send": 1})                    # only one has it, so that yes still counts
+
+    def test_an_entry_with_no_network_on_the_calendar_holds_the_same_words(self):
+        self.service.calendar["101"] = [dict(entry(7, RYE, "2030-01-20T09:00:00"), providers=None)]
+        row = self.rows(self.send(self.post(self.bakery, text=RYE), confirm=True))["p1"]
+        self.assertEqual(row["outcome"], "blocked")
+        self.assertIn("does not say for which network", row["reasons"][0])
+
     def test_a_line_that_cannot_be_read_is_said(self):
         self.old(RYE)
         with open(self.record(), "a", encoding="utf-8") as f:
@@ -360,6 +384,25 @@ class TestOneAccountPerClip(PastCase):
         posts = [p for p in SH.plan_shorts(self.bakery, today=date(2030, 1, 1), days=30)["posts"] if p.platform == "instagram"]
         self.assertEqual(sorted(p.topic_id for p in posts), ["clip %d" % n for n in range(6)])
         self.assertEqual({p.identity for p in posts}, {"person", "company"})
+
+
+class TestOneAccountPerClipAfterRelinking(PastCase):
+    def test_an_account_that_is_no_longer_linked_still_carries_the_clip(self):
+        brand = brands.update(self.bakery.id, {"accounts": {"one_account_per_clip": ["instagram"]}})
+        drop_video(brand.path("Inputs", "Edited"), "rye.mp4", "Three days.")
+
+        def send(b, pid, day, text):
+            post = self.post(b, pid, text=text, when="2030-01-%sT15:00:00Z" % day, media_type="reel", media=["Inputs/Edited/rye.mp4"])
+            return SEND.schedule_batch(b, self.batch(b, [post], pid + ".json"), self.provider(True), confirm=True, now=NOW)["posts"][0]
+
+        self.assertEqual(send(brand, "first", "05", RYE)["outcome"], "sent")
+        moved = brands.update(brand.id, {"accounts": {"targets": [target("person", "instagram", 102)]}})
+        for n, text in enumerate((RYE, "Entirely new words for it.")):
+            row = send(moved, "again%d" % n, "06", text)
+            self.assertEqual((row["outcome"], self.service.accounts_posted_to()), ("blocked", ["101"]))
+            self.assertIn("one instagram account only", row["reasons"][0])
+        free = brands.update(brand.id, {"accounts": {"one_account_per_clip": []}})      # without the setting: a new account, a first post
+        self.assertEqual(send(free, "allowed", "07", RYE)["outcome"], "sent")
 
 
 class TestShortsUseTheSameCheck(PastCase):

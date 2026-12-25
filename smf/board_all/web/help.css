@@ -1,5 +1,6 @@
-/* The Help tab. Everything sits under .help, so nothing here can change another screen. What it shares with other screens is in app.css and shell.css. */
+/* The Help tab, and the tabs under Plan. Everything sits under .help, so nothing here can change another screen. What it shares with other screens is in app.css and shell.css. */
 .help .styletop .stack{gap:12px}
+.help .styletop .chip{align-self:flex-start}
 
 /* the shared "say this" box, on a sand tile */
 .help .tile .say{background:var(--paper);margin-top:auto}
@@ -20,12 +21,34 @@
 .help .kind[open]{border:2px solid var(--ink)}
 .help .kind[open]>summary{margin-bottom:14px}
 .help .entry{border-top:1px solid var(--line)}
+.help .snug>.entry:first-child{border-top:0}
 .help .entry>summary{padding:12px 0;font-weight:600;font-size:14.5px}
 .help .entry>div{padding:0 0 16px 18px;display:flex;flex-direction:column;gap:12px}
 
+/* skills */
+.help .skillnav{display:flex;flex-wrap:wrap;gap:8px}
+.help .skillnav .num{color:var(--muted);margin-left:4px}
+.help .skillgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,420px),1fr));grid-auto-flow:row dense;gap:12px;align-items:start}
+.help .skillgrid>[open]{grid-column:1/-1}
+.help [data-skill-group]{scroll-margin-top:80px}
+
 /* content styles */
-.help .styled{display:flex;flex-direction:column;gap:18px}
-.help .styletop{display:grid;grid-template-columns:170px minmax(0,1fr);gap:28px;align-items:start}
+.help .glances{display:grid;grid-template-columns:3fr 2fr 4fr;gap:26px 8px}
+.help .glances .sec:first-child{grid-column:1/-1}
+.help .glance{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.help .glances .sec:first-child .glance{grid-template-columns:repeat(9,minmax(0,1fr))}
+.help .glances .sec:last-child .glance{grid-template-columns:repeat(2,minmax(0,1fr))}
+.help .glance button{font:inherit;color:var(--ink);background:none;border:0;padding:6px;border-radius:10px;cursor:pointer;display:flex;flex-direction:column;gap:4px;text-align:center;font-size:13px;line-height:1.25}
+.help .glance button:hover{background:var(--sand)}
+.help .glance small{font-size:12px;color:var(--ink2)}
+.help .glance .d-note{display:none}
+.help .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.help .styled{display:flex;flex-direction:column;gap:18px;scroll-margin-top:80px}
+.help .styled h3{font-size:26px;letter-spacing:-.02em;line-height:1.1}
+.help .styletop{display:grid;grid-template-columns:220px minmax(0,1fr);gap:28px;align-items:start}
+.help .styletop .dl{font-size:14.5px;gap:8px 16px}
+.help figure{margin:0}
+.help figcaption{text-align:center;font-size:12px;color:var(--ink2);margin-top:6px}
 .help .shot{width:100%;height:auto;display:block}
 .help .d-phone{fill:var(--sand);stroke:var(--ink);stroke-width:5}
 .help .d-body{fill:var(--sand2);stroke:var(--ink);stroke-width:2.5;stroke-linejoin:round}
@@ -33,17 +56,29 @@
 .help .d-paper{fill:var(--paper);stroke:var(--ink);stroke-width:2}
 .help .d-line{fill:none;stroke:var(--ink);stroke-width:2.5;stroke-linecap:round}
 .help .d-mark{fill:none;stroke:var(--orange);stroke-width:3;stroke-linejoin:round}
+.help .d-soft{stroke:var(--muted);stroke-width:1}
+.help .d-dash,.help .d-dash *{stroke-dasharray:4 3}
 .help .d-cap{fill:var(--gold)}
-.help .d-text,.help .d-capt{font-size:11.5px;font-weight:700;text-anchor:middle;fill:var(--ink)}
+.help .d-text,.help .d-capt,.help .d-note{font-size:11.5px;font-weight:700;text-anchor:middle;fill:var(--ink)}
+.help .d-note{font-size:8.5px;font-weight:600;fill:var(--ink2)}
+.help .d-big{font-size:14px}
+.help .d-huge{font-size:27px;font-weight:800}
 .help .d-capt{fill:#1B1714}
-.help .reel{display:flex;gap:6px}
-.help .reel span{flex:1 1 0;min-width:0;border:1px solid var(--muted);border-radius:6px;padding:6px 8px;font-size:12px;font-weight:700}
-.help .reel span.own{background:var(--gold);border:2px solid var(--ink);padding:5px 7px;color:#1B1714}
-.help .reel small{display:block;font-weight:400;font-size:11.5px;line-height:1.25}
-.help .script{list-style:none;margin:0;padding:0}
-.help .script li{display:grid;grid-template-columns:150px minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr);gap:4px 18px;align-items:baseline;padding:10px 0;border-top:1px solid var(--line)}
-.help .script p{font-size:15.5px;font-weight:600;line-height:1.4}
-.help .script small{font-size:13px;color:var(--ink2)}
+.help .reel{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:6px}
+.help .reel li{min-width:0;border:1px solid var(--muted);border-radius:6px;padding:7px 6px;font-size:12.5px;line-height:1.25;text-align:center}
+.help .reel li b{font-weight:500}
+.help .reel li.own{border:3px solid var(--ink);padding:5px 4px}
+.help .reel li.own b{font-weight:800}
+.help .reel small{display:block;font-size:11.5px;color:var(--ink2);margin-top:2px}
+.help .script{width:100%;border-collapse:collapse;margin-top:10px;font-size:14px;line-height:1.45}
+.help .script th{text-align:left;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink2);padding:6px 10px 6px 0;border-bottom:2px solid var(--ink)}
+.help .script td{vertical-align:top;padding:10px 14px 10px 0;border-bottom:1px solid var(--line)}
+.help .script td:nth-child(2){white-space:nowrap}
+.help .script td.own{font-weight:800}
+.help .script td:nth-child(3){font-weight:600;width:38%}
+.help .grid3.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.help .mixbar{display:flex;flex-wrap:wrap;gap:6px}
+.help .mixbar span{border:1px solid var(--ink);border-radius:6px;padding:4px 10px;font-size:13px}
 
 /* videos */
 .help .vid{display:flex;flex-direction:column;gap:6px;text-decoration:none}
@@ -53,9 +88,14 @@
 
 @media (max-width:700px){
   .help .btn{min-height:44px}
-  .help .styletop{grid-template-columns:minmax(0,1fr)}
-  .help .shot{max-width:150px}
-  .help .reel small{display:none}
-  .help .reel span{text-align:center}
-  .help .script li,.help .entry .dl{grid-template-columns:minmax(0,1fr)}
+  .help .glances,.help .styletop{grid-template-columns:minmax(0,1fr)}
+  .help .glance,.help .glances .sec:first-child .glance,.help .glances .sec:last-child .glance{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .help .styletop figure{max-width:170px}
+  .help .shot{max-width:none}
+  .help .entry .dl,.help .styletop .dl,.help .grid3.two{grid-template-columns:minmax(0,1fr)}
+  .help .script thead{display:none}
+  .help .script tr{display:block;padding:10px 0;border-bottom:1px solid var(--line)}
+  .help .script td,.help .script td:nth-child(3){display:block;width:auto;border:0;padding:2px 0}
+  .help .script td:first-child{display:none}
+  .help .script td[data-is]::before{content:attr(data-is) ": ";font-weight:700;color:var(--ink2)}
 }

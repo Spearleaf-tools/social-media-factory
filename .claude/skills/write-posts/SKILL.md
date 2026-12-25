@@ -41,6 +41,8 @@ by beat, the ending that fits the job, the brand's style rules and never-mention
   the subject and the structure may echo them, never their words. The view in the post is the
   owner's, from the topic's source. Never copy their words, titles, catchphrases, frameworks or
   signature ideas, and don't name them unless the owner asked.
+- If the brand has a message funnel, run `factory.py funnel check --brand <id>` before writing a post that asks for a
+  comment word.
 - The same topic on another platform is a **different post** with a different shape, not a trim
   of this one.
 
@@ -58,6 +60,8 @@ suits the job.
 - **Problems** mean it was not filed. Fix them and add it again. If a number "does not trace",
   either it is true and unrecorded (ask them where it comes from, then
   `factory.py facts add --brand <id> ...` so it is on file), or it is not supportable: take it out.
+- **"Very close to a post already written"** about the post you are rewriting: add `--replaces <its id>`. The new
+  words take its place in the batch, with its day and pictures, and need a new yes.
 - **Craft notes** are advice (a first line that promises nothing, no concrete step). Take them
   seriously; they do not block.
 - **Sourcing** comes back `passed`, `unverified` or `blocked`. `unverified` means nothing is
@@ -71,10 +75,13 @@ suits the job.
 1. `factory.py posts schedule --brand <id> --batch <batch> --start <YYYY-MM-DD>` plans the days:
    one subject, one account per day, rotating, so their feeds never all say the same thing at
    once. Timely (news lane) posts go out on the first day. Nothing is sent; these are planned
-   times only.
+   times only. Days that already hold an approved or booked post on the same account are left alone, and
+   posts that were turned down or are being remade get no day: plan again when a remade one is back.
 2. Instagram posts need a picture before they can be approved. Offer visuals for the batch
    (**make-visuals**), then attach them:
    `factory.py posts attach --brand <id> --batch <batch> --id <post id> --media <files>`
+   Attaching adds to the pictures a post already has. After a redraw, add `--replace` and name every picture
+   the post should have, or the old one stays in first place.
 3. Offer the second readers once, before they review: one checks every claim, one reads it as a stranger (`.claude/skills/script-feedback/second-readers.md`).
 4. Tell them in two or three sentences what you wrote: how many posts, for which accounts, across
    which days, and anything unverified. Then: "Ready to look them over?" (**review**).

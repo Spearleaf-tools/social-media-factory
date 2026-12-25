@@ -34,11 +34,13 @@ class El {
   replaceChildren(...els) { this.kids = []; this.append(...els); }
   appendChild(e) { this.append(e); return e; }
   insertAdjacentHTML(where, html) {
+    if (where === 'beforeend') return parse(html, this);
     if (where !== 'afterend') throw new Error('mini_page.js cannot insert ' + where);
     const box = new El('div'), at = this.parentNode; parse(html, box); box.kids.forEach(k => { if (k instanceof El) k.parentNode = at; });
     at.kids.splice(at.kids.indexOf(this) + 1, 0, ...box.kids);
   }
   removeAttribute(k) { delete this.at[k]; }
+  removeChild(e) { e.remove(); }
   remove() { if (this.parentNode) this.parentNode.kids = this.parentNode.kids.filter(k => k !== this); }
   getBoundingClientRect() { return {top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0}; }
   showModal() { this.at.open = ''; } close() { delete this.at.open; } scrollIntoView() {} scrollBy() {}

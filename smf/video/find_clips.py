@@ -22,6 +22,7 @@ from __future__ import annotations
 import os
 import re
 
+from smf import brands
 from smf.video import cutlist, gate
 from smf.video.common import (CUT_LIST_FILE, Transcript, as_brand, fmt_ts, output_dir, tokens_of, write_json_atomic,
                               write_text_atomic)
@@ -65,7 +66,7 @@ def topic_words(brand):
     words = set()
     for t in texts:
         for tok in tokens_of(t):
-            if len(tok) >= 5 and tok not in _STOPWORDS and "TODO" not in t:
+            if len(tok) >= 5 and tok not in _STOPWORDS and not brands.TODO.search(t):
                 words.add(tok)
     return words
 

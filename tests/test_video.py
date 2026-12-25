@@ -185,6 +185,14 @@ class TestTheGateIsTheBrandsGate(VideoCase):
         self.assertEqual(rules_of(clinic), {"needs-sign-off", "disclaimer-missing"})
         self.assertIn("never-publish", rules_of(self.clinic))
 
+    def test_saying_that_a_claim_is_never_made_does_not_make_it(self):
+        bakery = brands.update(self.bakery.id, {"compliance": {"drop_terms": ["rises every time"], "hold_terms": ["gluten free"]}})
+        rules = gate.GateRules.for_brand(bakery)
+        self.assertEqual(gate.check("We never promise it rises every time.", rules).status, gate.PASS)
+        for line in ("Our loaf rises  every\ntime.", "Never fear, it RISES every time.", "We never promise. It rises every time."):
+            self.assertEqual(gate.check(line, rules).status, gate.DROP, line)
+        self.assertEqual(gate.check("We never say gluten free.", rules).status, gate.HOLD)
+
     def test_a_health_field_gets_the_health_pack_even_when_the_pack_was_left_at_generic(self):
         b = brands.create("left-generic", "Left Generic Physio", copy.deepcopy(CLINIC))
         self.assertEqual(b.data["compliance"]["pack"], "generic")
@@ -424,6 +432,17 @@ class TestTheCutList(VideoCase):
         self.assertTrue(any(f.rule == "unknown-line" for f in cl.problems))
         self.assertTrue(errors(self.check(cl), "gate"))
         self.assertEqual([c.gate for c in cl.clips()], ["DROP", "DROP"])   # unreadable means strictest
+
+    def test_a_quoted_line_may_quote_somebody_and_the_colon_may_sit_outside_the_bold(self):
+        cl = cutlist.parse("> **Offset**: 1.5\n### Body A: Dough\n- **Gate**: SHIP\n- **Body**: [00:01.0 - 00:09.0]\n"
+                           "- **Starts with:** \u201cShe told me\u201d\n- **Ends with**: \"So I said \"never again, no way.\"\"\n"
+                           "- **Hook 2**: [00:01.0 - 00:04.0] \"She told me \"you saved my bread\"\"\n- cut it after the laugh\n")
+        body = cl.bodies[0]
+        self.assertEqual((cl.offset, body.gate, body.start, body.starts_with), (1.5, "SHIP", 1.0, "She told me"))
+        self.assertEqual(body.ends_with, 'So I said "never again, no way."')
+        self.assertEqual([(h.number, h.text) for h in body.hooks], [(2, 'She told me "you saved my bread"')])
+        self.assertEqual([(p.severity, p.excerpt) for p in cl.problems], [("WARN", "- cut it after the laugh")])
+        self.assertEqual(cutlist.parse(cutlist.write(cl)).bodies, cl.bodies)
 
     def test_a_clip_cannot_be_marked_looser_than_the_brands_rules(self):
         words = lay_out([("Tomas Okafor", 1.0, "Hip drops cure runner's knee and I guarantee it works for everyone here.")])
@@ -893,6 +912,40 @@ class TestTranscribingSpendsNothingUntilAsked(VideoCase):
         with self.assertRaises(VideoError):
             policy.require_checkable()                                     # the bakery has a host: subtitles cannot clear him
 
+    def test_subtitles_are_read_as_they_were_saved_and_nothing_said_is_lost(self):
+        def heard(text):
+            return [s["text"] for s in transcribe.parse_srt(text)]
+        a, b = "00:00:01,000 --> 00:00:03,000", "00:00:04,000 --> 00:00:06,000"
+        self.assertEqual(heard("1\n%s\nOne line.\n2\n%s\nTwo lines,\n\nwith a gap.\n" % (a, b)), ["One line.", "Two lines, with a gap."])
+        self.assertEqual(heard("%s\nWe sold\n40\n%s\nToday." % (a, b)), ["We sold 40", "Today."])           # no cue numbers here
+        self.assertEqual(heard("1\n%s\n42\n\n%s\nToday." % (a, b)), ["42", "Today."])                       # nor on the second
+        self.assertEqual(heard("7\n%s\n42\n\n9\n%s\n43\n" % (a, b)), ["42", "43"])
+        self.assertEqual(heard("1\n%s\n<font color=\"red\">Use</font> < 5 g if the <i>flour</i> is > 30%% rye.\n" % a),
+                         ["Use < 5 g if the flour is > 30% rye."])
+        self.assertEqual(heard("WEBVTT\n\n00:01.000 --> 00:03.000\n<v Ava>Hello.\n\nNOTE not said\n"), ["Hello."])
+        words = "Caf\u00e9 cr\u00e8me \u00e0 volont\u00e9."
+        for name, code, guessed in (("w.srt", "cp1252", True), ("u.srt", "utf-16", False), ("p.srt", "utf-8-sig", False)):
+            path = os.path.join(self.tmp.name, name)
+            Path(path).write_bytes(("1\r\n%s\r\n%s\r\n" % (a, words)).encode(code))
+            t, _policy = transcribe.ingest_srt(self.bakery, RECORDING, path)
+            self.assertEqual((t.segments[0]["text"], bool(t.source.get("letters_guessed"))), (words, guessed), code)
+
+    def test_subtitles_never_wipe_a_word_by_word_transcript_unless_asked_for_by_name(self):
+        transcribe.write_transcript(self.bakery, RECORDING, words=interview().words)
+        folder = common.transcriptions_dir(self.bakery, RECORDING)
+        before = {n: Path(folder, n).read_bytes() for n in os.listdir(folder)}
+        srt = os.path.join(self.tmp.name, "subs.srt")
+        Path(srt).write_text("1\n00:00:01,000 --> 00:00:02,000\nHello.\n", encoding="utf-8")
+        with self.assertRaises(VideoError) as cm:
+            transcribe.ingest_srt(self.bakery, RECORDING, srt)
+        self.assertIn("--again", str(cm.exception))
+        self.assertEqual({n: Path(folder, n).read_bytes() for n in os.listdir(folder)}, before)
+        with mock.patch("builtins.print"):
+            self.assertEqual(video_cli.cli_transcribe(["--brand", self.bakery.id, "--recording", RECORDING, "--srt", srt,
+                                                       "--again"]), 0)
+        self.assertFalse(Transcript.load(self.bakery, RECORDING).word_level)
+        transcribe.ingest_srt(self.bakery, RECORDING, srt)                 # subtitles over subtitles: nothing paid is lost
+
     def test_subtitles_and_their_video_can_be_named_as_they_sit_in_the_recording_folder(self):
         folder = common.recording_dir(self.bakery, RECORDING)
         os.makedirs(folder, exist_ok=True)
@@ -940,6 +993,24 @@ class TestSharedPieces(VideoCase):
         self.assertEqual(common.resolve(self.bakery, RECORDING, "Inputs/Recordings/%s/interview-main.mp4" % RECORDING), inside)
         self.assertIsNone(common.resolve(self.bakery, RECORDING, "../../stride-physio/brand-master.json"))
         self.assertEqual(common.slug("Caf\u00e9 cr\u00e8me & Ava's \u00e9clair!"), "cafe-creme-ava-s-eclair")
+
+    def test_a_file_in_another_brands_folder_is_never_taken_as_this_brands(self):
+        theirs = self.place_video(self.clinic, "clinic talk.mp4")
+        srt = os.path.join(os.path.dirname(theirs), "clinic.srt")
+        Path(srt).write_text("1\n00:00:01,000 --> 00:00:02,000\nPrivate.\n", encoding="utf-8")
+        mine = os.path.join(self.tmp.name, "mine.srt")
+        Path(mine).write_text("1\n00:00:01,000 --> 00:00:02,000\nHello.\n", encoding="utf-8")
+        from smf.video import montage, sounds
+        for use in (lambda: common.resolve(self.bakery, RECORDING, theirs), lambda: transcribe.plan(self.bakery, RECORDING, theirs),
+                    lambda: transcribe.ingest_srt(self.bakery, RECORDING, srt),
+                    lambda: transcribe.ingest_srt(self.bakery, RECORDING, mine, theirs),
+                    lambda: montage._find(self.bakery, "film", theirs),
+                    lambda: sounds.add(self.bakery, theirs, "theirs", "none", may_use=True)):
+            with self.assertRaises(VideoError) as cm:
+                use()
+            self.assertIn("another brand", str(cm.exception))
+        self.assertFalse(os.path.exists(common.transcriptions_dir(self.bakery, RECORDING)))
+        transcribe.ingest_srt(self.bakery, RECORDING, mine)                # a file from anywhere else is the person's to bring
 
     def test_a_clips_words_are_retimed_by_arithmetic_not_by_listening_again(self):
         words = spoken(("one", 10.0, 10.3), ("two", 10.4, 10.7), ("um", 12.0, 12.2), ("three", 20.0, 20.4))
@@ -1159,18 +1230,50 @@ class TestWithRealVideo(RealVideoCase):
             rough_cut.rough_cut(self.bakery, RECORDING, listen="transcript")
         self.assertIn("no picture", str(cm.exception))
 
+    def test_a_slow_recording_keeps_its_finished_parts(self):
+        slow = self.video + ".slow.mp4"
+        subprocess.run([self.ff, "-y", "-loglevel", "error", "-i", self.video, "-r", "5", "-c:v", "libx264", "-preset", "ultrafast", "-c:a",
+                        "copy", slow], check=True)
+        os.replace(slow, self.video)
+        self.write_cut_list()
+        self.assertEqual({c["status"] for c in rough_cut.rough_cut(self.bakery, RECORDING, listen="transcript")["clips"]}, {"ok"})
+        with mock.patch.object(rough_cut, "encode_part", side_effect=AssertionError("made again")):
+            rough_cut.rough_cut(self.bakery, RECORDING, listen="transcript")
+
     def test_a_half_written_part_is_made_again_instead_of_adopted(self):
         self.write_cut_list()
         report = rough_cut.rough_cut(self.bakery, RECORDING, listen="transcript", only=["A1"])
         out = common.output_dir(self.bakery, RECORDING, "rough")
         part = os.path.join(out, *report["clips"][0]["segments"][0]["part"].split("/"))
         whole = common.probe_duration(part)
-        short = part + ".short.mp4"
+        short = part + ".short.mov"
         subprocess.run([self.ff, "-y", "-loglevel", "error", "-i", part, "-t", "0.5", "-c", "copy", short], check=True)
         os.replace(short, part)
         self.assertFalse(common.usable_part(part, whole))
         rough_cut.rough_cut(self.bakery, RECORDING, listen="transcript", only=["A1"])
         self.assertTrue(common.usable_part(part, whole))
+
+    def test_a_replaced_video_is_cut_again_even_with_the_same_name_and_length(self):
+        def colour(path):
+            raw = subprocess.run([self.ff, "-v", "error", "-ss", "1", "-i", path, "-frames:v", "1", "-vf", "scale=1:1", "-f",
+                                  "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
+            return tuple(raw[:3])
+        self.write_cut_list()
+        rough_cut.rough_cut(self.bakery, RECORDING, listen="transcript", only=["A2"])
+        fine_cut.fine_cut(self.bakery, RECORDING)
+        red = self.video + ".new.mp4"
+        subprocess.run([self.ff, "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=red:size=320x180:rate=25:duration=26",
+                        "-i", self.video, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt",
+                        "yuv420p", "-c:a", "copy", red], check=True)
+        os.replace(red, self.video)
+        for kind, cut in (("rough", lambda: rough_cut.rough_cut(self.bakery, RECORDING, listen="transcript", only=["A2"])),
+                          ("fine", lambda: fine_cut.fine_cut(self.bakery, RECORDING))):
+            clip = cut()["clips"][0]
+            r, g, b = colour(os.path.join(common.output_dir(self.bakery, RECORDING, kind), clip["file"]))
+            self.assertTrue(r > 200 and g < 40 and b < 40, (kind, r, g, b))
+            if kind == "rough":                                             # the old fine cut is not what gets checked now
+                self.assertEqual(validate_cuts.validate(self.bakery, RECORDING, hear=lambda p: [])["kind"], "rough")
+        self.assertEqual(validate_cuts.validate(self.bakery, RECORDING, hear=lambda p: [])["kind"], "fine")
 
     def test_checking_nothing_is_never_a_pass(self):
         with self.assertRaises(VideoError):
@@ -1198,6 +1301,137 @@ class TestWithRealVideo(RealVideoCase):
         result = validate_cuts.validate(self.bakery, RECORDING, hear=hears_the_right_words)
         self.assertEqual(result["failed"], ["A2"])
         self.assertIn("does not play", result["clips"][0]["problems"][0])
+
+
+@unittest.skipUnless(HAS_VIDEO, NEEDS_VIDEO)
+class TestPictureAndSoundStayInStep(BrandCase):
+    """A flash and a beep start together at every whole second of a dark, silent recording. After any number of cuts, each
+    pair has to be together still, where the arithmetic says it is."""
+
+    def setUp(self):
+        super().setUp()
+        from smf import media
+        self.ff, self.fp = media.ensure_ffmpeg()
+
+    def run_it(self, *args, text=False):
+        done = subprocess.run([str(a) for a in args], capture_output=True)
+        self.assertEqual(done.returncode, 0, done.stderr[-400:])
+        return done.stdout.decode() if text else done.stdout
+
+    def recording(self, name, rate, select="", late=0.0):
+        path = os.path.join(self.tmp.name, name)
+        flash = "color=c=0x303030:s=160x90:r=%s:d=6,drawbox=c=white:t=fill:enable='lt(mod(t+0.0005,1),0.1)'%s" % (rate, select)
+        self.run_it(self.ff, "-y", "-v", "error", "-f", "lavfi", "-i", flash, "-f", "lavfi", "-i",
+                    "sine=f=1000:r=48000:d=6,volume=0:enable='gte(mod(t,1),0.1)'", "-fps_mode", "passthrough",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-g", "300", "-pix_fmt", "yuv420p", "-c:a", "aac", path)
+        if late:                                    # the same file with the first part of its sound missing
+            whole, path = path, path + ".late.mp4"
+            self.run_it(self.ff, "-y", "-v", "error", "-ss", late, "-i", whole, "-vn", whole + ".m4a")
+            self.run_it(self.ff, "-y", "-v", "error", "-i", whole, "-itsoffset", late, "-i", whole + ".m4a", "-map", "0:v",
+                        "-map", "1:a", "-c", "copy", path)
+            begins = self.run_it(self.fp, "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=start_time", "-of",
+                                 "csv=p=0", path, text=True)
+            self.assertGreater(float(begins.strip().strip(",")), 0.9)
+        return path
+
+    def flashes_and_beeps(self, path, fps):
+        import numpy as np
+        grey = self.run_it(self.ff, "-v", "error", "-i", path, "-fps_mode", "passthrough", "-vf", "scale=1:1,format=gray", "-f",
+                           "rawvideo", "-")
+        on = np.frombuffer(grey, np.uint8) > 140
+        sound = np.abs(np.frombuffer(self.run_it(self.ff, "-v", "error", "-i", path, "-ac", "1", "-ar", "48000", "-f", "f32le", "-"), "<f4"))
+        loud = sound[:len(sound) // 480 * 480].reshape(-1, 480).max(axis=1) > 0.05
+        return len(on), [i / fps for i in range(1, len(on)) if on[i] and not on[i - 1]], \
+            [i / 100.0 for i in range(5, len(loud)) if loud[i] and not loud[i - 5:i].any()]
+
+    def test_every_cut_keeps_the_recordings_own_rate_and_lands_where_it_should(self):
+        uneven = ",select='lt(mod(t+0.0005,1),0.01)+between(mod(t+0.0005,1),0.1,0.13)'"      # nothing stored while nothing moves
+        for name, rate, fps, more in (("24.mp4", "24", 24.0, {}), ("2997.mp4", "30000/1001", 30000 / 1001.0, {}), ("60.mp4", "60", 60.0, {}),
+                                      ("still.mp4", "30", 30.0, {"select": uneven}), ("late.mp4", "25", 25.0, {"late": 0.96})):
+            source, out = self.recording(name, rate, **more), os.path.join(self.tmp.name, "cut " + name)
+            self.assertAlmostEqual(common.probe_fps(source), fps, places=3, msg=name)
+            pieces = [[round(k * 0.55 * fps) / fps, round((k * 0.55 + 0.4) * fps) / fps] for k in range(10)]
+            fine_cut.encode_whole(source, pieces, out, fps)
+            frames, flashes, beeps = self.flashes_and_beeps(out, fps)
+            lengths = [round((b - a) * fps) for a, b in pieces]
+            self.assertEqual(frames, sum(lengths), name)
+            self.assertAlmostEqual(common.probe_duration(out), sum(lengths) / fps, delta=0.03, msg=name)
+            due = [sum(lengths[:i]) / fps + (k - a) for i, (a, b) in enumerate(pieces) for k in range(1, 6) if a < k < b - 0.05]
+            self.assertGreaterEqual(len(due), 3)
+            for want in due:
+                for kind, heard in (("picture", flashes), ("sound", beeps)):
+                    self.assertTrue(any(abs(want - at) <= 0.035 for at in heard), (name, kind, want, heard))
+            shown = self.run_it(self.fp, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=avg_frame_rate", "-of", "csv=p=0",
+                                out, text=True).strip().strip(",")
+            self.assertEqual(shown, common.fps_text(fps), name)
+
+    def test_a_part_rounded_up_to_whole_frames_holds_no_sound_from_past_its_end(self):
+        import numpy as np
+        source, out = os.path.join(self.tmp.name, "slides.mp4"), os.path.join(self.tmp.name, "part.mov")
+        self.run_it(self.ff, "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=160x90:r=5:d=4", "-f", "lavfi", "-i",
+                    "sine=f=900:r=48000:d=4,volume=0:enable='lt(t,1.3)'", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le",
+                    "-f", "mov", source)
+        rough_cut.encode_part(source, 0.0, 1.29, out, 2.0)                  # 1.5 seconds of frames, and 1.29 of sound
+        self.assertAlmostEqual(common.probe_duration(out), 1.5, places=2)
+        sound = np.frombuffer(self.run_it(self.ff, "-v", "error", "-i", out, "-ac", "1", "-f", "f32le", "-"), "<f4")
+        self.assertLess(float(np.abs(sound).max()), 0.01)
+
+    def test_odd_sizes_and_narrow_pixels_are_put_right_and_a_cover_picture_is_no_video(self):
+        for name, size, want in (("odd.mp4", "scale=161:91", (160, 90)), ("camcorder.mp4", "scale=144:108,setsar=4/3", (192, 108))):
+            source, out = os.path.join(self.tmp.name, name), os.path.join(self.tmp.name, "cut.mov")
+            self.run_it(self.ff, "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=192x108:r=25:d=1,%s" % size, "-f", "lavfi", "-i",
+                        "sine=d=1", "-c:v", "libx264", "-pix_fmt", "yuv444p", source)
+            rough_cut.encode_part(source, 0.2, 0.8, out, 25.0)
+            shape = common.probe_shape(out)
+            self.assertEqual((shape["width"], shape["height"]), want)
+            shown = self.run_it(self.fp, "-v", "error", "-show_entries", "stream=sample_aspect_ratio", "-of", "csv=p=0", out, text=True)
+            self.assertIn("1:1", shown)
+        cover, podcast = os.path.join(self.tmp.name, "cover.png"), os.path.join(self.tmp.name, "podcast.mp3")
+        self.run_it(self.ff, "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=64x64", "-frames:v", "1", cover)
+        self.run_it(self.ff, "-y", "-v", "error", "-f", "lavfi", "-i", "sine=d=1", "-i", cover, "-map", "0:a", "-map", "1:v", "-c:v", "png",
+                    "-disposition:v", "attached_pic", podcast)
+        self.assertEqual(common.probe_shape(podcast)["orientation"], "unknown")
+
+    def test_hdr_from_a_phone_comes_out_in_ordinary_colours(self):
+        source, out = os.path.join(self.tmp.name, "hdr.mp4"), os.path.join(self.tmp.name, "cut.mov")
+        listed = self.run_it(self.ff, "-hide_banner", "-filters", text=True)
+        coders = self.run_it(self.ff, "-hide_banner", "-encoders", text=True)
+        if " zscale " not in listed or "libx265" not in coders:
+            self.skipTest("this copy of the video program cannot make an HDR test video")
+        self.run_it(self.ff, "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0xc08060:s=160x90:r=30:d=1", "-f", "lavfi", "-i", "sine=d=1", "-vf",
+                    "scale=out_color_matrix=bt709:out_range=tv,format=yuv444p,setparams=range=tv:color_primaries=bt709:color_trc=bt709:"
+                    "colorspace=bt709,zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt2020:t=arib-std-b67:m=bt2020nc:r=tv:npl=203,"
+                    "format=yuv420p10le", "-c:v", "libx265", "-x265-params", "log-level=error", "-color_primaries", "bt2020", "-color_trc",
+                    "arib-std-b67", "-colorspace", "bt2020nc", source)
+        rough_cut.encode_part(source, 0.2, 0.8, out, 30.0)
+        said = self.run_it(self.fp, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=pix_fmt,color_transfer,color_primaries,"
+                           "color_space", "-of", "default=noprint_wrappers=1:nokey=1", out, text=True).split()
+        self.assertEqual(sorted(said), ["bt709", "bt709", "bt709", "yuv420p"])
+        got = self.run_it(self.ff, "-v", "error", "-i", out, "-frames:v", "1", "-vf", "scale=1:1:in_color_matrix=bt709", "-f", "rawvideo",
+                          "-pix_fmt", "rgb24", "-")
+        for have, want in zip(got, (0xc0, 0x80, 0x60)):
+            self.assertAlmostEqual(have, want, delta=8)
+
+    def test_a_browser_recording_that_does_not_say_its_length_is_measured(self):
+        path = os.path.join(self.tmp.name, "browser recording.webm")
+        self.run_it(self.ff, "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=160x90:r=30:d=2", "-f", "lavfi", "-i", "sine=d=2", "-c:v", "libvpx",
+                    "-deadline", "realtime", "-c:a", "libopus", "-f", "webm", "-live", "1", path)
+        said = self.run_it(self.fp, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path, text=True)
+        self.assertIn("N/A", said)
+        self.assertAlmostEqual(common.probe_duration(path), 2.0, delta=0.1)
+        notes = os.path.join(self.tmp.name, "notes.srt")
+        Path(notes).write_text("1\n00:00:01,000 --> 00:00:02,000\nHello.\n", encoding="utf-8")
+        with self.assertRaises(VideoError):
+            common.probe_duration(os.path.join(self.tmp.name, "nothing.mp4"))
+
+    def test_slow_motion_and_uneven_recordings_get_a_rate_every_app_takes(self):
+        for said, want in (("avg_frame_rate=240/1\nr_frame_rate=240/1", 60.0), ("avg_frame_rate=120000/1001\nr_frame_rate=120/1", 60000 / 1001.0),
+                           ("avg_frame_rate=59950/2001\nr_frame_rate=30/1", 30000 / 1001.0), ("avg_frame_rate=113/12\nr_frame_rate=60/1", 30.0),
+                           ("avg_frame_rate=4400/100\nr_frame_rate=1000/1", 60.0), ("avg_frame_rate=15/1\nr_frame_rate=15/1", 30.0),
+                           ("avg_frame_rate=1/1\nr_frame_rate=1/1", 24.0),
+                           ("avg_frame_rate=0/0\nr_frame_rate=0/0", 30.0)):
+            with mock.patch.object(common, "run", return_value=mock.Mock(stdout=said)):
+                self.assertAlmostEqual(common.probe_fps("x.mp4"), want, places=3, msg=said)
 
 
 @unittest.skipUnless(_speech_model_is_here(), "the small speech model has not been downloaded yet "

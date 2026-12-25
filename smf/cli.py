@@ -68,6 +68,9 @@ VERBS = {
     "study": ("smf.addons.creator_study.cli", "cli_study", "add-on: how one creator's best short videos are built, and that shape for this brand's own scripts"),
 }
 
+# These answer --help with the line that lists their sub-commands (each of which has its own --help), as if it were a mistake.
+LIST_ONLY = ("variants", "describe", "motion", "multicam", "montage")
+
 
 def main(argv):
     from smf import bootstrap
@@ -80,6 +83,10 @@ def main(argv):
         for name, (_m, _f, about) in VERBS.items():
             print("  %-12s %s" % (name, about))
         return 2
-    module, func, _about = VERBS[verb]
+    module, func, about = VERBS[verb]
     mod = __import__(module, fromlist=[func])
+    if verb in LIST_ONLY and argv[1:] in (["--help"], ["-h"]):
+        print("python factory.py %s    %s" % (verb, about))
+        getattr(mod, func)([])
+        return 0
     return getattr(mod, func)(argv[1:])

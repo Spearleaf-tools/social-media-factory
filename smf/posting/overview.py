@@ -29,6 +29,7 @@ from smf import brands
 from smf.posting import accounts as A
 from smf.posting import channels as CH
 from smf.posting import compliance as C
+from smf.posting import finished as FIN
 from smf.posting import flow as F
 from smf.posting import hand_posted as H
 from smf.posting import promote as PR
@@ -56,6 +57,8 @@ WENT = ("sent", "confirmed")
 # A next step with one of these codes is a problem to deal with (exit code 1); the rest are routine.
 PROBLEM_CODES = frozenset({"record-damaged", "batch-unreadable", "settle-unclear", "fix-refused", "link-accounts",
                            "retime-approved", "check-results"})
+# What only the person can do. It is said even when posts are booked: a full calendar never hides it.
+WAITS_ON_THEM = frozenset({"approve-topics", "approve-scripts", "record", "check-videos", "sign-off"})
 HELP = "the help page (HELP.md, \"Something not working?\")"
 KIND_WORDS = {"factory": "scheduled through the Factory", "by-hand": "for you to post by hand",
               "short": "daily short, planned and not sent yet", "calendar": "booked in the scheduling service"}
@@ -166,6 +169,65 @@ def _bucket(post, by_hand, now):
     return {"rejected": "turned_down"}.get(s, s)
 
 
+def _topics_made(runs, posts, scripts):
+    """{(run, topic id)} for the approved topics that have a post or a script. A post does not say which run its topic
+    came from, and before December 2026 two runs could give one id to the same title. Then every batch stands for one
+    run: the run it is named after, else the one nearest in time, else the earliest. So a question that comes back every
+    month is offered again, and one written once is never called written twice."""
+    homes, made = {}, set()
+    for batch, p in posts:
+        days = homes.setdefault(p.topic_id, {}).setdefault(("posts", os.path.splitext(batch)[0]), [])
+        if p.scheduled_time_local:
+            days.append(p.scheduled_time_local[:10])
+    for e in scripts:
+        homes.setdefault(e.get("topic_id"), {}).setdefault(("scripts", e["batch"]), [])
+    has = {}
+    for run, rows in runs:
+        for t in rows:
+            if t.get("status") == "approved" and run not in has.setdefault(t["topic_id"], []):
+                has[t["topic_id"]].append(run)
+
+    def starts(run):
+        m = T.WEEK.fullmatch(run)
+        try:
+            return date(int(m[1]), int(m[2]), min(int(m[3]) * 7 - 6, 28)) if m else None
+        except ValueError:
+            return None
+
+    for topic, open_runs in has.items():
+        named = [b for b in homes.get(topic, {}) if b[1] in open_runs]
+        made |= {(b[1], topic) for b in named}
+        left = [r for r in open_runs if (r, topic) not in made]
+        for b, days in sorted(homes.get(topic, {}).items(), key=lambda item: (min(item[1] or ["9999"]), item[0])):
+            if b in named or not left:
+                continue
+            try:
+                day = date.fromisoformat(min(days)) if days else None
+            except ValueError:
+                day = None
+            run = min(left, key=lambda r: (abs((starts(r) - day).days) if day and starts(r) else 9999, left.index(r)))
+            made.add((run, topic))
+            left.remove(run)
+    return made
+
+
+def _videos_to_check(brand, recordings, posts):
+    """How many delivered clips nobody has said yes or no to on the page of finished videos. One that is in a post that
+    went out, or is booked or saved, needs no look any more. Read from the records: no video is opened."""
+    rows, bad = FIN.read(brand)
+    if bad:
+        return 0                                        # what was decided cannot be read: Home says so
+    answered = set(FIN.latest(rows))
+    used = {os.path.basename(str(m).replace("\\", "/")) for _b, p in posts if p.status in ("scheduled", "posted", "exported")
+            for m in p.media_paths}
+    waiting = set()
+    for r in recordings:
+        newest = {v["from"]: v for d in VD._earlier(brand, r) for v in d["videos"] if v.get("outcome") in ("delivered", "already")}
+        waiting |= {v["sha256"] for rel, v in newest.items() if v["sha256"] not in answered and v["file"] not in used
+                    and os.path.isfile(brand.path(*rel.split("/")))}
+    return len(waiting)
+
+
 def _steps(brand, posts, unreadable, c, archive, archive_bad, now):
     """(steps, asks, has posts, has video). One row per step, in flow order, read from what each tool
     stores. `asks` is what could come next, as (code, sentence), in the same order. A step that does
@@ -228,13 +290,16 @@ def _steps(brand, posts, unreadable, c, archive, archive_bad, now):
             if not posts and not unreadable and not has_video:
                 ask("write", "Topics are approved and no posts are written yet. Shall I write them?")
             elif not unreadable and not scripts_bad:
-                made = {p.topic_id for _b, p in posts} | {e.get("topic_id") for e in scripts}
-                left = [(run, len({t["topic_id"] for t in rows if t.get("status") == "approved"} - made)) for run, rows in runs]
+                made = _topics_made(runs, posts, scripts)
+                left = [(run, len({t["topic_id"] for t in rows if t.get("status") == "approved" and (run, t["topic_id"]) not in made}))
+                        for run, rows in runs]
                 run, n = next((r for r in left if r[1]), ("", 0))
                 if n:
                     ask("write", "%s in '%s' %s not written yet. Shall I write %s?"
                         % (_n(n, "approved topic"), run, "is" if n == 1 else "are", "it" if n == 1 else "them"))
             if choose:
+                ask("approve-topics", "%s waiting for your yes. Shall I show %s to you?"
+                    % (_n(choose, "topic idea is", "topic ideas are"), "it" if choose == 1 else "them"))
                 return YOURS, "%d chosen, %d to choose in the chat" % (chosen, choose)
             return DONE, "%s chosen" % _n(chosen or len(approved), "topic")
         if waiting:
@@ -317,7 +382,10 @@ def _steps(brand, posts, unreadable, c, archive, archive_bad, now):
         started = sum(1 for folder in made if os.path.isdir(folder) and os.listdir(folder))
         delivered = sum(1 for r in recordings if os.path.isfile(os.path.join(VD.inbox_for(brand, r), VD.MANIFEST_FILE))
                         or os.path.isfile(os.path.join(VC.recording_dir(brand, r), VC.CLIPPED_BEFORE)))
-        left = len(recordings) - delivered
+        left, look = len(recordings) - delivered, _videos_to_check(brand, recordings, posts)
+        if look:
+            ask("check-videos", "%s waiting for you to watch. Shall I open the page where you say yes or send %s back?"
+                % (_n(look, "finished video is", "finished videos are"), "it" if look == 1 else "them"))
         if left:
             ask("make-clips", "%s not been made into finished clips yet. Shall I carry on with %s?"
                 % (_n(left, "recording has", "recordings have"), "it" if left == 1 else "them"))
@@ -602,20 +670,28 @@ def overview(brand, now=None):
     if last_short and today <= last_short < today + timedelta(days=7):
         return finish("more-shorts", "The daily shorts plan runs out on %s. Shall I bring in more shorts?"
                       % _say_day(last_short))
+
+    def from_before():
+        try:
+            before = [i for i in EARLIER.items(brand) if i["stage"] == "draft" and "approve" in i["can"] and not i["is_sent_back"]]
+        except StudioError:
+            before = []                                 # the board says that record could not be read
+        return before and ("read-earlier", "%s from before waiting for your yes. Shall I open the board so you can read %s?"
+                           % (_n(len(before), "draft is", "drafts are"), "it" if len(before) == 1 else "them"))
+
     if rows:
-        more = [sentence for code, sentence in asks if code == "write"]         # the next week can be written meanwhile
-        return finish("all-set", " ".join(["All set.", NEXT_UP[rows[0]["kind"]] % rows[0]["local"]] + more))
+        theirs = next((a for a in asks if a[0] in WAITS_ON_THEM), None) or from_before()
+        up_next = NEXT_UP[rows[0]["kind"]] % rows[0]["local"]
+        if theirs:
+            return finish(theirs[0], "%s %s" % (up_next, theirs[1]))
+        more = [sentence for _code, sentence in asks[:1]]                       # what the Factory can carry on with meanwhile
+        return finish("all-set", " ".join(["All set.", up_next] + more))
     if state.get(SETUP) == NOT_YET:
         return finish("onboard", "%s is not fully set up yet. Shall we finish setting up the brand?" % brand.name)
     if asks:                                            # work in hand comes before starting something new
         return finish(*asks[0])
-    try:
-        before = [i for i in EARLIER.items(brand) if i["stage"] == "draft" and "approve" in i["can"] and not i["is_sent_back"]]
-    except StudioError:
-        before = []                                     # the board says that record could not be read
-    if before:
-        return finish("read-earlier", "%s from before waiting for your yes. Shall I open the board so you can read %s?"
-                      % (_n(len(before), "draft is", "drafts are"), "it" if len(before) == 1 else "them"))
+    if from_before():
+        return finish(*from_before())
     if state["Research on file"] != DONE:
         return finish("research", "Research comes first: shall I look at what people are asking (free from your saved files "
                       "and a web search; anything paid shows its price first), or skip it and plan now?")

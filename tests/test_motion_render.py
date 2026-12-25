@@ -77,6 +77,9 @@ class TestPlanning(ClipCase):
         self.assertTrue(motion["opens"])
         self.assertLess(motion["beats"][0]["start"], 1.0)
         self.assertIn("credit line", " ".join(motion["notes"]))
+        self.bakery_clips[0]["lower_third"] = "\u5c71\u7530"                # a credit nobody will see needs no font of its own
+        self.write_report(self.bakery, self.bakery_clips)
+        self.assertTrue(self.planned(first)["motion"]["opens"])
 
     def test_a_change_that_would_land_long_after_its_word_is_refused(self):
         beat = dict(COLD, **{"from": "Most dense loaves", "to": "trust the recipe", "cues": {"cold": "Most"}})

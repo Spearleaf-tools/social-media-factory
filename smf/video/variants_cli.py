@@ -163,15 +163,18 @@ def _deliver(args):
     rec = DL.deliver(brands.load(a.brand), a.recording, clip_ids=a.clip, versions=a.version, watched_by=a.watched_by,
                      allow_unverified_words=a.allow_unverified_words, dry_run=a.dry_run, say=print)
     new = [v for v in rec["videos"] if v["outcome"] in ("delivered", "would be delivered")]
+    blocked = sorted(v["file"] for v in rec["videos"] if v["outcome"] == "different")
     print("\n%d video(s) %s, %d already there, %d not delivered."
           % (len(new), "would be delivered" if a.dry_run else "delivered",
-             len([v for v in rec["videos"] if v["outcome"] == "already"]), len(rec["refused"])))
+             len([v for v in rec["videos"] if v["outcome"] == "already"]), len(rec["refused"]) + len(blocked)))
+    if blocked:
+        print("The inbox still holds a different video under this name: %s. Posting would use that one." % ", ".join(blocked))
     held_back = [w for w in rec["words"] if str(w["outcome"]).startswith("not written")]
     if held_back:
         print("%d description(s) were not written. Run describe check to see why." % len(held_back))
     if new and not a.dry_run:
         print("Nothing has been scheduled. Next: shorts, which plans them one a day for a person to approve.")
-    return 0 if rec["videos"] or not rec["refused"] else 1
+    return 1 if blocked or (rec["refused"] and not rec["videos"]) else 0
 
 
 def _status(args):

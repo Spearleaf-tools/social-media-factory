@@ -8,8 +8,9 @@ invented. Each item records where it came from and, separately, whether it may b
     yes          it may appear as it is
 
 THE CONSENT RULE
-A file from the proof folder may ride along on a post only when its item says `anonymised` or
-`yes`. A file in that folder with no item at all is refused: an unaccounted file never ships.
+A file whose item says `no` never rides along on a post, wherever in the brand's folder it is.
+A file from the proof folder may ride along only when its item says `anonymised` or `yes`. A file in
+that folder with no item at all is refused: an unaccounted file never ships.
 Images the Factory renders itself (the brand's Output/visuals) are made only from cleared
 inputs, so they pass.
 
@@ -106,6 +107,15 @@ def items(brand, publishable_only=False):
     return rows
 
 
+def _same_file(a, b):
+    if os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b)):
+        return True
+    try:
+        return os.path.samefile(a, b)                          # the same file, spelled with other capitals
+    except OSError:
+        return False
+
+
 def media_block_reason(brand, media_path):
     """Why this file may not ride on a post, or None when it is cleared."""
     abs_path = media_path if os.path.isabs(media_path) else brand.path(*media_path.replace("\\", "/").split("/"))
@@ -114,16 +124,21 @@ def media_block_reason(brand, media_path):
     if not abs_path.startswith(home):
         return "it is outside this brand's folder, so nobody has said it may be published"
     rel = abs_path[len(home):].replace(os.sep, "/")
+    try:
+        mine = [r for r in (items(brand) if os.path.isfile(registry_path(brand)) else [])
+                if r["file_path"] and _same_file(brand.path(*r["file_path"].split("/")), abs_path)]
+    except sqlite3.Error:
+        return "the proof library cannot be read, so nobody can say whether it may be published"
+    refused = next((r for r in mine if r["may_publish"] not in ("anonymised", "yes")), None)
+    if refused:
+        return "its proof item (%s) is marked 'do not publish'" % refused["proof_id"]
     if rel.startswith("Output/"):
         return None                                           # made by the Factory from cleared inputs
     if rel.startswith("Brand/brand-kit/"):
         return None                                           # the brand's own logo, photos and marks
     if rel.startswith("Inputs/Proof/"):
-        for r in items(brand):
-            if r["file_path"] == rel:
-                if r["may_publish"] in ("anonymised", "yes"):
-                    return None
-                return "its proof item (%s) is marked 'do not publish'" % r["proof_id"]
+        if mine:
+            return None
         return "it is in the proof folder but has no proof item saying whether it may be published"
     return None
 

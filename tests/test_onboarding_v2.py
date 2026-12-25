@@ -124,8 +124,8 @@ class TestTheAnswersFileVersionTwo(PageCase):
             "differentiation": [ok(id="d-%d" % n, others="a", us="b") for n in range(5)],
             "non_negotiables": [ok(id="n-%d" % n, value="x") for n in range(6)]}
         problems = " | ".join(S.validate_intake(intake))
-        for words in ("contrarian has more than 3", "for has more than 2", "differentiation has more than 4",
-                      "non_negotiables has more than 5"):
+        for words in ("up to 3 other beliefs", "up to 2 things you want to be known for", "up to 4 things others do",
+                      "up to 5 things every piece must show"):
             self.assertIn(words, problems)
 
     def test_list_items_need_their_own_id_and_where_it_came_from_is_checked(self):

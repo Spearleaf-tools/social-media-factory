@@ -29,9 +29,10 @@ from smf.addons.answer_video import AnswerVideoError, script as S
 from smf.brands import replace_patiently, write_text_atomic
 from smf.posting import shorts
 from smf.posting.ledger import Lock
-from smf.studio import grounding, render as pictures
-from smf.studio.files import read_json, relative, write_json
+from smf.studio import claims, grounding, render as pictures
+from smf.studio.files import StudioError, read_json, relative, write_json
 from smf.studio.lint import Rules
+from smf.video import deliver as VD
 from smf.video import montage, overlays, transcribe
 from smf.video.common import VideoError, norm_token, probe_duration, probe_shape, programs, run
 from smf.video.variants import disclaimer_in_pixels, grab_frame
@@ -47,6 +48,7 @@ HEARD_ENOUGH = 0.75             # below this share of matching words, the take m
 AI_LINE = "The voice in this video is made with AI."
 AI_LINE_PAIR = "The voices in this video are made with AI. The person asking is not a real customer."
 WORDLESS = re.compile(r"<[^>]*>")
+_SPACE = re.compile(r"\s")
 
 
 # ----------------------------------------------------------------------------- the batch's own record
@@ -59,7 +61,8 @@ def state(brand, batch):
     data = read_json(path, "The record of the batch '%s'" % batch) if os.path.isfile(path) else {}
     if not isinstance(data, dict):
         raise AnswerVideoError("The record of the batch '%s' is damaged, so nothing was made or spent." % batch)
-    for key, empty in (("cap_usd", DEFAULT_CAP_USD), ("spend", []), ("shown", {}), ("approved", {}), ("made", {})):
+    for key, empty in (("cap_usd", DEFAULT_CAP_USD), ("spend", []), ("shown", {}), ("previewed", {}), ("approved", {}),
+                       ("made", {}), ("films", {})):
         data.setdefault(key, empty)
     return data
 
@@ -76,6 +79,49 @@ def change(brand, batch, edit):
 
 def film_of(batch, name):
     return "answer %s %s" % (batch.strip(), name.strip())
+
+
+def film_for(brand, batch, name):
+    """The name of this video's film folder. "winter" + "rye loaf" and "winter rye" + "loaf" read the same once
+    joined, so names with a space in them carry a short mark. One an earlier version made keeps the plain name."""
+    plain = film_of(batch, name)
+    if not _SPACE.search(batch.strip() + name.strip()):
+        return plain
+    data = state(brand, batch)
+    return data["films"].get(name) or (plain if name in data["shown"] else "%s %s" % (plain, _mark(batch, name)))
+
+
+def _mark(batch, name):
+    return hashlib.sha256(json.dumps([batch.strip(), name.strip()]).encode("utf-8")).hexdigest()[:6]
+
+
+def _settle_film(brand, batch, name):
+    """Before anything is drawn: a video from an earlier version that shares its folder with another one moves to a
+    folder of its own. The voice takes go along, because they were paid for."""
+    film = film_for(brand, batch, name)
+    if film == film_of(batch, name) and _SPACE.search(batch.strip() + name.strip()) and _shared(brand, batch, name):
+        film = "%s %s" % (film, _mark(batch, name))
+        takes_before = os.path.join(montage.film_dir(brand, film_of(batch, name)), montage.VOICE_DIR)
+        if os.path.isdir(takes_before):
+            shutil.copytree(takes_before, os.path.join(montage.film_dir(brand, film), montage.VOICE_DIR), dirs_exist_ok=True)
+    if film != film_of(batch, name):
+        change(brand, batch, lambda d: d["films"].update({name: film}))
+
+
+def _shared(brand, batch, name):
+    """Another video, in any batch, also has its pictures in the folder with this plain name."""
+    root = os.path.dirname(S.batch_dir(brand, batch))
+    for other in os.listdir(root):
+        if other.startswith(".") or not os.path.isfile(os.path.join(root, other, STATE_FILE)):
+            continue
+        try:
+            data = state(brand, other)
+        except (AnswerVideoError, StudioError):
+            return True                                         # nobody can say, and moving away is always safe
+        if any(film_of(other, n) == film_of(batch, name) and n not in data["films"] and (other, n) != (batch.strip(), name)
+               for n in data["shown"]):
+            return True
+    return False
 
 
 # ----------------------------------------------------------------------------- voices
@@ -156,7 +202,7 @@ def _voice_plan(brand, script, role, entry):
 
 def takes(brand, batch, name, script):
     """One row per line of the script: its take, its word times, and what is still to be paid for."""
-    folder = os.path.join(montage.film_dir(brand, film_of(batch, name)), montage.VOICE_DIR)
+    folder = os.path.join(montage.film_dir(brand, film_for(brand, batch, name)), montage.VOICE_DIR)
     rows = [None] * len(script["lines"])
     for role, entry in voices_for(brand, script).items():
         plan, numbers = _voice_plan(brand, script, role, entry)
@@ -270,9 +316,10 @@ def preview(brand, batch, name):
     """Draw the pictures and lay everything out to be read. Nothing is sent and nothing is spent."""
     script = S.load(brand, batch, name)
     warnings = _checked(brand, script, name)
+    _settle_film(brand, batch, name)
     rows = takes(brand, batch, name, script)                    # and that every voice may be used
     used, spec = picture_spec(brand, script, name)
-    folder = os.path.join(montage.film_dir(brand, film_of(batch, name)), "pictures")
+    folder = os.path.join(montage.film_dir(brand, film_for(brand, batch, name)), "pictures")
     _files, report = pictures.render_with_report(brand, spec, folder)
     wrong = ["The picture '%s' says \"%s\": %s." % (key, claim["phrase"], claim["why"])
              for key, row in zip(used, report["picture_claims"]) for claim in row["checked"]
@@ -288,7 +335,11 @@ def preview(brand, batch, name):
     shown = {key: {"still": still, "film": films[still]["file"] if still in films else None,
                    "seconds": films[still]["seconds"] if still in films else None}
              for key, still in zip(used, report["files"])}
-    change(brand, batch, lambda d: d["shown"].update({name: shown}))
+
+    def edit(data):
+        data["shown"][name] = shown
+        data["previewed"][name] = fingerprint(brand, batch, name, script, data)      # what a yes may be given to
+    change(brand, batch, edit)
     return {"script": script, "warnings": warnings + report["warnings"] + report["notes"], "cost": cost(rows),
             "overview": report["overview"], "folder": folder, "under": words_under(brand, script)}
 
@@ -300,7 +351,7 @@ def fingerprint(brand, batch, name, script, data):
     shown = data["shown"].get(name)
     if not shown:
         raise AnswerVideoError("Make the preview of '%s' first: there is nothing to say yes to yet." % name)
-    folder = os.path.join(montage.film_dir(brand, film_of(batch, name)), "pictures")
+    folder = os.path.join(montage.film_dir(brand, film_for(brand, batch, name)), "pictures")
     seen = {}
     for key, row in shown.items():
         for file in (row["still"], row["film"]):
@@ -313,18 +364,33 @@ def fingerprint(brand, batch, name, script, data):
     return hashlib.sha256(json.dumps(covered, sort_keys=True).encode("utf-8")).hexdigest()
 
 
+def _needs_another(brand, by, always):
+    """Who has to say yes instead of `by`, as a sentence, or "". In a regulated business it is always the person named
+    for sign-off; in any other (`always`), only when the words need the disclaimer."""
+    who = " ".join(((brand.data.get("compliance") or {}).get("sign_off_by") or "").split())
+    if claims.regulated(brand) and not who:
+        return "%s works in a regulated field, and its settings name nobody who signs off. Add that name first." % brand.name
+    if (always or claims.regulated(brand)) and who and " ".join(by.split()).casefold() != who.casefold():
+        return "These words need a yes from %s, the person this brand named for sign-off." % who
+    return ""
+
+
 def approve(brand, batch, name, by):
     """Record a person's yes to exactly what the preview showed."""
     script = S.load(brand, batch, name)
     _checked(brand, script, name)
-    who = ((brand.data.get("compliance") or {}).get("sign_off_by") or "").strip()
     if not by.strip():
         raise AnswerVideoError("Say who said yes.")
-    if S.needs_disclaimer(brand, script) and who and by.strip().lower() != who.lower():
-        raise AnswerVideoError("These words need a yes from %s, the person this brand named for sign-off." % who)
+    wrong = _needs_another(brand, by, S.needs_disclaimer(brand, script))
+    if wrong:
+        raise AnswerVideoError(wrong)
 
     def edit(data):
-        data["approved"][name] = {"by": by.strip(), "at": _now(), "sha": fingerprint(brand, batch, name, script, data)}
+        sha = fingerprint(brand, batch, name, script, data)
+        if data["previewed"].get(name) != sha:
+            raise AnswerVideoError("The words, the pictures or a voice may have changed since the preview of '%s', so a yes "
+                                   "to it was not recorded. Make the preview again, show it, then record the yes." % name)
+        data["approved"][name] = {"by": by.strip(), "at": _now(), "sha": sha}
     change(brand, batch, edit)
 
 
@@ -336,6 +402,9 @@ def _approved(brand, batch, name, script):
     if yes["sha"] != fingerprint(brand, batch, name, script, data):
         raise AnswerVideoError("The words, the pictures or a voice changed after %s said yes to '%s'. Show the new "
                                "preview and ask again." % (yes["by"], name))
+    wrong = _needs_another(brand, yes["by"], False)
+    if wrong:
+        raise AnswerVideoError("The yes to '%s' came from %s. %s" % (name, yes["by"], wrong))
     return data
 
 
@@ -374,7 +443,7 @@ def speak(brand, batch, name, confirm=False):
         d["spend"].append({"at": _now(), "video": name, "characters": bill["characters"], "usd": round(bill["usd"], 4)})
     change(brand, batch, book)
 
-    film = film_of(batch, name)
+    film = film_for(brand, batch, name)
     plan_path = os.path.join(montage.film_dir(brand, film), montage.PLAN_FILE)
     try:
         for role, entry in voices_for(brand, script).items():
@@ -564,15 +633,18 @@ def render(brand, batch, name, say=print):
     rows = takes(brand, batch, name, script)
     if not all(r["voiced"] and r["heard"] for r in rows):
         raise AnswerVideoError("Some lines have no voice yet. Make the voice first.")
-    film, shown = film_of(batch, name), data["shown"][name]
+    film, shown = film_for(brand, batch, name), data["shown"][name]
     home = montage.film_dir(brand, film)
     final = os.path.join(home, montage.FILM_FILE)
-    working = os.path.join(home, "captions.working.mp4")
+    # Everything is made in a folder of its own and moved over at the very end, so a failure costs nothing that was
+    # there, and a film with no captions never has the finished film's name.
+    stage = tempfile.mkdtemp(prefix=film + " making-", dir=os.path.dirname(home))       # new, so nobody else's
+    making = os.path.basename(stage)
+    working = os.path.join(stage, "captions.working.mp4")
     scratch = tempfile.mkdtemp(prefix="answer-")
-    kept = False
     try:
         places = one_recording(rows, scratch, os.path.join(scratch, "voice.wav"))
-        shutil.copyfile(os.path.join(scratch, "voice.wav"), os.path.join(home, "voice.wav"))
+        shutil.copyfile(os.path.join(scratch, "voice.wav"), os.path.join(stage, "voice.wav"))
         lengths = [b - a for a, b in places]
         late, notes = S.timing(script, lengths)
         if late:
@@ -580,17 +652,18 @@ def render(brand, batch, name, say=print):
         shots = shots_for(script, [s + S.GAP for s in lengths], shown)
         sources = {}
         for key, row in shown.items():
-            sources[key] = {"file": "pictures/" + row["still"], "credit": montage.TITLE_CREDIT}
+            sources[key] = {"file": relative(brand, os.path.join(home, "pictures", row["still"])),
+                            "credit": montage.TITLE_CREDIT}
             if row["film"]:
                 moving = "moving-%d.mp4" % len(sources)
-                _plain_colour(os.path.join(home, "pictures", row["film"]), os.path.join(home, moving))
+                _plain_colour(os.path.join(home, "pictures", row["film"]), os.path.join(stage, moving))
                 sources[key + " moving"] = {"file": moving, "credit": montage.TITLE_CREDIT}
-        write_json(os.path.join(home, montage.PLAN_FILE), {
+        write_json(os.path.join(stage, montage.PLAN_FILE), {
             "title": script["title"], "size": [overlays.CANVAS_W, overlays.CANVAS_H], "fps": FPS, "gap": S.GAP,
             "background": brand.colours["ground"], "voice": {"recording": "voice.wav"}, "sources": sources,
             "lines": [{"say": line["say"], "from": a, "to": b, "shots": s, "fact_source": line.get("source") or ""}
                       for line, (a, b), s in zip(script["lines"], places, shots)]})
-        report = montage.render(brand, film, say=lambda *_: None)
+        report = montage.render(brand, making, say=lambda *_: None)
 
         words, starts = [], [line["start"] for line in report["timeline"]["lines"]]
         for i, (line, row) in enumerate(zip(script["lines"], rows)):
@@ -601,7 +674,7 @@ def render(brand, batch, name, say=print):
         length = report["timeline"]["seconds"]
         drawn = _overlays(brand, scratch, script, words, length, joins=starts[1:])
         say("Putting the captions on...")
-        _burn(final, drawn, working)
+        _burn(os.path.join(stage, montage.FILM_FILE), drawn, working)
 
         picture, sound, loud = _seconds_of(working, "v:0"), _seconds_of(working, "a:0"), loudness(working)
         shape = probe_shape(working)
@@ -618,51 +691,84 @@ def render(brand, batch, name, say=print):
         if wrong:
             raise AnswerVideoError("The finished video did not pass its checks, so it was not kept.", wrong)
         moments = [start + min(1.0, span / 2.0) for start, span in zip(starts, lengths)]
-        _contact_sheet(working, moments, os.path.join(home, montage.SHEET_FILE))
-        write_text_atomic(os.path.join(home, "description.txt"), words_under(brand, script), newline="\n")
-        replace_patiently(working, final)
-        kept = True
+        _contact_sheet(working, moments, os.path.join(stage, montage.SHEET_FILE))
+        write_text_atomic(os.path.join(stage, "description.txt"), words_under(brand, script), newline="\n")
+        replace_patiently(working, os.path.join(stage, montage.FILM_FILE))
+        for file in sorted(os.listdir(stage), key=lambda n: n == montage.FILM_FILE):           # the film itself last
+            if os.path.isfile(os.path.join(stage, file)):
+                replace_patiently(os.path.join(stage, file), os.path.join(home, file))
+        os.utime(os.path.join(home, montage.REPORT_FILE))       # these checks came after montage's: `deliver` goes by it
     except VideoError as e:
         raise AnswerVideoError("The video was not finished. %s" % e, getattr(e, "findings", None) or [])
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
-        for path in [working] + ([] if kept else [final]):               # a film with no captions is never left behind
-            if os.path.isfile(path):
-                os.remove(path)
+        shutil.rmtree(stage, ignore_errors=True)
     change(brand, batch, lambda d: d["made"].update({name: {"sha": _sha(final), "yes": d["approved"][name]["sha"], "at": _now()}}))
     return {"film": final, "sheet": os.path.join(home, montage.SHEET_FILE), "seconds": picture, "sound": sound,
             "lufs": loud, "answer_by": S.answer_ends(script, lengths), "notes": notes, "captions": drawn.caption_lines}
 
 
 # ----------------------------------------------------------------------------- on to posting
+def _posting_name(batch, name):
+    """The name in the finished-videos folder, without its ending. When shortening or joining the two names could
+    make it read like another video's, it carries a short mark."""
+    stem = "%s-%s" % (brands.slugify(batch), brands.slugify(name))
+    plain = "-" not in batch and stem == "%s-%s" % (batch.strip(), name.strip())
+    return stem if plain else "%s-%s" % (stem, _mark(batch, name))
+
+
+def _handed_before(folder, batch, name, script, sha):
+    """The unmarked name an earlier version gave this video there, when that is what lies there now, or ""."""
+    stem = "%s-%s" % (brands.slugify(batch), brands.slugify(name))
+    video, words = (os.path.join(folder, stem + ending) for ending in (".mp4", ".txt"))
+    if not os.path.isfile(video):
+        return ""
+    if _sha(video) == sha:
+        return stem
+    try:
+        with open(words, "r", encoding="utf-8-sig", errors="replace") as f:
+            return stem if f.readline().strip() == script["title"].strip() else ""       # else another video's
+    except OSError:
+        return stem                                             # nobody can say whose it is, so it is not passed by
+
+
+def _there(path, same):
+    return "none" if not os.path.lexists(path) else "same" if os.path.isfile(path) and same(path) else "different"
+
+
+def _reads(path, words):
+    with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
+        return f.read().strip() == words.strip()
+
+
 def hand_over(brand, batch, name, confirm=False):
-    """Copy the finished video and its words to the brand's finished-videos folder. Posts nothing."""
+    """Copy the finished video and its words to the brand's finished-videos folder. Posts nothing, and never
+    replaces a video or words that are there: both are looked at before either is written."""
     script = S.load(brand, batch, name)
     data = _approved(brand, batch, name, script)
-    home = montage.film_dir(brand, film_of(batch, name))
+    home = montage.film_dir(brand, film_for(brand, batch, name))
     final, made = os.path.join(home, montage.FILM_FILE), data["made"].get(name)
     if not made or not os.path.isfile(final) or made["sha"] != _sha(final) or made["yes"] != data["approved"][name]["sha"]:
         raise AnswerVideoError("There is no finished video of '%s' for the words that were approved. Make it first." % name)
     folder, _inside = shorts.inbox_folder(brand)
-    stem = "%s-%s" % (brands.slugify(batch), brands.slugify(name))
-    target = os.path.join(folder, stem + ".mp4")
-    if os.path.exists(target):
-        if _sha(target) == made["sha"]:
-            return {"copied": False, "already": True, "folder": folder, "file": stem + ".mp4"}
+    words = words_under(brand, script)
+    stem = _handed_before(folder, batch, name, script, made["sha"]) or _posting_name(batch, name)
+    target, beside = os.path.join(folder, stem + ".mp4"), os.path.join(folder, stem + ".txt")
+    out = {"copied": False, "already": False, "folder": folder, "file": stem + ".mp4"}
+    video, text = _there(target, lambda p: _sha(p) == made["sha"]), _there(beside, lambda p: _reads(p, words))
+    if video == "different":
         raise AnswerVideoError("A different video called %s is already there, and it may have been posted. Nothing was "
                                "changed. Move it away first if this one should take its place." % (stem + ".mp4"))
-    if not confirm:
-        return {"copied": False, "already": False, "folder": folder, "file": stem + ".mp4"}
-    write_text_atomic(os.path.join(folder, stem + ".txt"), words_under(brand, script), newline="\n")
-    fd, working = tempfile.mkstemp(prefix=".tmp-", dir=folder)
-    os.close(fd)
-    try:
-        shutil.copyfile(final, working)
-        replace_patiently(working, target)
-    finally:
-        if os.path.exists(working):
-            os.remove(working)
-    return {"copied": True, "already": False, "folder": folder, "file": stem + ".mp4"}
+    if text == "different":
+        raise AnswerVideoError("%s is already there, and its words are not the ones that were approved for this video. "
+                               "Nothing was changed. Look at it, and move it away first if the approved words should "
+                               "take its place." % (stem + ".txt"))
+    if video == text == "same":
+        return dict(out, already=True)
+    if confirm and "different" in (VD._write_new(words, beside), VD._copy_new(final, target)):
+        raise AnswerVideoError("Another file with the name %s arrived there at the same moment. It was left as it is. Do "
+                               "this again." % stem)
+    return dict(out, copied=bool(confirm))
 
 
 def where(brand, path):

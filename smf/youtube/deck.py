@@ -434,7 +434,7 @@ def _draw_share(s, kit):
 
 def _side(name, part, rect, win):
     x, y, w, h = rect
-    items = "".join('<div class="pitem" data-fit="%s point" data-min="36" data-fitgroup="points" style="font-size:64px;">'
+    items = "".join('<div class="pitem" dir="auto" data-fit="%s point" data-min="36" data-fitgroup="points" style="font-size:64px;">'
                     '%s<span>%s</span></div>'
                     % (name, L.ICONS["check" if win else "cross"], _e(p)) for p in (part.get("items") or []))
     return ('<div class="panel%s" data-fitbox="%s" style="left:%dpx;top:%dpx;width:%dpx;height:%dpx;">%s%s</div>'
@@ -461,7 +461,7 @@ def _draw_steps(s, kit):
 
 
 def _draw_list(s, kit):
-    items = "".join('<div class="pitem" data-fit="item %d" data-min="38" data-fitgroup="items" style="font-size:66px;'
+    items = "".join('<div class="pitem" dir="auto" data-fit="item %d" data-min="38" data-fitgroup="items" style="font-size:66px;'
                     'margin-top:.5em;">%s<span>%s</span></div>' % (i, L.ICONS["check"], _e(t)) for i, t in enumerate(s["items"], 1))
     return C.box("slide", MAIN, L.fit("title", _e(s["title"]), 100, 54, "h") + items, "box top", "padding-top:40px;")
 
@@ -495,9 +495,9 @@ def _draw_picture(s, kit, brand):
     path = C.brand_picture(brand, s["image"], "picture", folder=brand.home)
     room_w, room_h, pad = 1680, (760 if s.get("caption") else 880), 28
     try:
-        from PIL import Image
+        from PIL import Image, ImageOps
         with Image.open(path) as im:
-            pic_w, pic_h = im.size
+            pic_w, pic_h = ImageOps.exif_transpose(im).size             # as the browser turns it
     except Exception:
         raise YouTubeError("The picture '%s' could not be opened as an image." % s["image"])
     scale = min((room_w - 2 * pad) / float(pic_w), (room_h - 2 * pad) / float(pic_h))
@@ -613,35 +613,50 @@ def render(brand, spec, out_dir, script=None, proof_ids=(), renderer=None):
     name = slugify(spec.get("name") or "deck", "deck", 32)
     written, shrunk = [], []
 
-    def draw(r):
+    def draw(r, folder):
         before = len(r.refused)
         for i, slide in enumerate(slides, 1):
-            path = out_dir / ("%s-%02d-%s.png" % (name, i, slide.name))
+            path = folder / ("%s-%02d-%s.png" % (name, i, slide.name))
             info = r.render(slide.html, path, slide.size, slide.label)
             written.append(path)
             shrunk.extend(dict(item, slide=i) for item in info["shrunk"])
         return r.refused[before:]
 
+    with C.staged(out_dir) as (staging, place):
+        try:
+            if renderer is not None:
+                asked = draw(renderer, staging)
+            else:
+                with Renderer() as r:
+                    asked = draw(r, staging)
+            pdf_path, pdf_notes = images_to_pdf(written, staging / (name + ".pdf"))
+            sheet = contact_sheet(written, staging / SHEET_NAME)
+        except (RenderError, PdfError) as e:
+            raise YouTubeError("%s Nothing was changed: a deck drawn before is still as it was." % e)
+        report = {"brand": brand.id, "size": list(SIZE), "folder": str(out_dir), "files": [p.name for p in written],
+                  "pdf": pdf_path.name, "contact_sheet": sheet.name,
+                  "headings_in_order": [heading_of(s) for s in spec["slides"]],
+                  "unverified": unverified, "shrunk_to_fit": shrunk, "notes": list(kit.notes) + list(pdf_notes),
+                  "fonts": {f.role: "%s (%s)" % (f.path.name, f.origin) for f in kit.faces},
+                  "network_requests": asked, "made_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+        _write_json_atomic(staging / REPORT_NAME, report)
+        names = report["files"] + [pdf_path.name, sheet.name]
+        last = _files_of_last_deck(out_dir)
+        place(names + [REPORT_NAME])
+    for old in last - set(names):                           # a slide that is no longer in the deck
+        try:
+            (out_dir / old).unlink()
+        except OSError:
+            pass
+    return [out_dir / n for n in names], report
+
+
+def _files_of_last_deck(out_dir):
+    """The names the last drawing's own report lists, and nothing else that is in the folder."""
     try:
-        if renderer is not None:
-            asked = draw(renderer)
-        else:
-            with Renderer() as r:
-                asked = draw(r)
-        pdf_path, pdf_notes = images_to_pdf(written, out_dir / (name + ".pdf"))
-        sheet = contact_sheet(written, out_dir / SHEET_NAME)
-    except (RenderError, PdfError) as e:
-        for p in written:                                   # half a deck is worse than none
-            try:
-                p.unlink()
-            except OSError:
-                pass
-        raise YouTubeError(str(e))
-    report = {"brand": brand.id, "size": list(SIZE), "folder": str(out_dir), "files": [p.name for p in written],
-              "pdf": pdf_path.name, "contact_sheet": sheet.name,
-              "headings_in_order": [heading_of(s) for s in spec["slides"]],
-              "unverified": unverified, "shrunk_to_fit": shrunk, "notes": list(kit.notes) + list(pdf_notes),
-              "fonts": {f.role: "%s (%s)" % (f.path.name, f.origin) for f in kit.faces},
-              "network_requests": asked, "made_at": time.strftime("%Y-%m-%d %H:%M:%S")}
-    _write_json_atomic(out_dir / REPORT_NAME, report)
-    return written + [pdf_path, sheet], report
+        with open(out_dir / REPORT_NAME, "r", encoding="utf-8") as f:
+            report = json.load(f)
+        names = list(report["files"]) + [report["pdf"]]
+    except (OSError, ValueError, KeyError, TypeError):
+        return set()
+    return {n for n in names if isinstance(n, str) and n == os.path.basename(n) and n.endswith((".png", ".pdf"))}

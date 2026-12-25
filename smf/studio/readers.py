@@ -30,7 +30,7 @@ from datetime import datetime, timezone
 from smf import brands
 from smf.research.store import slugify
 from smf.studio import feedback, grounding, journal
-from smf.studio.files import StudioError, as_brand, own_lines, read_json, read_text, relative, text_files, write_json
+from smf.studio.files import StudioError, as_brand, own_text, read_json, read_text, relative, text_files, write_json
 
 ROLES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".claude/agents")
 FACTS, COLD = "fact-checker", "cold-reader"
@@ -218,7 +218,7 @@ def places(brand):
         rel = relative(brand, path)
         if journal.is_journal(brand, path) or os.path.normcase(path).startswith(away) or rel == "Brand/audience.md":
             continue
-        text = "\n".join(own_lines(brand, rel, read_text(path)[0]))
+        text = own_text(brand, rel, read_text(path)[0])
         if text:
             out.append({"place": rel, "note": "", "text": text, "backs": True})
     for path in text_files(brand.path(*grounding.RESEARCH_DIR), (".csv",)):

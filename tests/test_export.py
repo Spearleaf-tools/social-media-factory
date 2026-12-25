@@ -12,11 +12,13 @@ import sys
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from smf import brands                                                # noqa: E402
+from smf.posting import ledger                                        # noqa: E402
 from smf.studio import export as X                                    # noqa: E402
 from smf.studio import posts as P                                     # noqa: E402
 from smf.studio import review_cli                                     # noqa: E402
@@ -114,7 +116,8 @@ class TestWhatLandsInTheFolder(ExportCase):
         clip = self.image("Output/visuals/clip-cover.png")
         tiktok = self.approved("tt-1", platform="tiktok", media_paths=[clip], first_comment="Classes open Monday.",
                                scheduled_time_local="2026-10-05 06:30")
-        youtube = self.approved("yt-1", platform="youtube", media_paths=[clip], scheduled_time_local="2026-10-06 12:00")
+        youtube = self.approved("yt-1", platform="youtube", media_paths=[self.image("Output/visuals/clip.mp4")],
+                                scheduled_time_local="2026-10-06 12:00")
         folder = Path(self.run_export([self.save([tiktok, youtube])]).folder)
         readme = (folder / "README.txt").read_text(encoding="utf-8")
         steps = readme[readme.index("WHERE TO PASTE"):readme.index("IF SOMETHING NEEDS TO CHANGE")]
@@ -196,6 +199,27 @@ class TestOnlyWhatWasApprovedGetsOut(ExportCase):
         self.assertEqual([e["post_id"] for e in report.exported], ["a"])
         self.assertEqual(report.waiting, {"lint_pass": 1})
         self.assertEqual(S.read_history(path)[-1]["actor"], "export")
+
+    def test_a_post_that_repeats_a_booked_one_is_not_put_up_by_hand_as_well(self):
+        from smf.posting.ledger import Ledger
+        when = {"scheduled_time_iso": "2099-01-05T11:30:00Z", "scheduled_time_local": "2099-01-05 06:30"}
+        booked, twin = self.approved("p1", **when), self.approved("p2", **when)
+        led = Ledger(self.brand)
+        led.mark_sent(led.reserve(booked, "metricool", 101, batch="week-1.json")[0], "900")
+        path = self.save([twin])
+        with self.assertRaises(X.ExportError) as cm:
+            self.run_export([path])
+        self.assertIn("p2: another post with exactly the same words", str(cm.exception))
+        self.assertEqual(P.load_batch(path, self.brand.id)[0][0].status, "approved")
+
+    def test_a_reply_for_x_that_was_approved_still_goes_in_the_folder_to_post_by_hand(self):
+        words = "The whole recipe: https://example.com/starter"
+        good = self.approved("x1", platform="twitter", text="Rye starters like warmth.", first_comment=words)
+        bad = self.approved("x2", platform="twitter", text="Rye loves a long rest.", first_comment="Ask the team at Harbour Street Cafe.")
+        report = self.run_export([self.save([good, bad])])
+        self.assertEqual([e["post_id"] for e in report.exported], ["x1"])
+        self.assertIn(words, (Path(report.exported[0]["folder"]) / "first-comment.txt").read_text(encoding="utf-8"))
+        self.assertIn("never-mention", report.refused[0]["reason"])                 # what it says is still checked
 
     def test_an_approved_post_that_no_longer_passes_this_brands_checks_is_held_back(self):
         rel = self.image()
@@ -358,6 +382,198 @@ class TestSafeToRunTwice(ExportCase):
         self.assertEqual(Path(keep).read_text(encoding="utf-8"), "remember the flour order")
 
 
+class TestWhatChangedMeanwhile(ExportCase):
+    """A stopped run, a post that moved on while its files were copied, marks in the table, another date, another brand."""
+    AT = "2026-10-05 06:30"
+
+    def rows(self, folder):
+        text = (Path(folder) / "schedule.csv").read_bytes().decode("utf-8-sig")
+        return {r["post_id"]: r for r in csv.DictReader(io.StringIO(text, newline=""))}
+
+    def stopped(self, path):
+        """What an export of an earlier version left when it died: the post folders are there, and not listed."""
+        with mock.patch.object(X, "_mark_exported", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.run_export([path])
+        os.remove(self.brand.path("Output", "ready-to-post", RUN, "manifest.json"))
+
+    def test_a_stopped_run_never_passes_off_an_old_picture_or_comment(self):
+        rel = self.image()
+        old = dict(platform="instagram", media_paths=[rel], first_comment="Order Monday.", alt_text="A loaf.")
+        changes = [("picture", (1, 2, 3), {}), ("comment", None, {"first_comment": "Order Friday."}),
+                   ("no comment", None, {"first_comment": ""}), ("alt text", None, {"alt_text": "Two loaves."})]
+        for n, (what, rgb, change) in enumerate(changes):
+            with self.subTest(what):
+                self.image()
+                pid = "p%d" % n
+                path = self.save([self.approved(pid, **old)], pid + ".json")
+                self.stopped(path)
+                if rgb:
+                    self.image(rgb=rgb)
+                P.save_batch([self.approved(pid, **dict(old, **change))], path, {})
+                report = self.run_export([path])
+                self.assertEqual((report.exported, report.already), ([], []))
+                self.assertIn("is not what you approved", report.refused[0]["reason"])
+                self.assertEqual(self.on_disk(path, pid).status, "approved")
+
+    def test_a_stopped_run_with_nothing_changed_is_finished_whatever_the_computer_dropped_in(self):
+        path = self.save([self.approved("a", platform="instagram", media_paths=[self.image()], first_comment="Hi.")])
+        self.stopped(path)
+        folder = Path(self.brand.path("Output", "ready-to-post", RUN), "no-date instagram person a")
+        (folder / ".DS_Store").write_bytes(b"x")
+        report = self.run_export([path])
+        self.assertEqual(([a["post_id"] for a in report.already], report.refused), (["a"], []))
+        self.assertEqual(self.on_disk(path, "a").status, "exported")
+        self.assertEqual(list(self.rows(report.folder)), ["a"])
+
+    def test_a_post_turned_down_or_booked_while_its_files_are_copied_is_not_handed_over(self):
+        ids = ("no", "booked", "sending", "moved", "fine")
+        path = self.save([self.approved(pid, text="We proof the dough overnight. This is the %s loaf." % pid) for pid in ids])
+        build, store, done = X._build_post_folder, S.BatchStore(self.brand, [path]), []
+
+        def slow(*args):
+            if not done:
+                done.append(1)
+                store.reject("no", 0, "changed my mind")
+                posts, meta = P.load_batch(path, self.brand.id)
+                posts[1].status = "scheduled"
+                posts[3].scheduled_time_local = self.AT
+                P.save_batch(posts, path, meta)
+                ledger.Ledger(self.brand).reserve(posts[2], "metricool", "1", batch=os.path.basename(path))
+            return build(*args)
+
+        with mock.patch.object(X, "_build_post_folder", slow):
+            report = self.run_export([path])
+        self.assertEqual([e["post_id"] for e in report.exported], ["fine"])
+        self.assertEqual([r["post_id"] for r in report.refused], ["no", "booked", "sending", "moved"])
+        self.assertEqual([n for n in os.listdir(report.folder) if (Path(report.folder) / n).is_dir()],
+                         ["no-date linkedin person fine"])
+        self.assertEqual(list(self.rows(report.folder)), ["fine"])
+        self.assertEqual([self.on_disk(path, pid).status for pid in ids],
+                         ["rejected", "scheduled", "approved", "approved", "exported"])
+        self.assertFalse(os.path.exists(path + ".lock"))
+
+    def test_when_every_post_moved_on_there_is_no_folder_at_all(self):
+        path = self.save([self.approved("a")])
+        build, store = X._build_post_folder, S.BatchStore(self.brand, [path])
+        with mock.patch.object(X, "_build_post_folder", lambda *a: (store.reject("a", 0), build(*a))[1]):
+            report = self.run_export([path])
+        self.assertEqual((report.exported, len(report.refused)), ([], 1))
+        self.assertEqual(os.listdir(self.brand.path("Output", "ready-to-post")), [])
+
+    def marked(self, change):
+        """Export a, let `change` alter the table as a person would, then export b the same day."""
+        first = self.run_export([self.save([self.approved("a", scheduled_time_local="2026-10-06 06:30")], "one.json")])
+        table = Path(first.folder) / "schedule.csv"
+        table.write_bytes(change(table.read_bytes().decode("utf-8-sig")))
+        self.run_export([self.save([self.approved("b", scheduled_time_local=self.AT)], "two.json")])
+        return Path(first.folder)
+
+    def test_a_mark_typed_in_the_table_is_still_there_after_the_next_export(self):
+        def tick(text):
+            head, row = text.splitlines()
+            return "%s,Posted,\r\n%s,Done by Jamie é,see note\r\n" % (head, row)
+
+        for name, saved in (("as we wrote it", lambda t: tick(t).encode("utf-8-sig")),
+                            ("plain CSV on Windows", lambda t: tick(t).encode("cp1252")),
+                            ("semicolons", lambda t: tick(t).replace(",", ";").encode("utf-8"))):
+            with self.subTest(name):
+                self.tearDown()
+                self.setUp()
+                folder = self.marked(saved)
+                rows = self.rows(folder)
+                self.assertEqual(list(rows), ["b", "a"])
+                self.assertEqual((rows["a"]["Posted"], rows["a"][""], rows["b"]["Posted"]), ("Done by Jamie é", "see note", ""))
+                self.assertEqual([f for f in os.listdir(folder) if "left it" in f], [])
+
+    def test_what_cannot_be_carried_over_is_kept_in_a_copy(self):
+        folder = self.marked(lambda text: (text + "remember the flour order\r\n").encode("utf-8"))
+        self.assertEqual(list(self.rows(folder)), ["b", "a"])
+        self.assertIn(b"remember the flour order", (folder / "schedule, as you left it.csv").read_bytes())
+        (folder / "schedule.csv").write_bytes(b"\xff not a table")
+        self.run_export([self.save([self.approved("c")], "three.json")])
+        self.assertEqual((folder / "schedule, as you left it 2.csv").read_bytes(), b"\xff not a table")
+        self.assertEqual(sorted(self.rows(folder)), ["a", "b", "c"])
+
+    def test_a_table_nobody_touched_leaves_no_copy(self):
+        folder = self.marked(lambda text: text.encode("utf-8-sig"))
+        self.assertEqual([f for f in os.listdir(folder) if f.endswith(".csv")], ["schedule.csv"])
+
+    def copies(self, pid):
+        return sorted(p.parent.name for p in Path(self.brand.path("Output", "ready-to-post")).glob("*/* %s" % pid))
+
+    def test_a_run_stopped_while_naming_the_folders_is_finished_another_day_without_a_second_copy(self):
+        path, name, seen = self.save([self.approved("a"), self.approved("b")]), X.replace_patiently, []
+
+        def dies(src, dst):
+            if os.path.isdir(src):
+                seen.append(dst)
+                if len(seen) == 2:
+                    raise KeyboardInterrupt
+            return name(src, dst)
+
+        with mock.patch.object(X, "replace_patiently", dies), self.assertRaises(KeyboardInterrupt):
+            self.run_export([path])
+        report = X.export_posts(self.brand, [path], run_date="2026-10-05")
+        self.assertEqual(([e["post_id"] for e in report.exported], [a["post_id"] for a in report.already]), (["b"], ["a"]))
+        self.assertEqual((self.copies("a"), self.copies("b")), ([RUN], ["2026-10-05"]))
+        self.assertEqual([self.on_disk(path, pid).status for pid in "ab"], ["exported", "exported"])
+
+    def test_a_table_open_in_another_program_stops_it_plainly_and_leaves_no_copy_behind(self):
+        path, write = self.save([self.approved("a")]), X._write_text
+
+        def held(name, *rest, **kw):
+            if name.endswith("schedule.csv"):
+                raise PermissionError("in use")
+            return write(name, *rest, **kw)
+
+        with mock.patch.object(X, "_write_text", held), self.assertRaises(X.ExportError) as cm:
+            self.run_export([path])
+        self.assertIn("open in another program", str(cm.exception))
+        self.assertEqual((self.on_disk(path, "a").status, self.copies("a")), ("approved", []))
+        report = X.export_posts(self.brand, [path], run_date="2026-10-05")
+        self.assertEqual([e["post_id"] for e in report.exported], ["a"])
+        self.assertEqual((self.on_disk(path, "a").status, self.copies("a")), ("exported", ["2026-10-05"]))
+
+    def test_the_same_words_for_another_day_get_a_folder_of_their_own(self):
+        one = self.save([self.approved("in-1", scheduled_time_local="2026-10-05 06:30")], "day05.json")
+        two = self.save([self.approved("in-1", scheduled_time_local="2026-10-06 06:30")], "day06.json")
+        first, second = self.run_export([one]), self.run_export([two])
+        self.assertEqual((len(second.exported), second.already), (1, []))
+        folder = Path(second.exported[0]["folder"])
+        self.assertTrue(folder.name.startswith("2026-10-06") and folder.is_dir())
+        listed = json.loads((Path(first.folder) / "manifest.json").read_text(encoding="utf-8"))["posts"]
+        self.assertEqual([(e["batch"], e["date"]) for e in listed], [("day05.json", "2026-10-05"), ("day06.json", "2026-10-06")])
+
+    def test_a_post_moved_to_another_day_is_held_until_the_old_folder_is_gone(self):
+        path = self.save([self.approved("a", scheduled_time_local="2026-10-05 06:30")])
+        old = Path(self.run_export([path]).exported[0]["folder"])
+        P.save_batch([self.approved("a", scheduled_time_local="2026-10-06 06:30")], path, {})      # it was never marked
+        with self.assertRaises(X.ExportError) as cm:
+            self.run_export([path])
+        self.assertIn("exported before for another time or account", str(cm.exception))
+        (old / "post.txt").unlink()
+        old.rmdir()                                                                                # as it was told to
+        report = self.run_export([path])
+        self.assertEqual([Path(e["folder"]).name for e in report.exported], ["2026-10-06 0630 linkedin person a"])
+        self.assertEqual(self.rows(report.folder)["a"]["date"], "2026-10-06")
+
+    def test_another_brands_folder_is_refused_and_left_as_it_was(self):
+        run = Path(self.brand.path("Output", "ready-to-post", RUN))
+        run.mkdir(parents=True)
+        listed = {"brand": self.clinic.id, "posts": [{"post_id": "c", "folder": "x", "platform": "instagram",
+                                                      "first_line": "Private clinic note"}]}
+        (run / "manifest.json").write_text(json.dumps(listed), encoding="utf-8")
+        (run / ".tmp-export-theirs").mkdir()
+        path, before = self.save([self.approved("a")]), self.tree(run)
+        for check in (True, False):
+            with self.assertRaises(X.ExportError) as cm:
+                self.run_export([path], check_only=check)
+            self.assertIn("does not belong to Maple & Main Bakery", str(cm.exception))
+        self.assertEqual(self.tree(run), before)
+        self.assertEqual(sorted(os.listdir(run)), [".tmp-export-theirs", "manifest.json"])
+        self.assertEqual(self.on_disk(path, "a").status, "approved")
+
+
 class TestNamesEveryComputerAccepts(ExportCase):
     HOSTILE_IDS = ['a/b:c*?"<>|', "CON", "nul.txt", "trailing dot. ", "  leading", "..", "x" * 300, "x" * 299 + "y",
                    "Café déjà vu", "tab\there", "A1", "a1", "quote's", "week 1\\day 2"]
@@ -413,6 +629,20 @@ class TestTheTwoVerbs(ExportCase):
         self.assertEqual(code, 0)
         self.assertIn("No new posts were written", said)
         self.assertIn("1 already exported earlier", said)
+
+    def test_turned_down_and_booked_posts_are_not_called_waiting(self):
+        path = self.save([self.approved("a"), self.post("no", status="rejected"), self.post("out", status="scheduled")])
+        for args in (["--check"], [], []):                   # the last time nothing is left to write
+            code, said = self.say(review_cli.cli_export, ["--brand", "maple-and-main"] + args)
+            self.assertEqual(code, 0)
+            self.assertIn("1 post turned down, so not included.", said)
+            self.assertIn("1 post already scheduled or posted, so not included.", said)
+            self.assertNotIn("not approved yet", said)
+            self.assertNotIn("factory.py review", said)
+        P.save_batch([self.post("no", status="rejected")], path, {})
+        code, said = self.say(review_cli.cli_export, ["--brand", "maple-and-main"])
+        self.assertEqual(code, 1)
+        self.assertIn("every post here was turned down", said)
 
     def test_check_says_what_would_happen_and_writes_nothing(self):
         path = self.save([self.approved("a")])

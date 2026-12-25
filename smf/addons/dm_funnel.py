@@ -514,7 +514,7 @@ def check(brand, plan):
             bad.append("The word '%s' will not work: one word, 3 to 10 capital letters or numbers." % w)
         elif w in brands.COMMON_WORDS or w in stops:
             bad.append("'%s' is a word people type anyway, or one the flow already uses. Pick one that is yours." % w)
-        if k["giveaway"] not in codes:
+        if k["giveaway"] not in codes and k["state"] != "retired":      # an old word may outlive what it gave
             bad.append("The word %s promises a giveaway (%s) that is not on the shelf." % (w, k["giveaway"] or "none named"))
         if k["state"] not in STATES:
             bad.append("The word %s is marked '%s'. It is planned, live or retired." % (w, k["state"]))
@@ -643,14 +643,17 @@ def build(brand, plan):
 
 def ready(brand, plan):
     """[what still stands in the way of telling people to comment the word]. Empty means go."""
-    from smf.addons import dm_funnel_sheets as sheets
     left = list(check(brand, plan)["problems"])
     left += ["%s still needs a yes to its exact words." % p["title"] for p, _why in waiting(brand, plan)]
     if not plan["tool"]:
         left.append("No tool is chosen yet.")
-    if left:
-        return left
-    p = results_path(brand, plan)
+    return left or _untested(brand, plan, results_path(brand, plan))
+
+
+def _untested(brand, plan, p):
+    """What a results sheet does not show as passed. Empty when every test and gate is."""
+    from smf.addons import dm_funnel_sheets as sheets
+    left = []
     if not os.path.isfile(p):
         return ["There are no test results for the flow as it is now. Make the test script, run it from a second account and "
                 "fill in the results sheet. After any change to the messages it has to be run again."]
@@ -735,22 +738,83 @@ def add_post(brand, plan, word, url, published, watching="", caught_up=False, co
     return say
 
 
+def _promise(word, name):
+    return "Comment %s and we'll send you this: %s." % (word, name)
+
+
+def _giveaway(plan, row):
+    return next((g for g in plan["giveaways"] if g["code"] == row["giveaway"]), {"name": "", "offer": ""})
+
+
 def let_posts_ask(brand, plan, word, on):
     """Tell the writing tools whether a post may say "comment WORD". They only ever use a word marked ready, so this
-    is the one switch between a promise in a caption and something that keeps it."""
+    is the one switch between a promise in a caption and something that keeps it. The sentence they use names what the
+    word gives now."""
     row = _row(plan, word)
-    g = next((g for g in plan["giveaways"] if g["code"] == row["giveaway"]), {"name": "", "offer": ""})
+    g = _giveaway(plan, row)
     cta.seed_library(brand)                               # keeps every entry already there
     library, key = read_json(cta.library_path(brand), "The call-to-action library"), "kw-%s" % row["word"].lower()
     entry = next((c for c in library["ctas"] if c.get("id") == key), None)
     if entry is None:
         entry = {"id": key, "kind": "keyword", "keyword": row["word"], "delivers": g["name"], "active": True,
-                 "text": "Comment %s and we'll send you this: %s." % (row["word"], g["name"]), "platforms": ["instagram"]}
+                 "text": _promise(row["word"], g["name"]), "platforms": ["instagram"]}
         library["ctas"].append(entry)
+    if on:
+        gave, text = str(entry.get("delivers") or ""), str(entry.get("text") or "")
+        if not text or text == _promise(row["word"], gave):
+            entry["text"] = _promise(row["word"], g["name"])
+        elif gave and g["name"].casefold() not in (gave + "\n" + text).casefold():
+            raise StudioError("The sentence posts use for %s was written by hand, for \"%s\": \"%s\" The word now gives "
+                              "\"%s\", so nothing was switched on. In the call-to-action library (%s), change that sentence, "
+                              "and change \"delivers\" to the new name. Then do this again."
+                              % (row["word"], gave, text, g["name"], relative(brand, cta.library_path(brand))))
+        entry.update(delivers=g["name"], tested_as=page_code(brand, plan))
     entry["ready"] = on
     write_json(cta.library_path(brand), library)
     if (_offer(brand, g["offer"]) or {}).get("keyword") == row["word"]:
         brands.update(brand.id, {"offers": [{"id": g["offer"], "keyword_ready": on}]})
+
+
+def hold_changed_words(brand, plan):
+    """Take back "comment WORD" from posts wherever what was approved and tested is not what the plan says now. The
+    writing tools read only the library, so each job here looks first. Returns lines for the person.
+
+    `tested_as` marks a word that was switched on here. An earlier version left no such mark, so there the sentence it
+    always wrote, or a results sheet of any kind, is enough: unless that word can be shown to match the flow as it is
+    now, it is taken back. A word a brand set up by hand, with no flow ever built here, is left alone."""
+    if not os.path.isfile(cta.library_path(brand)):
+        return []
+    library = read_json(cta.library_path(brand), "The call-to-action library")
+    rows = {"kw-%s" % k["word"].lower(): k for k in plan["keywords"] if k["state"] != "retired"}
+    on = [c for c in library.get("ctas") or [] if isinstance(c, dict) and c.get("kind") == "keyword" and c.get("ready")
+          and ("tested_as" in c or c.get("id") in rows)]
+    if not on:
+        return []
+    changed = bool(waiting(brand, plan) or _untested(brand, plan, results_path(brand, plan)))
+    built = any(f.startswith("test-results-") and f.endswith(".csv") for f in os.listdir(path(brand)))
+    held, said = [], []
+    for c in on:
+        row, word, gave, text = (rows.get(c.get("id")), str(c.get("keyword") or ""), str(c.get("delivers") or ""),
+                                 str(c.get("text") or ""))
+        name, marked, standard = _giveaway(plan, row or {"giveaway": ""})["name"], "tested_as" in c, text == _promise(word, gave)
+        if not (marked or standard or built):
+            continue
+        same_gift = gave == name or bool(name) and not (marked or standard) and name.casefold() in (gave + "\n" + text).casefold()
+        if changed or row is None or not same_gift:
+            c["ready"] = False
+            held.append(word)
+            said.append("New posts may no longer say \"comment %s\": %s. Posts already out still promise it. Once it is approved "
+                        "and tested again: funnel ready --word %s --confirm."
+                        % (word, "what it sends was changed after it was approved and tested" if marked else
+                           "it was switched on by an earlier version, and nothing shows that what it promises is what was "
+                           "approved and tested in the plan as it is now", word))
+    if held:
+        write_json(cta.library_path(brand), library)
+        flags = [{"id": o["id"], "keyword_ready": False} for o in _offers(brand)
+                 if o.get("keyword") in held and o.get("keyword_ready")]
+        if flags:
+            brands.update(brand.id, {"offers": flags})
+    return said
 
 
 def retire(brand, plan, word, confirm=False):
@@ -769,7 +833,8 @@ MEASURES = ("comments", "taps", "emails")
 
 
 def numbers(brand):
-    """{word: {week: {measure: number}}}. The newest line for a word and a week wins."""
+    """{word: {week: {measure: number}}}. The newest number typed in for a word, a week and a measure wins: one typed in
+    later on its own leaves the others as they were."""
     p, out = path(brand, "weekly-numbers.jsonl"), {}
     if not os.path.isfile(p):
         return out
@@ -778,7 +843,8 @@ def numbers(brand):
             for line in f:
                 if line.strip():
                     r = json.loads(line)
-                    out.setdefault(r["word"], {})[r["week"]] = {m: int(r[m]) for m in MEASURES if r.get(m) is not None}
+                    out.setdefault(r["word"], {}).setdefault(r["week"], {}).update(
+                        {m: int(r[m]) for m in MEASURES if r.get(m) is not None})
     except (OSError, ValueError, KeyError, TypeError):
         raise StudioError("The weekly numbers could not be read, so nothing is reported. Nothing was changed.")
     return out
@@ -909,8 +975,12 @@ def _run(a):
         print(COSTS)
         return 0
     plan = load(brand)
+    held = hold_changed_words(brand, plan)
+    if held and a.job != "check":
+        print("\n".join(held))
     if a.job == "check":
         found = check(brand, plan)
+        found["notes"] = held + found["notes"]
         found["waiting"] = [p["title"] for p, _why in waiting(brand, plan)]
         if a.json:
             print(json.dumps(found, indent=2, ensure_ascii=False))

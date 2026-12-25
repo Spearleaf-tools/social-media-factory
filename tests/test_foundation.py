@@ -369,6 +369,16 @@ class TestStatusStates(unittest.TestCase):
         self.assertEqual(self.ev(before_fingerprints, True, True), "unverified")     # counted once more, then fine
 
 
+    def test_a_key_the_online_check_cannot_check_never_sends_anyone_to_it(self):
+        for name, said in (("OPENAI_API_KEY", "no free way to check"), ("INSTAGRAM_EDITS_KEY", "check the Edits app")):
+            feature = {"id": "x", "built": True, "needs": {"keys": [name]}}
+            with mock.patch.object(keys, "has", return_value=True), mock.patch.object(keys, "fingerprint", return_value="fp"):
+                state, why, nxt = status.evaluate(feature, {}, True)
+            self.assertEqual((state, nxt), ("unverified", ""))
+            self.assertIn(said, why)
+        with mock.patch.object(keys, "has", return_value=True), mock.patch.object(keys, "fingerprint", return_value="fp"):
+            self.assertIn("--verify", status.evaluate(self.FEATURE, {"tiers": {"core": {}}}, True)[2])
+
     def test_a_missing_key_is_named_in_plain_words_never_shown(self):
         with mock.patch.object(keys, "has", return_value=False):
             _, why, nxt = status.evaluate(self.FEATURE, {"tiers": {"core": {}}}, True)
@@ -564,6 +574,28 @@ class TestShellCommandsCannotShowAKey(unittest.TestCase):
         "grep -r --exclude-dir .git TOKEN", "grep -r --include *.py TOKEN",
         "Get-Content \"keys.*\"", "type '.\\k*.env'", "cat .e?v.staging", "echo 'a|b' && cat *",
         "echo \\'hello; cat *", "& 'Get-Content' 'keys.*'",
+        # Dec 25: the bug hunt. A list of the whole folder handed to something that opens each file
+        "find . -type f | xargs grep -n TOKEN", "ls | xargs head -3", "(ls | xargs head)", "cat $(ls)",
+        "find . -type f -print0 | xargs -0 cat", "find . | grep -v node_modules | xargs grep TOKEN",
+        "find . -not -name '*.pyc' | xargs grep TOKEN", "find . | grep '\\.py\\|env' | xargs cat",
+        "Get-ChildItem -File | Get-Content", "Get-Content (Get-ChildItem -File)", "gci | Select-String TOKEN",
+        "Get-ChildItem | ForEach-Object { Get-Content $_ }", "Get-ChildItem `\n -Path . | Get-Content",
+        # other ways to print the environment, and two whole folders side by side
+        "export", "typeset -x", "Get-ChildItem -Path Env:", "ps eww", "ps auxe", "ps -E",
+        "python3 -c \"from os import environ; print(environ)\"", "diff -r . ../old-copy", "git diff --no-index . ../old-copy",
+        # rg told to look at what the ignore file leaves out
+        "rg -nuu TOKEN", "rg -g 'k*' TOKEN", "rg --glob='*' TOKEN",
+        # a second line is a second command, and a line that ends in \\ is not finished
+        "ls\nenv", "echo hi\ngrep -r TOKEN .", "cat *\necho hi", "open -t notes.txt\ncat keys.env", "grep \\\n -r TOKEN .",
+        "grep 'a\nb' -r .", "ls smf\nGet-Content 'keys.*'", "echo x\r\nexport -p",
+        # the environment again, spelled or sent somewhere else, and PowerShell's list of it
+        "env 2>&1", "env > out.txt", "env>out.txt", "env 2>/dev/null", "/usr/bin/env", "ls smf && /usr/bin/env", "sudo env -0", "\"env\"",
+        "env A=1", "set 2>&1", "export > out.txt", "gci -Path env:", "Get-ChildItem Env:\\", "ls $env:TEMP env:",
+        # text that only looks like a commit message or words for a file: something in it runs
+        "git commit -m \"a\n$(env)\"", "git commit -m \"a\"\nenv", "git commit -m \"a\n\" ; cat *\n\"b\"", "git commit -m \"`env`\nb\"",
+        "cat > a.md <<'EOF'\na\nEOF\nenv", "cat > a.md <<'EOF'\na\nEOF\nexport\nEOF", "bash <<'EOF'\nls\nexport\nEOF", "cat > a.md <<EOF\n$(env)\nEOF",
+        "git commit -m \"$(cat <<'EOF'\na\nEOF\nexport\nEOF\n)\"", "git commit -m \"$(cat <<'EOF'\na\n)\"\nexport\n\"\nEOF\n)\"",
+        "bash -c \"ls\nexport\n\"", "find . ! \\( -name '*.md' \\) | xargs cat", "find . -name '*.md' -o -type f | xargs cat",
     ]
     ALLOWED = [
         "open -t keys.env", "notepad keys.env", "open -t \"keys.env\"",
@@ -577,6 +609,17 @@ class TestShellCommandsCannotShowAKey(unittest.TestCase):
         "rg '.*' smf", "python -c \"print(2 * 3)\"", "grep -rn 'a*b' smf tests", "echo 'done *'",
         "grep -r --exclude-dir .git TOKEN smf", "rg '.*' smf | cat", "python -c \"x = 2 * 3; print(x)\"",
         'python -c "print(\\"*\\")"',
+        "find . -name '*.py' | xargs grep foo", "find smf -type f | xargs grep foo", "find . | grep '\\.py$' | xargs grep foo",
+        "git ls-files | xargs grep foo", "ls | xargs -n 1 echo", "ls *.md | xargs head -3", "Get-ChildItem -Filter *.md | Get-Content",
+        "export FOO=1", "git commit -m \"add export\"", "ps aux", "ps -ef", "ps -o command= -p 12",
+        "diff -rq . ../old-copy", "diff -r smf ../old/smf", "rg foo -g '*.py' smf", "rg foo -g 'smf/**'", "rg -n foo -tlua",
+        "git commit -m \"Fix export\n\nThe env\nis set\nexport\n* one\n\nBy: A <a>\"", "git commit --only smf/cli.py -m \"One\n\n* two\nset\n\"",
+        "git commit -m \"$(cat <<'EOF'\nFix it (all)\n\n* one\nexport\nEOF\n)\"", "gh pr create --draft --title \"T\" --body \"What is\nset\n\"",
+        "cat > note.md <<'EOF'\n# Title\n\n* one\nWhat \"is\"\nset\nexport\nEOF",
+        "ls $env:USERPROFILE\\Downloads", "dir $env:TEMP", "Get-Item \"$env:USERPROFILE\\Downloads\"", "gci ${env:TEMP}",
+        "env FOO=1 python3 a.py", "/usr/bin/env python3 a.py", "export A=1\nls smf",
+        "find . -name '*.md' -not -path './Client/*' | xargs grep -n Joe", "find . -name '*.md' ! -path './.venv/*' | xargs wc -l",
+        "python - <<'EOF'\nprint('a\\n')\nx = 2\nEOF", "printf 'a\\nset\\n'", "git status\ngit diff", "ls | cat",
     ]
 
     def test_a_wildcard_that_fits_a_keys_file_really_in_the_folder_is_blocked(self):
@@ -585,6 +628,46 @@ class TestShellCommandsCannotShowAKey(unittest.TestCase):
         Path(project, ".env.qa").write_text("X=1\n", encoding="utf-8")
         self.assertEqual(self.run_guard("cat .e?v.qa", project=project).returncode, 2)
         self.assertEqual(self.run_guard("cat .e?v.qa", project=ROOT).returncode, 0)   # no such file there
+        # rg skips the keys only because of .rgignore: a folder without that file is searched keys and all
+        self.assertEqual(self.run_guard("rg TOKEN .", project=project).returncode, 2)
+
+    def test_everyday_ls_into_cat_is_only_a_list_except_in_powershell(self):
+        self.assertEqual(self.run_guard("ls | cat").returncode, 0)
+        self.assertEqual(self.run_guard("ls | cat", tool="PowerShell").returncode, 2)
+
+    def test_a_search_in_a_downloaded_copy_leaves_the_keys_out(self):
+        # rg obeys .gitignore only inside a git repository, and a downloaded copy is not one (Dec 25, 2026).
+        rules = (ROOT / ".rgignore").read_text(encoding="utf-8").splitlines()
+        self.assertLessEqual({"keys.env", ".env", ".env.*"}, set(rules))
+        allowed = ROOT / "team" / "release" / "allowlist.txt"
+        if allowed.is_file():                                   # not in the public copy
+            self.assertIn(".rgignore", allowed.read_text(encoding="utf-8").splitlines())
+        rg = shutil.which("rg")
+        if not rg:
+            self.skipTest("no rg on this computer")
+        with tempfile.TemporaryDirectory() as copy:
+            for name in (".gitignore", ".rgignore"):
+                shutil.copyfile(ROOT / name, Path(copy, name))
+            for name in ("keys.env", ".env.qa", "code.py"):
+                Path(copy, name).write_text("MADE_UP_TOKEN=1\n", encoding="utf-8")
+            found = subprocess.run([rg, "--hidden", "-l", "MADE_UP_TOKEN", "."], cwd=copy, capture_output=True, text=True).stdout
+        self.assertEqual([Path(line).name for line in found.split()], ["code.py"])
+
+    def test_everyday_refusals_say_what_to_do_instead(self):
+        # What is refused has not changed; the sentence used to tell the AI to do what it had just done.
+        for command, said in (("grep -rnE \"approve|reject\" smf tests", "even one inside quotes"),
+                              ("grep -rn foo smf > ../out.txt", "leave the > out"),
+                              ("ls smf/*", "name that folder and leave the * out")):
+            r = self.run_guard(command)
+            self.assertEqual(r.returncode, 2, command)
+            self.assertIn(said, r.stderr)
+        request = json.dumps({"tool_name": "Grep", "tool_input": {"pattern": "foo"}})
+        r = subprocess.run([self.sh, "-c", self.command], input=request, capture_output=True, text=True, timeout=60,
+                           env=dict(os.environ, CLAUDE_PROJECT_DIR=str(ROOT),
+                                    PATH=os.path.dirname(self.sh) + os.pathsep + os.environ.get("PATH", "")))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("Name the folder to look in", r.stderr)
+        self.assertNotIn("(*)", r.stderr)
 
     @staticmethod
     def find_sh():
@@ -901,6 +984,7 @@ class TestAMessageHoldingAKeyIsNeverSent(unittest.TestCase):
     exactly as settings.json does. Every key below is made up, and split in two so that nothing
     key-shaped sits in the repository."""
 
+    CODE = "Q7x9Lm2Pz4Kw8Rt6" "Yv1Bn3Cd5Fg7Hj9Kp0"
     HELD_BACK = [
         "here is my key apify_" "api_AbCdEf1234567890abcdEFGH12",
         "sk_" "3f9a2b7c1d4e5f60718293a4b5c6d7e8f9012345abcdef01",
@@ -910,13 +994,28 @@ class TestAMessageHoldingAKeyIsNeverSent(unittest.TestCase):
         "use this one Q7x9Lm2Pz4Kw8Rt6Yv1Bn3Cd5Fg7Hj9Kp0 for metricool",
         "ghp_" "abcdefghijklmnopqrstuvwxyz0123456789",
         "line one\nELEVENLABS_API_KEY=abcdef0123456789abcdef\nline three",  # gitleaks:allow (a made-up value the test needs)
-    ]
+        # a key inside a link, right after a new line, or in an address that works as a key
+        "https://api.example.com/v1?key=" + CODE, "https://app.example.com/go?a=1&userToken=" + CODE,
+        "https://api.example.com/x?k=sk-" + "a1b2c3d4e5" * 4, "a new line\nsk-" + "a1b2c3d4e5" * 4, "https://x.example.com/apify_" "api_" + "Ab1" * 9,
+        "https://%s@" "github.com/a/b" % CODE, "https://example.com/a\n" + CODE,
+        "https://hooks.slack.com/" "services/T000/B000/abcdefgh",
+    ] + ["https://api.example.com" + handed + CODE for CODE in ("Q7x9Lm2Pz4Kw8Rt6" "Yv1Bn3Cd5Fg7Hj9Kp0",) for handed in (
+        "/key=", "/api-keys:", "/key/", "/x?jwt=", "/x?bearer=", "/x?credential=", "/x?session=", "/x?key%5B%5D=", "/x?token%3D",
+        "/x?a=1&sid=", "/x?", "/x#", "/x?k=", "/x?pat=", "/hooks/")]
     SENT = [
         "open my keys file", "the password is in Bitwarden", "which keys do I have set up?",
         "commit 5877486 and 66c1ff6e3b2a9d8c7f6e5d4c3b2a1908f7e6d5c4 merged",
         "see https://claude.ai/artifact/Ex4mpleArt1factL1nk00A",
         "run check-brand on maple-and-main", "id 550e8400-e29b-41d4-a716-446655440000",
         "the background colour is #FBF7F0",
+        # Dec 25: links, and names made of whole words (made-up codes of the real length)
+        "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQr" "StUvWxYz0123456789AbCdEfG/edit?usp=sharing",
+        "notes: https://drive.google.com/file/d/1AbCdEfGhIjKlMn" "OpQrStUvWxYz012345/view\nthanks",
+        "https://drive.google.com/open?id=1AbCdEfGhIjKlMn" "OpQrStUvWxYz012345",
+        "https://us02web.zoom.us/rec/share/AbCdEfGhIjKlMn" "OpQrStUvWxYz0123456789",
+        "https://drive.google.com/drive/folders/1AbCdEfGhIjKlMn" "OpQrStUvWxYz01234?usp=sharing",
+        "https://example.com/blog/desk-setup-ideas-for-small-home-offices", "risk-assessment-checklist-for-small-bakeries",
+        "Podcast_Episode_12_FINAL_with_Maria_and_Tom_v3",
     ]
 
     def setUp(self):
@@ -1002,6 +1101,45 @@ class TestDoctorCleansUpOnlyItsOwnScratch(unittest.TestCase):
 
 
 
+class TestAnInstallThatIsNotFinished(unittest.TestCase):
+    def says(self, fn, *args):
+        with mock.patch("sys.stdout", io.StringIO()) as out:
+            rc = fn(list(args))
+        return rc, out.getvalue()
+
+    def test_the_self_test_does_not_pass_when_setup_stopped_before_the_packages(self):
+        from smf import doctor
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(bootstrap, "STATE_DIR", d), \
+                mock.patch.object(bootstrap, "running_inside_env", return_value=True), \
+                mock.patch.object(bootstrap, "load_state", return_value={"uv": "uv"}):
+            rc, said = self.says(doctor.main)
+        self.assertEqual(rc, 1)
+        self.assertIn("setup stopped before they were installed", said)
+        self.assertNotIn("Everything that is installed works", said)
+
+    def test_a_damaged_environment_is_started_once_and_never_again(self):
+        # Its Python starts, but not as the environment: every command used to start itself again without end.
+        import factory
+        started = []
+
+        def start(command, env):
+            started.append(command)
+            self.assertLess(len(started), 3, "it keeps starting itself")
+            with mock.patch.dict(os.environ, env):
+                return factory.main(command[2:])
+        with mock.patch.object(bootstrap, "env_python", return_value="/invented/python"), \
+                mock.patch.object(bootstrap, "running_inside_env", return_value=False), \
+                mock.patch.object(factory.subprocess, "call", start), \
+                mock.patch("smf.cli.main", return_value=1) as cli_main:
+            rc, said = self.says(factory.main, "guide")
+            self.assertEqual((rc, len(started)), (3, 1))
+            self.assertIn("damaged", said)
+            self.assertIn("python factory.py setup", said)
+            self.assertFalse(cli_main.called)
+            del started[:]
+            self.assertEqual((self.says(factory.main, "doctor")[0], len(started)), (1, 1))      # doctor still answers
+
+
 class TestAskingForHelpNeverSetsACommandOff(unittest.TestCase):
     """F7: `--help` on guide, doctor, status, setup or where used to run the command instead
     (rewrite GUIDE.md, run every check, ask the services about the keys, start installing).
@@ -1037,6 +1175,18 @@ class TestAskingForHelpNeverSetsACommandOff(unittest.TestCase):
                     rc, text = self.run_cmd(fn, *args)
                 self.assertEqual(rc, 0, "%s %s -> %r" % (verb, args, text))
                 self.assertIn("python factory.py %s" % verb, text)
+
+    def test_every_command_answers_help_without_an_error(self):
+        from smf import cli
+        for verb in cli.VERBS:
+            try:
+                rc, text = self.run_cmd(cli.main, verb, "--help")
+            except SystemExit as e:                                   # argparse prints its help and leaves this way
+                rc, text = e.code, verb
+            except ImportError as e:
+                self.skipTest("a package this command needs is not installed here: %s" % e)
+            self.assertFalse(rc, "%s --help -> %r" % (verb, rc))
+            self.assertTrue(text.strip(), verb)
 
     def test_an_unknown_option_stops_with_a_plain_message(self):
         for verb, fn, traps in self.commands():

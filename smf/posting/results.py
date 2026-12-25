@@ -41,6 +41,7 @@ still archived; they simply carry no `provider_post_id`.
 """
 from __future__ import annotations
 
+import dataclasses
 import glob
 import os
 import re
@@ -52,7 +53,8 @@ from zoneinfo import ZoneInfo
 from smf import brands
 from smf.posting import send as SEND
 from smf.posting import state as S
-from smf.posting.ledger import BY_HAND_ID, NOT_FOUND_AFTER_SECONDS, UNSETTLED, WITHDRAWING, Ledger, operation_key
+from smf.posting.ledger import (BY_HAND_ID, NOT_FOUND_AFTER_SECONDS, UNSETTLED, WITHDRAWING, Ledger, network_unknown,
+                                operation_key, words_sha)
 from smf.posting.provider import ProviderError
 from smf.studio import posts as P
 
@@ -94,6 +96,34 @@ def _accounts(brand):
     return out
 
 
+def readable_accounts(brand, provider):
+    """(`_accounts`, but only what still belongs to this brand; [(account id, platform, identity, why)] for the rest). A
+    profile keeps its id when someone connects it to another page, so whatever is read there after that is
+    somebody else's. ProviderError when the service's list of accounts cannot be read."""
+    accounts, left = _accounts(brand), []
+    live, claims = SEND.live_accounts(provider), SEND.other_brand_claims(brand, provider.name)
+    for t in brand.targets():
+        pbid, platform = t.get("provider_brand_id"), t["platform"]
+        if platform not in accounts.get(pbid, {}):
+            continue
+        now, linked = (live.get(str(pbid)) or {}).get(platform) or "", str(t.get("destination") or "")
+        others = claims.get((platform, str(pbid)))
+        why = "it is also linked to another brand on this computer (%s). Fix the settings first" % ", ".join(others) if others \
+            else "it now points at %s on the scheduling service, not at %s, so what is there may not be this brand's. Run the " \
+                 "accounts step again if that is right" % (now, linked) if now and linked and now != linked else ""
+        if why:
+            left.append((pbid, platform, accounts[pbid].pop(platform), why))
+    return {pbid: platforms for pbid, platforms in accounts.items() if platforms}, left
+
+
+def _readable_or_stop(brand, provider, nothing):
+    try:
+        return readable_accounts(brand, provider)
+    except ProviderError as e:
+        raise ResultsError("The scheduling service's list of accounts could not be read, so nobody can say whose posts "
+                           "these are. %s %s" % (nothing, e))
+
+
 def _require_provider_matches(brand, provider):
     configured = (brand.data.get("accounts") or {}).get("provider") or "none"
     if configured == "none":
@@ -108,6 +138,15 @@ def batch_files(brand):
     """Every batch file that really lives in the brand's folder. Mission Control shows what they hold, so never a link out."""
     folder = brand.path("Output", "batches")
     return sorted(p for p in glob.glob(os.path.join(glob.escape(folder), "*.json")) if brands.own_file(brand.home, p))
+
+
+def _under_its_old_time(brand, operations, post, batch):
+    """The send of this very post, when all that changed since is its time. Earlier versions gave a post a new time
+    while nobody knew whether it had gone out, and its record then no longer matched."""
+    found = [op for key, op in operations.items() if op.get("post_id") == post.id and op.get("batch") == batch
+             and op["state"] in ("sent", "confirmed", "failed")
+             and operation_key(dataclasses.replace(post, scheduled_time_iso=op.get("scheduled_time_iso") or "")) == key]
+    return found[0] if len(found) == 1 else None
 
 
 def heal_batches(brand, operations=None):
@@ -128,19 +167,36 @@ def heal_batches(brand, operations=None):
             continue                                    # another brand's file, or not a batch: not ours to touch
         for post in posts:
             parked = post.status == "blocked" and SEND.UNCLEAR_MARK in (post.feedback or "")
-            if not (parked or post.status == "approved"):
+            if not (parked or post.status in ("approved", "scheduled")):
                 continue
-            op = operations.get(operation_key(post))
+            key = operation_key(post)
+            op = operations.get(key)
+            if op and op.get("post_id") != post.id:
+                continue                                # another post with the same words at the same time: not this one
+            if not op and post.status != "scheduled":
+                op = _under_its_old_time(brand, operations, post, os.path.basename(path))
             if not op:
+                continue
+            if post.status == "scheduled":
+                if op["state"] == "withdrawn" and op.get("withdraw_finished"):    # its batch was renamed before it was taken back
+                    healed.append((post.id, change.finish(brand, key, op).status))
                 continue
             if op["state"] in ("sent", "confirmed"):
                 ppid = op.get("provider_post_id") or ""
-                SEND._save_post_outcome(brand, path, post, lambda p, ppid=ppid: SEND._mark_scheduled(p, ppid),
-                                        note_if_changed=SEND.WENT_OUT_NOTE % ppid)
+                went = op.get("scheduled_time_iso") or post.scheduled_time_iso
+                local = SEND.local_time(dataclasses.replace(post, scheduled_time_iso=went), brand)
+
+                def out(p, ppid=ppid, went=went, local=local):
+                    if p.scheduled_time_iso != went:    # it went out at its old time, not the one it was given since
+                        p.scheduled_time_iso, p.scheduled_time_local = went, local
+                    SEND._mark_scheduled(p, ppid)
+
+                SEND._save_post_outcome(brand, path, post, out, note_if_changed=SEND.WENT_OUT_NOTE % ppid)
                 healed.append((post.id, "scheduled"))
             elif op["state"] == "failed" and parked:
                 SEND._save_post_outcome(brand, path, post, SEND.free_for_retry)
                 healed.append((post.id, "approved"))
+    SEND.write_receipts(brand, operations)
     return healed
 
 
@@ -159,7 +215,9 @@ def reconcile(brand, provider, now=None):
     _require_provider_matches(brand, provider)
     led = Ledger(brand)
     before = led.all()
-    report = led.reconcile(provider, brand.timezone, now=now)
+    old = {k for k, op in before.items() if op["state"] in UNSETTLED and not words_sha(op)}
+    words = {operation_key(p): p.text for _path, p in SEND.all_posts(brand)} if old else {}
+    report = led.reconcile(provider, brand.timezone, now=now, words=words)
     change.settle(brand, provider, report, now=now)
     after = led.all()
     owners = defaultdict(list)
@@ -227,6 +285,15 @@ def _calendar(provider, pbid, start, end, tz):
     return list(entries.values())
 
 
+def _day_there(utc, tz):
+    """The day a saved UTC time falls on where the brand is: a post at nine in the evening is not tomorrow's."""
+    try:
+        when = datetime.strptime(utc or "", "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return (utc or "")[:10]
+    return when.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(tz)).strftime("%Y-%m-%d")
+
+
 def _local_naive(text):
     try:
         return datetime.fromisoformat((text or "").strip().replace(" ", "T")[:19])
@@ -242,26 +309,30 @@ def publish_health(brand, provider, days_back=14, now=None):
     provider_post_id, post_id (the Factory's, when this computer sent it), reason, text_start.
     Raises ResultsError when none of the brand's accounts could be read."""
     _require_provider_matches(brand, provider)
-    accounts = _accounts(brand)
-    if not accounts:
+    if not _accounts(brand):
         raise ResultsError("%s has no accounts linked yet, so there is nothing to check." % brand.name)
+    accounts, left = _readable_or_stop(brand, provider, "Whether posts went out is UNKNOWN, not fine.")
     tz = brand.timezone
     now_local = _utc_now(now).astimezone(ZoneInfo(tz)).replace(tzinfo=None)
     start = now_local - timedelta(days=max(1, int(days_back)))
-    ours = {str(op.get("provider_post_id")): op.get("post_id")
+    ours = {str(op.get("provider_post_id")): op
             for op in Ledger(brand).all().values() if op.get("provider_post_id")}
-    problems, could_not, checked = [], [], 0
+    could_not = [{"provider_brand_id": pbid, "why": "%s as '%s': %s." % (platform, identity, why)}
+                 for pbid, platform, identity, why in left]
+    problems, unread, checked = [], 0, 0
     for pbid, platforms in sorted(accounts.items()):
         try:
             entries = _calendar(provider, pbid, start, now_local, tz)
         except ProviderError as e:
             could_not.append({"provider_brand_id": pbid, "why": str(e)})
+            unread += 1
             continue
         for e in entries:
             if e.get("draft"):
                 continue
             networks = [n for n in (e.get("network") or "").split(",") if n]
-            platform = next((n for n in networks if n in platforms), None)
+            sent = ours.get(str(e.get("id"))) or {}
+            platform = next((n for n in networks + [sent.get("platform") if network_unknown(e) else ""] if n in platforms), None)
             when = _local_naive(e.get("when"))
             if platform is None or when is None or when > now_local - STALL_GRACE:
                 continue
@@ -279,10 +350,10 @@ def publish_health(brand, provider, days_back=14, now=None):
                 continue
             problems.append({"kind": kind, "platform": platform, "identity": platforms[platform],
                              "when": when.strftime("%Y-%m-%d %H:%M"), "provider_post_id": str(e.get("id")),
-                             "post_id": ours.get(str(e.get("id")), ""), "status": ",".join(sorted(statuses)),
+                             "post_id": sent.get("post_id") or "", "status": ",".join(sorted(statuses)),
                              "reason": (e.get("detail") or "").strip() or FALLBACK_REASON[kind],
                              "text_start": " ".join((e.get("text") or "").split())[:80]})
-    if could_not and len(could_not) == len(accounts):
+    if could_not and unread == len(accounts):
         raise ResultsError("The scheduling service could not be read for any of this brand's accounts, so whether "
                            "posts went out is UNKNOWN, not fine. %s" % could_not[0]["why"])
     problems.sort(key=lambda p: (p["platform"], p["when"]))
@@ -293,7 +364,7 @@ def publish_health(brand, provider, days_back=14, now=None):
     for (kind, platform, reason), items in sorted(grouped.items()):
         days = sorted(i["when"][:10] for i in items)
         groups.append({"kind": kind, "platform": platform, "count": len(items), "reason": reason,
-                       "from": days[0], "to": days[-1]})
+                       "from": days[0], "to": days[-1], "post_ids": [i["post_id"] for i in items if i["post_id"]]})
     return {"brand": brand.id, "checked": checked, "problems": problems, "groups": groups,
             "could_not_check": could_not}
 
@@ -358,9 +429,10 @@ def _sends_for_linking(brand):
     """What this computer sent, for linking results back. Returns (by_id, by_words) where
     by_words maps (account, platform, fingerprint of the words) to a send ONLY when exactly one
     send has those words on that account; words used twice are left out on purpose."""
-    receipts, _bad = S.read_lines(SEND.sent_log_path(brand))
+    operations = Ledger(brand).all()
+    receipts, _bad = SEND.receipts(brand, operations)
     taken_back = {(str(past.get("provider_brand_id")), str(past.get("provider_post_id")))
-                  for op in Ledger(brand).all().values() for past in [op] + op.get("history", [])
+                  for op in operations.values() for past in [op] + op.get("history", [])
                   if past.get("state") == "withdrawn"}
     by_id, counted = {}, defaultdict(list)
     for r in receipts:
@@ -371,9 +443,10 @@ def _sends_for_linking(brand):
         fingerprint = r.get("title_sha256") if r.get("platform") == "youtube" else r.get("text_sha256")
         if fingerprint:
             counted[account + (fingerprint,)].append(r)
+    # A send settled by hand can carry a stand-in for the service's number, which is not one post's own.
     by_words = {k: v[0] for k, v in counted.items()
-                if len({x.get("provider_post_id") for x in v}) == 1}
-    return by_id, by_words
+                if len({x.get("provider_post_id") for x in v}) == 1 and v[0].get("provider_post_id") != BY_HAND_ID}
+    return {k: v for k, v in by_id.items() if k[2] != BY_HAND_ID}, by_words
 
 
 def harvest_metrics(brand, provider, days_back=30, now=None):
@@ -383,9 +456,9 @@ def harvest_metrics(brand, provider, days_back=30, now=None):
     Returns {"captured_at", "new_rows", "linked", "by_account": {...}, "errors": [...]}.
     Raises ResultsError when no account at all could be read."""
     _require_provider_matches(brand, provider)
-    accounts = _accounts(brand)
-    if not accounts:
+    if not _accounts(brand):
         raise ResultsError("%s has no accounts linked yet, so there are no results to fetch." % brand.name)
+    accounts, left = _readable_or_stop(brand, provider, "Nothing was saved.")
     utc = _utc_now(now)
     captured_at = utc.strftime("%Y-%m-%dT%H:%M:%SZ")
     today = captured_at[:10]
@@ -402,7 +475,8 @@ def harvest_metrics(brand, provider, days_back=30, now=None):
             last_capture[k] = r.get("capture_date") or ""
 
     by_id, by_words = _sends_for_linking(brand)
-    new_rows, by_account, errors, reached = [], {}, [], 0
+    new_rows, by_account, reached = [], {}, 0
+    errors = ["%s as '%s': %s" % (platform, identity, why) for _pbid, platform, identity, why in left]
     for pbid, platforms in sorted(accounts.items()):
         for platform, identity in sorted(platforms.items()):
             label = "%s as '%s'" % (platform, identity)
@@ -530,7 +604,7 @@ def summary(brand, days=30, now=None):
 
     def shown(r):
         return "    %d views  %s  %s  \"%s\"" % (_number(r, "views"), r.get("platform"),
-                                                (r.get("published_at") or "")[:10],
+                                                _day_there(r.get("published_at"), brand.timezone),
                                                 " ".join((r.get("text") or "").split())[:60]) \
             + ("  (typed in)" if r.get("source") == "typed" else "")
 
@@ -603,7 +677,8 @@ def describe_health(health):
         lines = ["%d post(s) did NOT go out:" % len(health["problems"])]
         for g in health["groups"]:
             span = g["from"] if g["from"] == g["to"] else "%s to %s" % (g["from"], g["to"])
-            lines.append("  %s, %d post(s), %s: %s" % (g["platform"], g["count"], span, g["reason"]))
+            lines.append("  %s, %d post(s), %s: %s%s" % (g["platform"], g["count"], span, g["reason"], " [%s]" % ", ".join(
+                g["post_ids"]) if g["kind"] == "refused" and g.get("post_ids") else ""))
     for c in health["could_not_check"]:
         lines.append("  One account could not be checked, so its posts are UNKNOWN, not fine: %s" % c["why"])
     return "\n".join(lines)

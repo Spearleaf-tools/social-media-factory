@@ -63,11 +63,11 @@ REFERENCE_LABELS = [("recording", "Recording"), ("brand", "Brand"), ("cut_from",
                     ("timestamps_from", "Timestamps from"), ("offset", "Offset"), ("this_file", "This file")]
 REQUIRED_REFERENCE = ("recording", "brand", "cut_from", "timestamps_from")
 
-_REF_LINE = re.compile(r"^>\s*\*{0,2}([^:*]+?)\s*:\*{0,2}\s*(.*)$")
-_BODY_HEAD = re.compile(r"^##\s+Body\s+([A-Za-z0-9]+)\s*[:.\-]?\s*(.*)$", re.IGNORECASE)
-_FIELD = re.compile(r"^\s*[-*]\s+\*{0,2}([^:*]+?)\s*:\*{0,2}\s*(.*)$")
+_REF_LINE = re.compile(r"^>\s*\*{0,2}([^:*]+?)\s*\*{0,2}\s*:\s*\*{0,2}\s*(.*)$")
+_BODY_HEAD = re.compile(r"^#{2,4}\s+Body\s+([A-Za-z0-9]+)\s*[:.\-]?\s*(.*)$", re.IGNORECASE)
+_FIELD = re.compile(r"^\s*[-*]\s+\*{0,2}([^:*]+?)\s*\*{0,2}\s*:\s*\*{0,2}\s*(.*)$")
 _RANGE = re.compile(r"\[\s*([\d:.,]+)\s*(?:-|\u2013|\u2014|to)\s*([\d:.,]+)\s*\]")
-_QUOTE = re.compile(r"[\"\u201c](.+?)[\"\u201d]")
+_QUOTE = re.compile(r"[\"\u201c](.+)[\"\u201d]")       # first mark to last: a line may quote somebody inside it
 _HOOK_KEY = re.compile(r"^hook\s*(\d+)?\s*(?:\(\s*(ship|hold|drop)\s*\))?$", re.IGNORECASE)
 _ELISION = re.compile(r"\.\.\.|\u2026")
 _COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
@@ -201,7 +201,12 @@ def parse(text):
                 cl.reference[labels[m.group(1).strip().lower()]] = m.group(2).strip()
             continue
         m = _FIELD.match(line)
-        if not m or body is None:
+        if body is None:
+            continue
+        if not m:
+            if re.match(r"^\s*[-*]\s+\S", line):
+                cl.problems.append(Finding("WARN", "unknown-line", "Body %s has a line the cutter cannot read, so it was left out. "
+                                           "Every line is written like '- **Gate:** SHIP'." % body.key, line.strip()[:60]))
             continue
         key, value = re.sub(r"\s+", " ", m.group(1).strip().lower()), m.group(2).strip()
         where = "Body %s" % body.key

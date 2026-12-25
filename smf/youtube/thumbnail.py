@@ -79,6 +79,7 @@ import time
 from pathlib import Path
 
 from smf.studio import grounding
+from smf.studio.posts import file_sha256
 from smf.studio.render import layout as L
 from smf.studio.render import library
 from smf.studio.render.engine import RenderError, Renderer
@@ -391,7 +392,7 @@ def _img(path, focus):
 
 def _headline(spec, field, text, accent, warnings, designed, lead, group=""):
     face = spec.get("face") or "poster"
-    cls = "poster" if face == "poster" else "disp"
+    cls = ("poster tall" if L.marked_capitals(text) else "poster") if face == "poster" else "disp"
     return L.fit(field, L.rich(text, accent, warnings, "the words"), designed, FLOOR_PX, cls, group=group, lead=lead)
 
 
@@ -414,6 +415,8 @@ def _stacked(kit, spec, rect, warnings):
     sizes = [0.97 * w / each for each in wide]
     sizes = [min(size, 1.8 * min(sizes)) for size in sizes]                      # a tiny word never shouts down the rest
     step = tall + (0.1 if poster else 0.3)                  # small letters hang below the line, capitals do not
+    marks = 0.34 if poster and L.marked_capitals(spec["text"]) else 0      # room above each line for what stands on it
+    step += marks
     most = max(sizes)
     while step * sum(sizes) > h and most > min(sizes):      # too tall: the biggest lines give way first, so the stack stays wide
         most *= 0.98
@@ -422,11 +425,12 @@ def _stacked(kit, spec, rect, warnings):
     top, out = y + max(0, h - step * sum(sizes)) / 2, ""
     for i, (line, size) in enumerate(zip(lines, sizes), 1):
         name = "line %d of the words" % i
+        top += marks * size
         room = (rise + drop) * 1.1 * size                   # the box holds the font's own full height; the letters are smaller
         letters_top = room / 2 + ((rise - drop) / 2 - tall) * size
         out += C.box(name, (x, round(top - letters_top), w, round(room)), L.fit(
             name, L.rich(line, spec.get("accent")), size, FLOOR_PX, ("poster" if poster else "disp") + " line"))
-        top += step * size
+        top += (step - marks) * size
     return out
 
 
@@ -496,8 +500,7 @@ def build(brand, kit, spec):
     elif spec.get("text"):
         inner += C.box("words", boxes[0], _headline(spec, "the words", spec["text"], spec.get("accent"), warnings,
                                                     150 if layout == "words" else 130, 2.4 if layout == "words" else 1.9))
-    name = slugify(spec.get("name") or layout, "thumbnail", 24)
-    return L.Slide(name=name, html=C.page(kit, pal, SIZE, inner, CSS), size=SIZE,
+    return L.Slide(name=file_names(spec)[0][len("thumb-"):-len(".png")], html=C.page(kit, pal, SIZE, inner, CSS), size=SIZE,
                    label="Thumbnail '%s'" % (spec.get("name") or layout), warnings=warnings), pal
 
 
@@ -578,13 +581,15 @@ def measure_small(png_path, boxes, small_path=None):
             row = lums[r * width:(r + 1) * width]
             rows.append(sum(1 for v in row if (v < cut) == ink_is_dark) >= need)
         run, runs = 0, []
-        for inked in rows + [False]:
+        for r, inked in enumerate(rows + [False]):
             if inked:
                 run += 1
             elif run:
-                runs.append(run)
+                runs.append((r - run, run))                 # where this line of ink starts, and how tall it is
                 run = 0
-        runs = [r for r in runs if r >= 4]
+        # The dots of \u00d6 and the dot under \u1ed8 stand apart from their letters. They belong to the line they sit against.
+        runs = [n for at, n in runs if n >= 4 and not any(
+            tall >= 2 * n and max(top - at - n, at - top - tall) <= tall / 2 for top, tall in runs)]
         if runs:
             heights.append(min(runs))
 
@@ -707,7 +712,7 @@ def _grid_copy(bare_path, out_path):
 
 
 def _passed(row):
-    return row["legible"] and not row["word_problems"]
+    return row["legible"] and not row.get("word_problems")
 
 
 def _side_by_side(rows, out_dir):
@@ -716,7 +721,6 @@ def _side_by_side(rows, out_dir):
     path = out_dir / SHEET_NAME
     rows = [row for row in rows if _passed(row)]
     if len(rows) < 2:
-        path.unlink(missing_ok=True)                        # an old sheet would offer what no longer passes
         return None
     page = Image.new("RGB", (40 + 680 * len(rows), 680), (255, 255, 255))
     pen, font = ImageDraw.Draw(page), ImageFont.load_default(34)
@@ -730,18 +734,31 @@ def _side_by_side(rows, out_dir):
     return path
 
 
+def file_names(spec):
+    """What drawing this concept writes: the picture, its small copy and, with a presenter, the copy with the grid."""
+    stem = "thumb-" + slugify(spec.get("name") or spec.get("layout"), "thumbnail", 24)
+    return [stem + ".png", stem + "-small.png"] + ([stem + "-grid.png"] if spec.get("layout") in PRESENTER else [])
+
+
 def why_not_choose(out_dir, spec):
-    """Why this concept cannot be picked, from the last drawing, or "". A failing one is not offered."""
+    """Why this concept cannot be picked or approved, from the last drawing, or "". A failing one is not offered, and
+    neither is a picture that is not the one its words were checked on."""
+    not_drawn = "it has not been drawn and checked as it is now. Draw it first"
+    picture, rows = Path(out_dir) / file_names(spec)[0], None
     try:
         with open(Path(out_dir) / REPORT_NAME, "r", encoding="utf-8") as f:
             rows = {row["name"]: row for row in json.load(f)["thumbnails"]}
     except (OSError, ValueError, KeyError, TypeError):
-        rows = {}
-    row = rows.get(spec.get("name"))
-    if row and row.get("drawn_from", spec) == spec:
-        return "" if _passed(row) else "it did not pass its checks: %s" % "; ".join(
-            ([] if row["legible"] else [row["why"]]) + row["word_problems"])
-    return "it has not been drawn and checked as it is now. Draw it first" if row or spec.get("layout") in PRESENTER else ""
+        pass
+    row = (rows or {}).get(spec.get("name"))
+    if row is None:                                         # with a report, a picture it does not name is an old one
+        return not_drawn if spec.get("layout") in PRESENTER or (rows is not None and picture.is_file()) else ""
+    if row.get("drawn_from", spec) != spec:
+        return not_drawn
+    if row.get("sha") and (not picture.is_file() or file_sha256(picture) != row["sha"]):
+        return "its picture is not the one that was drawn and checked. Draw it again"
+    return "" if _passed(row) else "it did not pass its checks: %s" % "; ".join(
+        ([] if row["legible"] else [row["why"]]) + (row.get("word_problems") or []))
 
 
 # ----------------------------------------------------------------------------- drawing
@@ -758,18 +775,23 @@ def render(brand, specs, out_dir, proof_ids=(), title="", renderer=None):
 
     For each concept two files are written: `thumb-<name>.png` at 1280x720 and
     `thumb-<name>-small.png` at 320 wide, which is the one to look at. The report says how each
-    one measured. Raises YouTubeError before any browser starts when a spec is wrong."""
+    one measured. Raises YouTubeError before any browser starts when a spec is wrong. The set replaces the last
+    one only when every picture in it could be drawn."""
     brand = as_brand(brand)
     specs = [dict(s) for s in (specs or [])]
     if not specs:
         raise YouTubeError("There are no thumbnail concepts to draw.")
-    problems, seen = [], set()
+    problems, seen, taken = [], set(), {}
     for i, spec in enumerate(specs, 1):
         spec.setdefault("name", chr(96 + i) if i <= 26 else str(i))
         label = "Thumbnail '%s'" % spec["name"]
         if slugify(spec["name"], "x", 24) in seen:
             problems.append("%s: two concepts share that name." % label)
+        elif any(name in taken for name in file_names(spec)):
+            problems.append("%s: its files would be named like those of '%s'. Give it a different name."
+                            % (label, next(taken[name] for name in file_names(spec) if name in taken)))
         seen.add(slugify(spec["name"], "x", 24))
+        taken.update({name: spec["name"] for name in file_names(spec)})
         problems += ["%s: %s" % (label, p) for p in validate_spec(brand, spec, proof_ids)]
     if problems:
         raise YouTubeError("These thumbnails cannot be drawn yet:\n  - " + "\n  - ".join(problems))
@@ -779,12 +801,12 @@ def render(brand, specs, out_dir, proof_ids=(), title="", renderer=None):
     out_dir.mkdir(parents=True, exist_ok=True)
     files, rows = [], []
 
-    def draw(r):
+    def draw(r, folder):
         before = len(r.refused)
         for spec in specs:
             slide, _pal = build(brand, kit, spec)
-            path = out_dir / ("thumb-%s.png" % slide.name)
-            small = out_dir / ("thumb-%s-small.png" % slide.name)
+            names = file_names(spec)
+            path, small = folder / names[0], folder / names[1]
             info = r.render(slide.html, path, slide.size, slide.label)
             measured = measure_small(path, text_boxes(spec), small)
             records = _picture_records(brand, spec)
@@ -793,31 +815,36 @@ def render(brand, specs, out_dir, proof_ids=(), title="", renderer=None):
                 r.render(slide.html.replace("</style>", NO_WORDS + "</style>", 1), bare, slide.size, slide.label)
                 checked = check_words(path, bare, spec, records)
                 if spec["layout"] in PRESENTER:
-                    _grid_copy(bare, out_dir / ("thumb-%s-grid.png" % slide.name))
-            files.extend([path, small])
+                    _grid_copy(bare, folder / names[2])
+            files.extend([out_dir / names[0], out_dir / names[1]])
             if spec["layout"] == "presenter":
                 slide.warnings.extend(P.facing_note(brand, spec))
             rows.append({"name": spec["name"], "layout": spec["layout"], "file": path.name, "small": small.name,
+                         "sha": file_sha256(path),
                          "drawn_from": spec, "words": _words(all_text(spec)), "shrunk_to_fit": info["shrunk"],
                          "pictures": [library.SPOKEN[record["source"]] for record in records],
                          "notes": list(slide.warnings) + advice(spec, title) + checked.pop("word_notes"),
                          **checked, **measured})
         return r.refused[before:]
 
-    try:
-        if renderer is not None:
-            asked = draw(renderer)
-        else:
-            with Renderer() as r:
-                asked = draw(r)
-    except RenderError as e:
-        raise YouTubeError(str(e))
-    sheet = _side_by_side(rows, out_dir)
-    report = {"brand": brand.id, "side_by_side": sheet.name if sheet else "", "size": list(SIZE), "small_width": SMALL_WIDTH, "folder": str(out_dir),
-              "thumbnails": rows, "fonts": {f.role: "%s (%s)" % (f.path.name, f.origin) for f in kit.faces},
-              "notes": list(kit.notes), "network_requests": asked,
-              "all_legible": all(row["legible"] for row in rows),
-              "words_pass": not any(row["word_problems"] for row in rows),
-              "made_at": time.strftime("%Y-%m-%d %H:%M:%S")}
-    _write_json_atomic(out_dir / REPORT_NAME, report)
+    with C.staged(out_dir) as (staging, place):
+        try:
+            if renderer is not None:
+                asked = draw(renderer, staging)
+            else:
+                with Renderer() as r:
+                    asked = draw(r, staging)
+        except RenderError as e:
+            raise YouTubeError("%s Nothing was changed: any thumbnails drawn before are still as they were." % e)
+        sheet = _side_by_side(rows, staging)
+        report = {"brand": brand.id, "side_by_side": sheet.name if sheet else "", "size": list(SIZE), "small_width": SMALL_WIDTH, "folder": str(out_dir),
+                  "thumbnails": rows, "fonts": {f.role: "%s (%s)" % (f.path.name, f.origin) for f in kit.faces},
+                  "notes": list(kit.notes), "network_requests": asked,
+                  "all_legible": all(row["legible"] for row in rows),
+                  "words_pass": not any(row["word_problems"] for row in rows),
+                  "made_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+        _write_json_atomic(staging / REPORT_NAME, report)
+        place([name for spec in specs for name in file_names(spec)] + ([sheet.name] if sheet else []) + [REPORT_NAME])
+    if not sheet:
+        (out_dir / SHEET_NAME).unlink(missing_ok=True)      # an old sheet would offer what no longer passes
     return files, report

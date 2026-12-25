@@ -10,7 +10,7 @@ const postLink = (url, words, style = '') => /^https?:\/\//i.test(url) ? `<a cla
 const fmt = n => Number(n || 0).toLocaleString('en-US');
 
 let SNAP = null, scope = 'all', madeFilter = 'all', mineOnly = false;
-let TOUR = null;                                      // the guided tour while it is open (tour.js): the page shows its example, and saves nothing
+let TOUR = null;                                      // the guided tour while it is open (tour.js): the page saves nothing
 const openCards = new Set(), showAll = new Set();
 try { scope = localStorage.getItem('mc-scope') || 'all'; } catch (_) {}
 
@@ -33,14 +33,14 @@ const ICON = {
   cut:'<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12"/></svg>',
   post:'<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>'
 };
-const VIEW_OF = {help: 'help', make: 'help', styles: 'help', videos: 'help', settings: 'settings'};     // address -> the box that draws itself (help.js, settings.js)
+const VIEW_OF = {help: 'help', make: 'help', styles: 'help', skills: 'help', videos: 'help', settings: 'settings'};     // address -> the box that draws itself (help.js, settings.js)
 const COLS = [
   {k:'idea', l:'Ideas', o:'{ai} writes'},
   {k:'draft', l:'Scripts', o:'You approve'},
   {k:'approved', l:'Approved', o:'You film · {ai} renders'},
   {k:'recorded', l:'Filmed or rendered', o:'Editor cuts · {ai} renders'},
   {k:'finished', l:'Ready to post', o:'You say when'},
-  {k:'scheduled', l:'Scheduled', o:'Goes out on its date'},
+  {k:'scheduled', l:'Scheduled', o:'Goes out on its date, or you post it by hand'},
   {k:'posted', l:'Posted', o:'Live'}
 ];
 const STEP = {
@@ -72,19 +72,28 @@ function toast(m) { const t = $('#toast'); t.textContent = m; t.hidden = false; 
 async function load(force) {
   if (TOUR) return;
   try {
+    await flushShoot();
     const r = await fetch('api/snapshot' + (force ? '?refresh=1' : ''));
     const j = await r.json();
     if (j.error) throw new Error(j.error);
-    if (TOUR) return;                                   // it opened while this was on its way
+    if (TOUR || (SNAP && !force && busy())) return;      // it opened, or somebody began to type or to watch, while this was on its way
+    // Nothing new: the page is left alone, with what is open on it. The Calendar and the plan ask for more than this holds.
+    const now = JSON.stringify({...j, generated: 0}), same = now === load.was;
+    if (SNAP && same && !force && !['#calendar', '#plan'].includes(location.hash)) { SNAP.generated = j.generated; return; }
+    await freshen();
+    if (TOUR) return;
+    load.was = now;
     SNAP = j;
     SNAP.clients.forEach(c => { c.plain = c.name; if ((SNAP.examples || []).includes(c.key)) c.name += ' (example)'; });      // made-up work says so wherever its name is
-    const asked = new URLSearchParams(location.search).get('client');
-    if (asked && !load.asked) scope = asked;
-    load.asked = true;
+    const q = new URLSearchParams(location.search), asked = q.get('client');
+    if (asked) {                                        // read once and taken off the address, with the shoot it named (decide.js kept that): a reload keeps the brand picked since
+      scope = asked; if (SNAP.clients.length > 1) try { localStorage.setItem('mc-scope', asked); } catch (_) {}
+      q.delete('client'); q.delete('plan');
+      history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash);
+    }
     if (SNAP.clients.length === 1) scope = SNAP.clients[0].key;
     if (scope !== 'all' && !SNAP.clients.some(c => c.key === scope)) scope = 'all';
     paintSwitch(); render();
-    if (!load.done) { load.done = true; afterFirstLoad(); }
   } catch (e) {
     if (!SNAP) main.innerHTML = `<div class="err"><h2>Couldn't read the pipeline</h2><p class="lead" style="margin-top:6px">${esc(e.message)}</p></div>`;
   }
@@ -99,23 +108,20 @@ function cardsFor(clients) {
       const items = b.items.filter(i => i.stage === stage);
       const stale = items.filter(i => i.flags.includes('stale')).length;
       const nodrive = items.filter(i => i.flags.includes('not in Drive')).length;
-      const waits = items.filter(i => needsYou(c, b.made, stage, i)).length;
+      const hand = items.filter(i => i.flags.includes('by hand')).length;
+      const waits = items.filter(i => i.waits).length;      // marked where Home's tasks are counted (mission.py)
       const away = n - waits, need = waits > 0;
-      out.push({key: `${c.key}|${b.made}|${b.batch}|${stage}`, client: c, made: b.made, batch: b.batch, stage, n, items, stale, nodrive, away, need,
+      out.push({key: `${c.key}|${b.made}|${b.batch}|${stage}`, client: c, made: b.made, batch: b.batch, stage, n, items, stale, hand, nodrive, away, need,
         updated: items.reduce((a, i) => (i.updated || '') > a ? i.updated : a, '')});
     });
   }));
   return out;
 }
-function needsYou(c, made, stage, i) {
-  if (i.flags.includes('your yes') || i.flags.includes('look over') || i.flags.includes('to check')) return true;
-  if (WITH_AI.some(f => i.flags.includes(f))) return false;
-  if (stage === 'draft') return made !== 'post';
-  return stage === 'approved' && FILMABLE.includes(made);
-}
-function waitingOnYou(clients) {
-  return cardsFor(clients).filter(x => x.need).reduce((a, x) => a + x.n - x.away, 0);
-}
+const waitingOnYou = clients => clients.flatMap(c => c.tasks.you).reduce((a, t) => a + t.n, 0);
+// With no task, a step can still wait on them: topics to choose in the chat, or a sign-off. Then nothing says "nothing" or "all set".
+const stepsOnYou = clients => waitingOnYou(clients) ? 0 : clients.flatMap(c => c.path).filter(r => r.says === 'Waiting on you').length;
+const nSteps = n => `${n} step${n === 1 ? '' : 's'}`;
+const forYou = cs => waitingOnYou(cs) ? fmt(waitingOnYou(cs)) : stepsOnYou(cs) ? nSteps(stepsOnYou(cs)) : '';
 // What that number is made of, from the same work: "2 to film · 3 to look over".
 const TO_DO = {Film: 'to film', Approve: 'to approve', 'Look over': 'to look over', Check: 'to check'};
 const waitingFor = cs => Object.entries(TO_DO).map(([verb, words]) => [cs.flatMap(c => c.tasks.you).filter(t => t.verb === verb).reduce((a, t) => a + t.n, 0), words])
@@ -126,7 +132,7 @@ function sourcesHTML(c) {
 function runwayHTML(c) {
   if (!c.runway || !c.runway.length) return '';
   return `<div class="box gap">${scope === 'all' ? `<span class="label">${esc(c.name)}</span>` : ''}${c.runway.map(r => `<div class="row"><span class="name">${esc(NET[r.platform] || r.platform)}</span><div class="track"><div class="fill" style="width:${Math.min(r.days / 30, 1) * 100}%;background:${r.days <= 3 ? 'var(--orange)' : 'var(--ink)'};${r.days ? 'min-width:6px' : ''}"></div></div><span class="n" style="white-space:nowrap">${r.days ? r.days + (r.days === 1 ? ' day' : ' days') : r.next ? 'none until ' + new Date(r.next + 'T12:00:00').toLocaleDateString('en-US', {month: 'short', day: 'numeric'}) : 'none'}</span></div>`).join('')}
-    <div class="note"><span>Days in a row with something queued, starting today. Bars run to 30 days. Counted from this computer's records and the last channel check.</span></div></div>`;
+    <div class="note"><span>Days in a row with something booked, or saved to post by hand, starting today. Bars run to 30 days. Counted from this computer's records and the last channel check.</span></div></div>`;
 }
 function winnersHTML(c, limit) {
   const r = c.results;
@@ -178,15 +184,16 @@ function home() {
   const c = current();
   if (c && !c.connected) return notConnected(c);
   const cs = inScope();
-  const waiting = waitingOnYou(cs);
+  const waiting = waitingOnYou(cs), steps = stepsOnYou(cs);
   const alerts = cs.flatMap(x => x.tasks.alerts.map(a => ({...a, c: x}))), wrong = alerts.filter(a => a.wrong), quiet = alerts.filter(a => !a.wrong);
   const minutes = cs.reduce((a, x) => a + x.tasks.you.reduce((m, t) => m + t.minutes, 0), 0);
   const goal = c && c.mission && c.mission.headline;            // the count is said once: in the headline, or beside a headline of their own
   const side = waiting ? `<div class="timebox"><span class="label">${goal ? 'Waiting on you' : 'What that is'}</span>${goal ? `<span class="big num">${fmt(waiting)} <small>item${waiting === 1 ? '' : 's'}</small></span>` : ''}<b>${waitingFor(cs)}</b><span class="note-sm">about ${howLong(minutes)} of review and filming</span></div>` : '';
-  const title = goal ? esc(goal) : `${c ? esc(c.name) + ': ' : ''}<em>${waiting ? fmt(waiting) : c ? 'nothing' : 'Nothing'}</em> waiting on you`;
+  const title = goal ? esc(goal) : `${c ? esc(c.name) + ': ' : ''}<em>${waiting ? fmt(waiting) : steps ? nSteps(steps) : c ? 'nothing' : 'Nothing'}</em> waiting on you`;
   const sub = c ? (c.mission && c.mission.purpose ? 'Mission: ' + esc(c.mission.purpose) : `No mission card yet. ${esc(AI())} can draft one from the brand files.`)
                 : `${live().length} of ${SNAP.clients.length} clients connected so far. Read from your files ${ago(SNAP.generated)}.`;
   let html = hero(`${today} · ${esc(scopeName())}`, title, sub, side) + '<div class="wrap">';
+  if (inApp && !tourSeen()) html += '<div class="note-box2 btnrow"><span>New here? See what is where, on your own screens. It takes about a minute.</span><button class="btn sm" type="button" data-tour>Show me around</button><button class="linkbtn" type="button" data-tour-no>No thanks</button></div>';
   const banner = wrong.length ? `<div class="banner"><svg viewBox="0 0 64 64" aria-hidden="true"><rect x="8" y="12" width="48" height="44" rx="6" fill="none" stroke="#1B1714" stroke-width="5"/><path d="M8 24 H56" stroke="#1B1714" stroke-width="5"/><path d="M22 40 L42 40" stroke="#1B1714" stroke-width="5" stroke-linecap="round"/></svg>
       <div><h3>${esc(wrong.map(a => a.text.replace(a.c.plain, () => a.c.name)).join(' · '))}</h3><p>Ask ${esc(theAI())}: “${esc(wrong[0].say)}”</p></div><button class="btn" type="button" data-say="${esc(wrong[0].say)}">Copy</button></div>` : '';
   html += banner + failedHTML(cs) + nextUp(cs);       // with a banner nothing under it can be trusted, so it comes first
@@ -199,7 +206,7 @@ function home() {
   if (scope === 'all') html += `<section class="sec"><span class="label">Your brands</span><div class="split even">${SNAP.clients.map(brandCard).join('')}</div></section>`;
   const more = moreHTML(cs);
   if (more) html += fold('home', 'More about this week', `<div class="stack">${more}</div>`);
-  if (inApp) html += '<button class="linkbtn" type="button" data-tour>Show me the tour again</button>';
+  if (inApp && tourSeen()) html += '<button class="linkbtn" type="button" data-tour>Show me around again</button>';
   return html + '</div>';
 }
 function moreHTML(cs) {                      // the rest of Home, behind one fold. A block with nothing in it is left out
@@ -213,8 +220,8 @@ function moreHTML(cs) {                      // the rest of Home, behind one fol
 }
 function brandCard(c) {
   if (!c.connected) return `<div class="tile dim" style="gap:10px"><div style="display:flex;gap:12px;align-items:center"><span class="av" style="width:40px;height:40px;flex-basis:40px;font-size:13px">${esc(c.ini)}</span><div><h3 style="font-size:18px">${esc(c.name)}</h3><span class="label">Could not be read</span></div></div><p style="margin:0">${esc(c.error)}</p></div>`;
-  const w = waitingOnYou([c]);
-  return `<div class="tile ${w ? 'hl' : ''}" style="gap:12px">${w ? `<span class="pill">${fmt(w)} for you</span>` : ''}
+  const w = forYou([c]);
+  return `<div class="tile ${w ? 'hl' : ''}" style="gap:12px">${w ? `<span class="pill">${w} for you</span>` : ''}
     <div style="display:flex;gap:12px;align-items:center"><span class="av" style="width:40px;height:40px;flex-basis:40px;font-size:13px">${esc(c.ini)}</span><div><h3 style="font-size:18px">${esc(c.name)}</h3><span class="label">${esc(c.kind)}</span></div></div>
     <div class="src" style="font-size:13px;color:var(--ink2)"><span>Items in the pipeline</span><b>${fmt(c.items_total)}</b><span>Posted this month</span><b>${fmt(c.results.posted_this_month)}</b><span>Posted, last 30 days</span><b>${fmt(c.results.posted_30d)}</b></div>
     <button class="btn sm" type="button" data-scope-go="${esc(c.key)}" style="align-self:flex-start">Open ${esc(c.name)}</button></div>`;
@@ -263,7 +270,7 @@ function card(x) {
        : `data-card="${esc(x.key)}" aria-expanded="${open}"`}>
       ${scope === 'all' ? `<span class="fmt">${esc(x.client.name)}</span>` : ''}
       <span class="t">${esc(x.batch)}</span>
-      <span class="row2"><span class="n num">${fmt(x.n)}</span><span class="s">${x.stale ? `${x.stale === x.n ? 'all' : x.stale} stale · ` : ''}${x.updated ? 'changed ' + ago(x.updated) : ''}</span></span>
+      <span class="row2"><span class="n num">${fmt(x.n)}</span><span class="s">${x.stale ? `${x.stale === x.n ? 'all' : x.stale} stale · ` : ''}${x.hand ? `${x.hand === x.n ? '' : x.hand + ' '}to post by hand · ` : ''}${x.updated ? 'changed ' + ago(x.updated) : ''}</span></span>
       ${x.nodrive ? `<span class="forme">${x.nodrive === x.n ? 'Not in Drive' : x.nodrive + ' not in Drive'}</span>` : ''}
       ${x.need ? `<span class="forme">${{idea: 'To approve', draft: x.made === 'post' ? 'To look over' : 'To approve', approved: 'To film', finished: 'To check'}[x.stage] || 'Waiting on you'}</span>` : ''}
     </div>
@@ -288,7 +295,7 @@ function cardActions(x) {
   return '';
 }
 function itemAction(x, i) {
-  const b = (op, l) => `<button class="btn sm ghost" type="button" data-item-act="${op}" data-client="${esc(x.client.key)}" data-id="${esc(i.id)}" data-title="${esc(i.title)}" style="padding:1px 9px;font-size:11px">${l}</button>`;
+  const b = (op, l) => `<button class="btn sm ghost" type="button" data-item-act="${op}" data-client="${esc(x.client.key)}" data-id="${esc(i.id)}" data-title="${esc(i.title)}" ${i.sha256 ? `data-sha="${esc(i.sha256)}"` : ''} style="padding:1px 9px;font-size:11px">${l}</button>`;
   if (WITH_AI.some(f => i.flags.includes(f))) return ago(i.updated);
   if (i.flags.includes('your yes')) return b('approve', 'Approve');
   if (x.stage === 'draft' && x.made !== 'post') return b('approve', 'Approve');
@@ -315,17 +322,19 @@ function results() {
 function render() {
   if (!SNAP) return;
   const h = (location.hash || '#home').slice(1);
-  const id = ['home', 'plan', 'pipeline', 'scripts', 'final', 'results', 'shoot', 'calendar', 'history', ...(inApp ? Object.keys(VIEW_OF) : []), ...(TOUR ? ['setup'] : [])].includes(h) ? h : 'home';
+  const id = ['home', 'plan', 'pipeline', 'scripts', 'final', 'results', 'shoot', 'calendar', 'history', ...(inApp ? Object.keys(VIEW_OF) : [])].includes(h) ? h : 'home';
   const view = VIEW_OF[id] || '';
+  flushShoot(); rvKeepTyped();                           // what is on the page is about to go
   main.hidden = !!view;
   $('#view-help').hidden = view !== 'help';             // the Help tab
   $('#view-settings').hidden = view !== 'settings';     // Settings, behind the gear
   const S = typeof SCREENS !== 'undefined' ? SCREENS : {};
   main.innerHTML = view ? '<p></p>' : id === 'home' ? home() : id === 'pipeline' ? pipeline() : id === 'results' ? results() : S[id]();
+  rvPutBack();
   // Home and Calendar say so themselves; the other screens must not look complete when a file could not be read.
-  const short = ['pipeline', 'scripts', 'final', 'shoot', 'results'].includes(id) ? inScope().filter(c => (c.sources || []).some(s => !s.ok)) : [];
+  const short = ['pipeline', 'scripts', 'final', 'shoot', 'results', 'history'].includes(id) ? (scope === 'all' ? SNAP.clients : inScope()).filter(c => !c.connected || (c.sources || []).some(s => !s.ok)) : [];
   if (short.length) { const h = main.querySelector('.hero'); h && h.insertAdjacentHTML('afterend', `<div class="wrap" style="padding-bottom:16px"><div class="box" style="padding:14px 18px"><b>Not the whole picture.</b> Some files of ${esc(short.map(c => c.name).join(', '))} could not be read. <a href="#home">Home says which.</a></div></div>`); }
-  const top = id === 'scripts' || id === 'final' ? 'pipeline' : id === 'setup' ? 'home' : view || id;
+  const top = id === 'scripts' || id === 'final' ? 'pipeline' : ['plan', 'make', 'styles', 'skills'].includes(id) && inApp ? 'make' : view || id;
   document.querySelectorAll('#appnav a').forEach(a => a.hidden = (fresh() && !('early' in a.dataset)) || (!inApp && a.getAttribute('href') === '#help'));      // nothing to see in the rest yet
   $('#switch').hidden = fresh();
   $('#gear').setAttribute('aria-current', view === 'settings' ? 'page' : 'false');
@@ -338,13 +347,15 @@ function render() {
 function paintSwitch() {
   $('#swLabel').textContent = scopeName();
   const av = $('#swAv'); av.textContent = scope === 'all' ? 'All' : current().ini; av.className = 'av' + (scope === 'all' ? ' all' : '');
-  const opt = (k, ini, name, status, n) => `<button class="swopt" role="option" type="button" data-scope="${esc(k)}" aria-selected="${scope === k}"><span class="av ${k === 'all' ? 'all' : ''}">${esc(ini)}</span><span><b>${esc(name)}</b><small>${esc(status)}</small></span>${n ? `<span class="need">${fmt(n)} for you</span>` : '<span class="ok">' + (status.startsWith('Could not') ? '' : 'All set') + '</span>'}</button>`;
-  $('#swMenu').innerHTML = opt('all', 'All', 'All clients', 'Everything, together', waitingOnYou(live())) + '<div class="swsep"></div>' +
-    SNAP.clients.map(c => opt(c.key, c.ini, c.name, c.connected ? `${fmt(c.items_total)} items · ${fmt(c.results.posted_this_month)} posted this month` : 'Could not be read', c.connected ? waitingOnYou([c]) : 0)).join('') +
+  const opt = (k, ini, name, status, n) => `<button class="swopt" role="option" type="button" data-scope="${esc(k)}" aria-selected="${scope === k}"><span class="av ${k === 'all' ? 'all' : ''}">${esc(ini)}</span><span><b>${esc(name)}</b><small>${esc(status)}</small></span>${n ? `<span class="need">${n} for you</span>` : '<span class="ok">' + (status.startsWith('Could not') ? '' : 'All set') + '</span>'}</button>`;
+  $('#swMenu').innerHTML = opt('all', 'All', 'All clients', 'Everything, together', forYou(live())) + '<div class="swsep"></div>' +
+    SNAP.clients.map(c => opt(c.key, c.ini, c.name, c.connected ? `${fmt(c.items_total)} items · ${fmt(c.results.posted_this_month)} posted this month` : 'Could not be read', c.connected ? forYou([c]) : '')).join('') +
+    (inApp ? `<div class="swsep"></div><button class="swopt" role="option" type="button" data-add-brand aria-selected="false"><span class="av add">+</span><span><b>Add a brand</b><small>${addNote()}</small></span></button>` : '') +
     '<div class="swtip">Your pick follows you to every screen. Press <kbd>/</kbd> to switch.</div>';
 }
 function setScope(k, go) {
-  scope = k; srEdited = false; try { localStorage.setItem('mc-scope', k); } catch (_) {}
+  if (srEdited) { closeSwitch(); return leaveEdit(() => setScope(k, go)); }
+  scope = k; try { localStorage.setItem('mc-scope', k); } catch (_) {}
   closeSwitch(); paintSwitch();
   if (go && location.hash !== '#' + go) location.hash = go; else { render(); window.scrollTo(0, 0); }
 }
@@ -376,7 +387,11 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') closeSwitch();
   if (e.key === '/' && !e.target.matches('input,textarea,select,[contenteditable]')) { e.preventDefault(); openSwitch(); }
 });
-window.addEventListener('hashchange', () => { srEdited = false; render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => {
+  const to = location.hash;
+  if (srEdited && to !== '#scripts') { history.replaceState(null, '', '#scripts'); return leaveEdit(() => { location.hash = to; }); }     // the words are still on the page
+  render(); window.scrollTo(0, 0);
+});
 
 let dark = false; try { dark = localStorage.getItem('mc-theme') === 'dark'; } catch (_) {}
 setTheme(dark);
@@ -386,7 +401,12 @@ fetch('mc-logo').then(r => r.status === 200 ? r.text() : '').then(t => {        
   svg.querySelectorAll('script,foreignObject').forEach(n => n.remove());
   svg.setAttribute('class', 'logo'); $('#logo').replaceChildren(document.importNode(svg, true));
 }).catch(() => {});
+if (!inApp) $('#appnav a[href="#make"]').setAttribute('href', '#plan');      // by itself, a board has the saved topics and no Help to draw the rest
 $('#gear').hidden = !inApp;                             // Help and Settings belong to the whole app
 document.addEventListener('DOMContentLoaded', () => load());      // every script is in by then
-const typing = () => !!TOUR || (typeof srEdited !== 'undefined' && srEdited) || !!(document.activeElement && document.activeElement.isContentEditable);   // redrawing now would wipe the words being typed
-setInterval(() => typing() || load(), 20000);
+const typing = () => !!TOUR || (typeof srEdited !== 'undefined' && (srEdited || !!shootEdit)) || !!(document.activeElement && document.activeElement.isContentEditable);   // redrawing now would wipe the words being typed
+// A video that was started and is not finished: drawing the page again would put it back to the start.
+const watching = () => [...document.querySelectorAll('#main video')].some(v => (v.paused === false || v.currentTime > 0) && !v.ended);
+const busy = () => typing() || watching();
+const tryAgain = e => { load.was = null; toast(e.message); };      // what this screen asked for did not come: the next look draws it again, news or not
+setInterval(() => busy() || load(), 20000);

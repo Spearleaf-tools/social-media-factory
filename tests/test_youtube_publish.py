@@ -26,6 +26,7 @@ from smf.youtube import approvals as AP
 from smf.youtube import describe as D
 from smf.youtube import publish as PB
 from smf.youtube import script as S
+from smf.youtube import thumbnail as TH
 from smf.youtube import titles as T
 from smf.youtube import video as V
 from smf.youtube.youtube_cli import cli_youtube
@@ -247,6 +248,33 @@ class TestChecksBeforeAYes(PublishCase):
                       "start with the same words"):
             self.assertIn(words, said)
 
+    def test_a_picture_that_failed_or_is_not_the_checked_one_is_never_approved(self):
+        b = self.video()
+        folder = Path(V.video_dir(self.bakery, b["video_id"]), "thumbnails")
+        spec, sha = b["thumbnails"][0], P.file_sha256(folder / "thumb-a.png")
+        good = {"name": "a", "legible": True, "why": "", "word_problems": [], "drawn_from": spec, "sha": sha}
+
+        def drawn(**change):
+            (folder / TH.REPORT_NAME).write_text(json.dumps({"thumbnails": [dict(good, **change)]}), encoding="utf-8")
+
+        bad = (({"word_problems": ["the words cover the face"]}, "cover the face"),
+               ({"drawn_from": dict(spec, text="Wet is right")}, "not been drawn and checked as it is now"),
+               ({"sha": "0" * 64}, "not the one that was drawn"), ({"name": "b"}, "not been drawn"))
+        for step in ("title", "final"):
+            for change, words in bad:
+                with self.subTest(step=step, change=change):
+                    drawn(**change)
+                    self.refused(words, AP.approve, self.bakery, b, step, "yes", facts_checked=True)
+            drawn()
+            self.approve_all(b, "script" if step == "title" else "final")
+        drawn(word_problems=["the words cover the face"])
+        b["release"]["thumbnail"] = "Output/own.png"
+        self.assertEqual(AP._picture_problem(self.bakery, b), [], "a picture the person gave is not the drawing")
+        b["release"]["thumbnail"] = ""
+        (folder / TH.REPORT_NAME).write_text(json.dumps({"thumbnails": [{"name": "a", "legible": True}]}), encoding="utf-8")
+        self.assertEqual(self.states(b), [AP.APPROVED] * 4)
+        AP.approve(self.bakery, b, "final", "yes", facts_checked=True)      # a report from an earlier version still counts
+
     def script(self, text):
         b = self.approve_all(self.video(), "opening")
         Path(S.path_for(V.video_dir(self.bakery, b["video_id"]))).write_text(text, encoding="utf-8")
@@ -286,6 +314,12 @@ class TestChecksBeforeAYes(PublishCase):
                               ({"made_for_kids": True, "first_comment": "Hi"}, "comments off")):
             with self.subTest(change):
                 self.refused(words, AP.approve, self.bakery, self.final(**change), "final", "yes", facts_checked=True)
+
+    def test_a_title_nobody_chose_does_not_hold_the_final_video(self):
+        b = self.final()
+        b["titles"][0]["text"] = "How do I know when dough has proofed enough? The 5 signs"
+        self.assertTrue(any("Title 1: The title promises 5" in p for p in V.check(self.bakery, b, final=True).problems))
+        AP.approve(self.bakery, b, "final", "yes", facts_checked=True)
 
     def test_chapters_must_be_real_and_fit_the_real_length(self):
         b = self.final()
@@ -373,6 +407,34 @@ class TestPublish(PublishCase):
         rc, out = self.publish(b, "--when", "2030-02-01 09:00", "--privacy", "public", "--confirm")
         self.assertEqual(rc, 1, out)
         self.assertEqual(len(self.service.accepted), 1)
+
+    def test_a_batch_of_other_posts_under_the_same_name_is_left_alone(self):
+        b = self.ready()
+        path = PB.batch_path(self.bakery, b)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        P.save_batch([self.post(self.bakery, "li-1", approved=False), self.post(self.bakery, "li-2", approved=False)], path)
+        before = Path(path).read_bytes()
+        for more in (("--by-hand",), ("--when", WHEN, "--privacy", "private", "--confirm")):
+            rc, out = self.publish(b, *more)
+            self.assertEqual(rc, 1, out)
+            self.assertIn("Other posts are saved", out)
+        self.assertEqual(Path(path).read_bytes(), before)
+        self.assertEqual(self.service.accepted, [])
+
+    def test_a_sign_off_the_brand_asks_for_later_is_needed_before_it_goes_out(self):
+        b = self.ready()
+        self.bakery = brands.update(self.bakery.id, {"compliance": {
+            "hold_terms": ["press the dough"], "disclaimer": "Ovens differ.", "sign_off_by": "Ava Lee"}})
+        ways = (("--by-hand",), ("--when", WHEN, "--privacy", "private"))
+        for more in ways:
+            rc, out = self.publish(b, *more)
+            self.assertEqual(rc, 1, out)
+            self.assertIn("sign-off from Ava Lee", out)
+        self.assertFalse(Path(V.video_dir(self.bakery, b["video_id"]), PB.READY).exists())
+        AP.approve(self.bakery, b, "script", "yes", signed_by="Ava Lee")
+        V.save(self.bakery, b)
+        rc, out = self.publish(b, *ways[1])
+        self.assertEqual(rc, 0, out)
 
     def test_privacy_and_time_are_never_assumed(self):
         b = self.ready()

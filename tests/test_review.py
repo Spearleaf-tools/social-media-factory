@@ -849,5 +849,185 @@ class TestTheReviewPageSaysWhenAPictureIsStockOrGenerated(ReviewCase):
         self.assertNotIn(self.tmp.name, json.dumps(shown))                        # never where the file is
 
 
+# ============================================================================= a yes only for what was shown, and checked
+class TestTheYesIsForWhatWasShown(ReviewCase):
+    def test_a_picture_swapped_at_the_last_moment_does_not_get_the_yes(self):
+        pic = self.image("Output/visuals/one.png")
+        for many in (False, True):
+            path = self.batch([self.post("ig", platform="instagram", media_paths=[pic])], "week %s.json" % many)
+            store, real = S.BatchStore(self.brand, [path]), S.BatchStore._approve
+            p = store.one("ig")
+            store.mark_seen("ig", p["content_sha"])
+
+            def swap(this, post, sha):
+                self.image("Output/visuals/one.png", rgb=(1, 2, 3))
+                return real(this, post, sha)
+            with mock.patch.object(S.BatchStore, "_approve", swap):
+                if many:
+                    store.approve_many([{"id": "ig", "rev": p["rev"], "content_sha": p["content_sha"]}])
+                else:
+                    store.approve("ig", p["rev"], p["content_sha"])
+            after = store.one("ig")
+            self.assertEqual((after["approval"], after["changed_since_seen"]), ("voided", True))
+            self.image("Output/visuals/one.png")
+
+    def test_a_post_moved_to_another_channel_needs_a_new_yes(self):
+        path = self.batch([self.post("a")])
+        store = S.BatchStore(self.brand, [path])
+        p = store.one("a")
+        self.assertEqual(store.approve("a", p["rev"], p["content_sha"])["approval"], "current")
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        data["posts"][0].update(identity="company", platform="facebook")
+        Path(path).write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(store.one("a")["approval"], "voided")
+
+
+class TestAPostThatRepeatsABookedOne(ReviewCase):
+    def test_it_can_be_changed_or_turned_down_but_not_approved_as_it_is(self):
+        from smf.posting.ledger import Ledger
+        when = {"scheduled_time_iso": "2099-01-05T11:30:00Z", "scheduled_time_local": "2099-01-05 06:30"}
+        first, twin = self.post("p1", **when), self.post("p2", **when)
+        led = Ledger(self.brand)
+        led.mark_sent(led.reserve(first, "metricool", 101, batch="week-1.json")[0], "900")
+        for change in ("edit", "reject"):
+            store = S.BatchStore(self.brand, [self.batch([twin], "week-2.json")])
+            p = store.one("p2")
+            self.assertEqual(p["approve_block_code"], "twin")
+            self.assertIn("Another post with exactly these words", p["approve_block"])
+            with self.assertRaises(S.Refusal):
+                store.approve("p2", p["rev"], p["content_sha"], acknowledged=True)
+            if change == "edit":
+                self.assertEqual(store.edit("p2", p["rev"], text="Rye is back on the shelf.")["approve_block"], "")
+            else:
+                self.assertEqual(store.reject("p2", p["rev"], "a repeat")["status"], "rejected")
+        store = S.BatchStore(self.brand, [self.batch([first], "week-1.json")])                       # the booked one stays as it was
+        with self.assertRaises(S.Refusal) as cm:
+            store.edit("p1", 0, text="Rye is back on the shelf.")
+        self.assertEqual(cm.exception.extra["reason"], "sent")
+
+    def test_its_own_unclear_send_still_comes_first(self):
+        from smf.posting.ledger import Ledger
+        when = {"scheduled_time_iso": "2099-01-05T11:30:00Z", "scheduled_time_local": "2099-01-05 06:30"}
+        led, twin = Ledger(self.brand), self.post("p2", text="Rye at seven.", **when)
+        led.mark_unknown(led.reserve(twin, "metricool", 101, batch="week-2.json")[0], "no answer")
+        twin.text = CLEAN
+        led.mark_sent(led.reserve(self.post("p1", **when), "metricool", 101, batch="week-1.json")[0], "900")
+        store = S.BatchStore(self.brand, [self.batch([twin], "week-2.json")])
+        self.assertEqual(store.one("p2")["approve_block_code"], "unsettled")
+        with self.assertRaises(S.Refusal):
+            store.edit("p2", 0, text="Rye is back on the shelf.")
+
+
+class TestFactsThatWereChecked(ReviewCase):
+    TEXT = "How do you store a loaf?\n\nKeep it cut side down on a board, and it stays soft."
+
+    def checked(self, **kw):
+        post = self.post("a", text=self.TEXT, **kw)
+        post.facts_check = {"words": "passed", "words_sha": P.publishable_sha(post)}
+        path = self.batch([post])
+        return path, S.BatchStore(self.brand, [path])
+
+    def test_words_changed_in_the_file_are_unverified_and_need_the_tick(self):
+        path, store = self.checked()
+        self.assertFalse(store.one("a")["needs_acknowledgement"])
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        data["posts"][0]["text"] = "We sold 4,000 loaves in one morning."
+        Path(path).write_text(json.dumps(data), encoding="utf-8")
+        p = store.one("a")
+        self.assertEqual((p["sourcing"], p["needs_acknowledgement"]), ("unverified", True))
+        store.mark_seen("a", p["content_sha"])
+        self.assertEqual(store.approve_many([{"id": "a", "rev": p["rev"], "content_sha": p["content_sha"]}])["approved"], [])
+
+    def test_only_the_same_words_keep_the_pass(self):
+        for old, new, kept in (("\n\n", "\n", True), ("stays soft.", "stays soft! \U0001F35E", False), ("board, and", "board and", False),
+                               ("stays soft", "stays fresh", False), ("How do", "How should", False),
+                               ("on a board, and", "on a board", False), ("on a board", "a board on", False),
+                               ("stays soft", "stays soft for 9 days", False), ("on a board", "on a board from Harbour", False),
+                               ("on a board", "on a board until Sunday", False), ("it stays soft", "it never stays soft", False),
+                               ("it stays soft", "we won the regional bakery award", False),
+                               ("it stays soft", "a customer told us it stays soft", False),
+                               ("How do you", "Sunday do you", False), ("a board", "a sunday", False),
+                               ("cut side down on a board, and it", "in the freezer, because there it", False)):
+            with self.subTest(new):
+                path, store = self.checked()
+                self.assertIn(old, self.TEXT)
+                p = store.edit("a", 0, text=self.TEXT.replace(old, new))
+                self.assertEqual(p["sourcing"], "passed" if kept else "unverified")
+                self.assertEqual(self.on_disk(path, "a").approved_at, "")
+
+    def test_a_claim_turned_round_and_a_number_with_another_sign_lose_the_pass(self):
+        text = "Our cookies contain peanuts. They cost $1.50, and 50% go before noon."
+        for old, new in (("contain peanuts", "are peanut-free"), ("$1.50", "$.150"), ("$1.50", "\u20ac1.50"), ("$1.50", "$1,50"), ("$1.50", "$150"),
+                         ("50%", "50"), ("They cost", "\n\nThey cost")):
+            post = self.post("a", text=text)
+            post.facts_check = {"words": "passed", "words_sha": P.publishable_sha(post)}
+            p = S.BatchStore(self.brand, [self.batch([post])]).edit("a", 0, text=text.replace(old, new))
+            self.assertEqual((p["sourcing"], p["needs_acknowledgement"]), ("passed", False) if new.startswith("\n") else ("unverified", True), new)
+
+    def test_emoji_that_change_places_lose_the_pass(self):
+        text = "Our cookies: peanuts \u2705 and dairy \u274c."
+        post = self.post("a", text=text)
+        post.facts_check = {"words": "passed", "words_sha": P.publishable_sha(post)}
+        p = S.BatchStore(self.brand, [self.batch([post])]).edit("a", 0, text="Our cookies: peanuts \u274c and dairy \u2705.")
+        self.assertEqual((p["sourcing"], p["needs_acknowledgement"]), ("unverified", True))
+
+    def test_a_rewrite_needs_its_facts_confirmed_on_its_own(self):
+        _path, store = self.checked()
+        p = store.edit("a", 0, text="Sunday is our last day in business.")
+        self.assertEqual((p["sourcing"], p["needs_acknowledgement"]), ("unverified", True))
+        self.assertEqual(store.approve_many([{k: p[k] for k in ("id", "rev", "content_sha")}])["approved"], [])
+
+    def test_a_post_that_was_not_checked_is_not_passed_by_an_edit(self):
+        store = S.BatchStore(self.brand, [self.batch([self.post("a", text=self.TEXT, sourcing="unverified")])])
+        self.assertEqual(store.edit("a", 0, text=self.TEXT + " Nice.")["sourcing"], "unverified")
+
+
+class TestOpeningWhatIsWaiting(ReviewCase):
+    def test_every_batch_with_something_waiting_is_opened(self):
+        from smf.studio import review_cli
+        names = lambda paths: sorted(os.path.basename(p) for p in paths)
+        done = self.batch([self.post("a", status="rejected")], "done.json")
+        self.assertEqual(names(review_cli.waiting_batches(self.brand)[0]), ["done.json"])           # nothing waits: the newest
+        first, last = self.batch([self.post("b")], "december.json"), self.batch([self.post("c")], "january.json")
+        os.utime(first, (1, 1))
+        paths, left_out = review_cli.waiting_batches(self.brand)
+        self.assertEqual((names(paths), left_out), (["december.json", "january.json"], []))
+        self.batch([self.post("c")], "copy.json")                                                   # an id that is taken
+        broken = self.brand.path("Output", "batches", "broken.json")
+        Path(broken).write_text("{", encoding="utf-8")
+        paths, left_out = review_cli.waiting_batches(self.brand)
+        self.assertEqual(len(paths), 2)
+        self.assertEqual(len(left_out), 2)
+        self.assertIn(("broken.json", "it could not be read"), left_out)
+        self.assertTrue(done and last)
+
+
+@needs_flask
+class TestABatchThatCannotOpenWithTheRest(ReviewCase):
+    def page(self, paths):
+        from smf.studio.review.server import create_app
+        client = create_app(self.brand, paths, board=True).test_client()
+        return client.get("/").get_data(as_text=True), {p["id"] for p in client.get("/api/batch").get_json()["posts"]}
+
+    def test_the_page_names_it_says_why_and_shows_all_the_others(self):
+        clash = self.batch([self.post("x"), self.post("a")], "week & 1.json")
+        fine = self.batch([self.post("b")], "week-2.json")
+        newest = self.batch([self.post("x")], "week-3.json")
+        page, ids = self.page([clash, fine, newest])
+        self.assertEqual(ids, {"b", "x"})
+        self.assertIn("<b>week &amp; 1.json</b> is not on this page.", page)
+        self.assertIn("share the id", page)
+        self.assertNotIn("week-2.json</b>", page)
+        S.BatchStore(self.brand, [clash])                                # and by itself it still opens
+
+    def test_a_damaged_batch_is_named_too_and_a_whole_page_says_nothing(self):
+        fine, broken = self.batch([self.post("b")], "week-2.json"), self.batch([self.post("c")], "week-3.json")
+        self.assertNotIn("is not on this page", self.page([fine, broken])[0])
+        Path(broken).write_text("{", encoding="utf-8")
+        page, ids = self.page([fine, broken])
+        self.assertEqual(ids, {"b"})
+        self.assertIn("week-3.json</b> is not on this page. The batch", page)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

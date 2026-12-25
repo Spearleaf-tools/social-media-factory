@@ -294,8 +294,8 @@ def add_title(brand, brief, text, pattern_id="own"):
     if any(o.get("text") == text for o in brief["titles"]):
         raise YouTubeError("That title is already one of the options.")
     if len(brief["titles"]) >= MAX_TITLE_OPTIONS:
-        raise YouTubeError("There are already %d title options. More than that and nobody can choose: drop one first."
-                           % MAX_TITLE_OPTIONS)
+        raise YouTubeError("There are already %d title options. More than that and nobody can choose: drop one first, with "
+                           "`youtube titles --drop <number>`." % MAX_TITLE_OPTIONS)
     problems, warnings = T.check_title(brand, text, keyword=brief.get("keyword"), proof_ids=brief.get("proof_ids"),
                                        length_minutes=(brief.get("structure") or {}).get("length_minutes"),
                                        parts_in_video=counted_parts(brief))
@@ -320,6 +320,16 @@ def choose_title(brief, which):
                            % ("is" if len(options) == 1 else "are", len(options)))
     brief["chosen_title"] = picked["text"]
     return picked
+
+
+def drop_title(brief, number):
+    """Take one title option off the list, by its number. The chosen one stays until another is chosen."""
+    options = brief.get("titles") or []
+    if not 1 <= number <= len(options):
+        raise YouTubeError("There is no title option %d. There %s %d." % (number, "is" if len(options) == 1 else "are", len(options)))
+    if options[number - 1].get("text") == brief.get("chosen_title"):
+        raise YouTubeError("That is the chosen title. Choose another one first, then drop it. Nothing was changed.")
+    return options.pop(number - 1)
 
 
 def set_structure(brief, template, length_minutes, part_titles=None, parts=None):

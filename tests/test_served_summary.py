@@ -73,7 +73,7 @@ class SummaryCase(DoorCase):
     def by_itself(self, page="summary", layout="one-page"):
         """The summary, or the menu beside it, at the onboarding program's own address, for the brand it has just finished."""
         session = S.new_session(0, S.blank_intake(), layout=layout)
-        S.write_json(session["intake"], dict(S.load_intake(session), state="complete"))
+        S.write_json(session["intake"], dict(S.load_intake(session), state="complete", kept_as="maple-and-main"))
         S.set_result({"version": 1, "ok": True, "message": "Ready.", "brand": "maple-and-main", "summary": "x"})
         with self.page.create_app(session["code"]).test_client().get("/%s/%s" % (session["code"], page)) as r:
             self.policy = r.headers["Content-Security-Policy"]
@@ -196,7 +196,7 @@ class TestThePageIsMadeFromTheBrand(SummaryCase):
             for link in read.links():
                 self.assertRegex(link, r"^(/(?!/)|what-can-i-create\.html$)", address)
             if address != "by itself":
-                self.assertIn('<a href="/b/maple-and-main/">Review posts</a>', page)
+                self.assertNotIn("Review posts", page)                       # it has none yet
                 self.assertIn('href="/#home" aria-current="page"', page)
         page = self.ask("GET", "/summary/maple-and-main/")[1]
         self.assertIn('href="/?client=maple-and-main#make"', page)
@@ -236,8 +236,8 @@ class TestThePageIsMadeFromTheBrand(SummaryCase):
             for line in read.lines:
                 self.assertEqual(line, whats_next.UNSEEN.sub("", " ".join(line.split())), address)
             if address != whats_next.MENU_NAME:
-                self.assertIn(whats_next.IDEA_REQUEST.format(brand="maple-and-main", idea="Why rye takes two days"), read.lines)
-                self.assertIn(whats_next.IDEA_REQUEST.format(brand="maple-and-main", idea=STRAY_HIDDEN), read.lines)
+                self.assertIn(whats_next.IDEA_REQUEST.format(brand="Maple & Main Bakery", idea="Why rye takes two days"), read.lines)
+                self.assertIn(whats_next.IDEA_REQUEST.format(brand="Maple & Main Bakery", idea=STRAY_HIDDEN), read.lines)
 
     def test_see_everything_it_can_do_opens_from_the_summary_by_itself_too(self):
         for layout in ("one-page", None):                                            # None is the first page made, "classic"

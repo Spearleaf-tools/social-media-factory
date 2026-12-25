@@ -23,18 +23,21 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from smf import brands                                                    # noqa: E402
 from smf.posting import accounts as A                                     # noqa: E402
 from smf.posting import change as CH                                      # noqa: E402
+from smf.posting import hand_posted as H                                  # noqa: E402
 from smf.posting import overview as O                                     # noqa: E402
 from smf.posting import results as R                                      # noqa: E402
 from smf.posting import send as SEND                                      # noqa: E402
 from smf.posting import shorts as SH                                      # noqa: E402
 from smf.posting import state as S                                        # noqa: E402
 from smf.posting.ledger import NOT_FOUND_AFTER_SECONDS, Ledger, standing  # noqa: E402
+from smf.studio import export as X                                        # noqa: E402
 from smf.studio import posts as P                                         # noqa: E402
 from smf.studio.review import store as RS                                 # noqa: E402
 from tests import test_promote, test_shorts                               # noqa: E402
-from tests.posting_fakes import SendCase, approve_batch, http_error, statuses                 # noqa: E402
+from tests.posting_fakes import SendCase, approve_batch, http_error, statuses, target         # noqa: E402
 from tests.test_send_safety import MovingClock                            # noqa: E402
 
 TIMED_OUT = urllib.error.URLError("timed out")
@@ -179,7 +182,7 @@ class TestOnlyTheExactBookingIsRemoved(ChangeCase):
 
     def test_only_a_post_still_waiting_can_be_taken_back(self):
         self.book()
-        for status, words in (("PUBLISHED", "already gone out"), ("PUBLISHING", "right now"), ("ERROR", "refused it"),
+        for status, words in (("PUBLISHED", "already gone out"), ("PUBLISHING", "right now"),
                               ("AWAITING_CONFIRMATION", "confirm"), ("DRAFT", "draft"), ("BRAND-NEW", "'BRAND-NEW'")):
             self.entry()["providers"][0]["status"] = status
             self.refused(words)
@@ -193,6 +196,30 @@ class TestOnlyTheExactBookingIsRemoved(ChangeCase):
         self.refused("someone changed it")
         self.entry()["id"] = 7777                                        # the same words are not the same booking
         self.refused("not on the scheduling service's calendar")
+
+    def test_a_batch_file_with_another_name_is_still_brought_in_line(self):
+        path = self.book()
+        renamed = path.replace("week-1.json", "first-week.json")
+        os.rename(path, renamed)
+        self.assertEqual(self.change()["outcome"], "taken-back")
+        self.assertEqual(statuses(self.bakery, renamed), {"p1": "lint_pass"})
+        posts, meta = P.load_batch(renamed, self.bakery.id)                # as an earlier version left it
+        posts[0].status = "scheduled"
+        P.save_batch(posts, renamed, meta)
+        self.check_results()
+        self.assertEqual(statuses(self.bakery, renamed), {"p1": "lint_pass"})
+
+    def test_a_booking_from_the_oldest_records_can_be_taken_back(self):
+        path = self.book()
+        record = Path(Ledger(self.bakery).path)
+        data = json.loads(record.read_text(encoding="utf-8"))
+        for op in data["operations"].values():
+            for k in ("batch", "attempt", "updated_at_ts", "receipt", "destination"):
+                op.pop(k, None)
+        record.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(self.change()["outcome"], "taken-back")
+        self.assertEqual(statuses(self.bakery, path), {"p1": "lint_pass"})
+        self.check_results()                                               # used to stop here, every time
 
     def test_too_close_by_the_calendars_own_time(self):
         self.book()
@@ -576,8 +603,153 @@ class TestAlreadyRemovedByHand(ChangeCase):
         self.assertEqual(self.log()[0]["how"], "by-hand")
 
 
+# ============================================================================= saved to put up by hand
+class TestAPostSavedToPutUpByHand(ChangeCase):
+    """In a ready-to-post folder, with no scheduling service at all: only this computer knows its day."""
+
+    def setUp(self):
+        ChangeCase.setUp(self)
+        self.bakery = brands.update("maple-and-main", {"accounts": {"provider": "none", "targets": []}})
+        self.path = self.batch(self.bakery, [self.post(self.bakery, text="See you Saturday."), self.post(self.bakery, "p2", text="Another.")])
+        X.export_posts(self.bakery, [self.path])
+        self.folders = self.saved_files()
+
+    def saved_files(self):
+        return {str(p): p.read_bytes() for p in Path(self.bakery.path("Output", "ready-to-post")).rglob("*") if p.is_file()}
+
+    def run_cli(self, *args):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = CH.cli_change_post(["--brand", "maple-and-main"] + list(args))
+        return rc, out.getvalue()
+
+    def the_post(self):
+        return P.load_batch(self.path, self.bakery.id)[0][0]
+
+    def test_it_is_listed_and_moved_and_the_yes_is_neither_lost_nor_made_up(self):
+        rc, said = self.run_cli("--day", "2030-01-05")
+        self.assertEqual((rc, said.count("for you to post by hand")), (0, 2))
+        before = self.the_post()
+        rc, said = self.run_cli("--post", "p1", "--move-to", NEW)
+        self.assertEqual((rc, self.the_post()), (0, before))                # a preview
+        self.assertIn("Saturday", said)
+        self.assertEqual(self.run_cli("--post", "p1", "--move-to", NEW, "--confirm")[0], 0)
+        after = self.the_post()
+        self.assertEqual((after.scheduled_time_local, after.status, P.approval_state(after)), (NEW, "exported", "current"))
+        self.assertEqual((after.approved_at, after.approved_text_sha), (before.approved_at, before.approved_text_sha))
+        self.assertEqual(self.saved_files(), self.folders)
+        self.assertIn("[p1]", self.run_cli("--day", "2030-01-08")[1])
+        self.assertNotIn("[p1]", self.run_cli("--day", "2030-01-05")[1])
+
+    def test_a_whole_day_moves_and_an_approval_that_stopped_counting_is_not_repaired(self):
+        Path(self.bakery.path("Output", "visuals", "card.png")).write_bytes(b"another picture")
+        self.assertEqual(self.run_cli("--day", "2030-01-05", "--move-to", "2030-01-09", "--confirm")[0], 0)
+        self.assertEqual((self.the_post().scheduled_time_local, P.approval_state(self.the_post())), ("2030-01-09 10:00", "media-changed"))
+
+    def test_it_is_refused_when_it_should_be(self):
+        for args, words in ((("--move-to", "2020-01-08 09:00"), "in the past"), (("--pull-back",), "nothing is booked anywhere")):
+            rc, said = self.run_cli("--post", "p1", *args, "--confirm")
+            self.assertEqual(rc, 1)
+            self.assertIn(words, said)
+        H.mark_posted(self.bakery, "p1", "https://www.instagram.com/p/x/", "2026-01-05", confirm=True)
+        rc, said = self.run_cli("--post", "p1", "--move-to", NEW, "--confirm")      # up already: there is nothing to move
+        self.assertEqual((rc, self.the_post().scheduled_time_iso), (1, "2030-01-05T15:00:00Z"))
+
+
+class TestADayWithBothKinds(ChangeCase):
+    def test_an_unclear_cancellation_stops_the_posts_put_up_by_hand_too(self):
+        self.book()
+        path = self.batch(self.bakery, [self.post(self.bakery, "later", "A different post.", "2030-01-05T17:00:00Z")], "later.json")
+        X.export_posts(self.bakery, [path])
+
+        def move():
+            out = io.StringIO()
+            with mock.patch.object(A, "open_provider", lambda *a, **kw: self.provider(True)), redirect_stdout(out):
+                rc = CH.cli_change_post(["--brand", self.bakery.id, "--day", "2030-01-05", "--move-to", "2030-01-08", "--confirm"])
+            return rc, out.getvalue(), P.load_batch(path, self.bakery.id)[0][0].scheduled_time_iso
+
+        self.service.refuse_delete_with = TIMED_OUT
+        rc, said, when = move()
+        self.assertEqual((rc, self.op()["state"], when), (1, "withdraw-unclear", "2030-01-05T17:00:00Z"))
+        self.assertIn("Not touched, because the one before it", said)
+        self.age()
+        self.check_results()                                               # it was still booked: now the whole day can move
+        rc, said, when = move()
+        self.assertEqual((rc, when), (0, "2030-01-08T17:00:00Z"), said)
+
+    def test_a_move_onto_a_twins_time_is_refused_before_anything_is_removed(self):
+        self.book(self.post(self.bakery, "p1"), self.post(self.bakery, "p2", when="2030-01-08T14:00:00Z", first_comment="Order here."))
+        row = self.change("p1", move_to=NEW)
+        self.assertEqual((row["outcome"], self.service.deletes), ("refused", []))
+        self.assertIn("another post (p2)", row["say"])
+
+
+# ============================================================================= the network refused it
+class TestAPostTheNetworkRefused(ChangeCase):
+    """Its time has passed, its entry is still on the calendar with ERROR on it, and nothing went out."""
+
+    def refused_post(self):
+        path = self.book()
+        self.entry()["providers"][0].update(status="ERROR", detailedStatus="login expired")
+        return path
+
+    def setUp(self):
+        ChangeCase.setUp(self)
+        gone_by = mock.patch.object(CH, "_too_late", return_value="its scheduled time is in the past")
+        gone_by.start()
+        self.addCleanup(gone_by.stop)
+
+    def test_it_can_be_given_a_new_time(self):
+        path = self.refused_post()
+        preview = self.change(confirm=False, move_to=NEW)
+        self.assertEqual(preview["outcome"], "would", preview)
+        self.assertIn("The network refused this post (login expired)", preview["warnings"][0])
+        self.assertEqual(self.change(move_to=NEW)["outcome"], "moved")
+        self.assertEqual([e["publicationDate"]["dateTime"] for e in self.service.calendar["101"]], ["2030-01-08T09:00:00"])
+        self.assertEqual(statuses(self.bakery, path), {"p1": "scheduled"})
+
+    def test_it_can_be_taken_back_and_then_needs_a_new_yes(self):
+        path = self.refused_post()
+        self.assertEqual(self.change()["outcome"], "taken-back")
+        self.assertEqual((statuses(self.bakery, path), self.booked_there()), ({"p1": "lint_pass"}, 0))
+
+    def test_the_same_words_elsewhere_are_held_without_saying_they_went_out(self):
+        self.refused_post()
+        path = self.batch(self.bakery, [self.post(self.bakery, "p9", when="2030-01-09T15:00:00Z")], "week-2.json")
+        why = SEND.schedule_batch(self.bakery, path, self.provider(False))["posts"][0]["reasons"][0]
+        self.assertIn("the network refused that post. Give that one (p1) a new time", why)
+        self.assertNotIn("already went out", why)
+
+
 # ============================================================================= a move
 class TestAMove(ChangeCase):
+    def test_it_never_goes_to_another_account(self):
+        self.book()
+        real = self.bakery
+        for targets, words in (
+                ([target("company", "instagram", 101), target("person", "instagram", 102)], "not the one it was booked on"),
+                ([target("person", "instagram", 101, where="renamed.bakery")], "not the one it was booked on")):
+            self.bakery = brands.update("maple-and-main", {"accounts": {"targets": targets}})
+            self.service.accounts[0]["instagram"] = "renamed.bakery" if len(targets) == 1 else "invented.bakery"
+            row = self.change(move_to=NEW)
+            self.assertEqual((row["outcome"], self.service.deletes, len(self.service.accepted)), ("refused", [], 1), row)
+            self.assertIn(words, row["say"])
+        self.bakery = real
+
+    def test_a_link_changed_after_the_old_booking_went_books_nothing(self):
+        path = self.book()
+        real = CH.finish
+
+        def linked_again(brand, *a, **kw):
+            out = real(brand, *a, **kw)
+            self.bakery = brands.update("maple-and-main", {"accounts": {"targets": [target("person", "instagram", 102)]}})
+            return out
+
+        with mock.patch.object(CH, "finish", linked_again):
+            row = self.change(move_to=NEW)
+        self.assertEqual((row["outcome"], len(self.service.accepted)), ("half-done", 1), row)
+        self.assertEqual(statuses(self.bakery, path), {"p1": "approved"})
+
     def local(self, i=0):
         post = P.load_batch(self.bakery.path("Output", "batches", "week-1.json"), self.bakery.id)[0][i]
         return SEND.local_time(post, self.bakery)

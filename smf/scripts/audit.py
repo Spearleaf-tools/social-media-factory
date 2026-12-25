@@ -119,16 +119,24 @@ class AuditError(ScriptsError):
 
 
 # ----------------------------------------------------------------------------- reading numbers
+_SHORT = {"": 1, "k": 1000, "m": 1000000, "b": 1000000000}
+
+
 def _number(value):
-    """1200, '1,200', '61%', '4.5' -> a number. Anything else -> None. Never guesses."""
+    """1200, '1,200', '61%', '4.5', '1.2K' -> a number. Anything else -> None. Never guesses."""
     if isinstance(value, bool) or value is None:
         return None
     if isinstance(value, (int, float)):
         return float(value)
-    text = str(value).strip().replace(",", "").rstrip("%").strip()
-    if not re.match(r"^-?\d+(\.\d+)?$", text):
-        return None
-    return float(text)
+    found = re.match(r"^(-?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?)\s*(?:%|([kmb]))?$", str(value).strip().lower())
+    return round(float(found.group(1).replace(",", "")) * _SHORT[found.group(2) or ""], 6) if found else None
+
+
+def _unread(row):
+    """The measures in a row whose value is there and cannot be read as a number, as the person typed them."""
+    return ["%s '%s'" % (key, value) for key, value in row.items()
+            if str(value if value is not None else "").strip() and _number(value) is None
+            and _ALIASES.get(re.sub(r"[^a-z0-9]+", "_", str(key).strip().lower()).strip("_"))]
 
 
 def _clean_row(row):
@@ -176,6 +184,8 @@ def read_numbers_file(path):
             notes.append("Row %d of the numbers file does not say which script it is for, so it was skipped." % i)
             continue
         numbers = _clean_row(row)
+        if _unread(row):
+            notes.append("Script %s: %s could not be read as a number, so it was left out." % (sid, ", ".join(_unread(row))))
         if numbers:
             out.setdefault(M.normalise_id(sid.split("/")[-1]), {}).update(numbers)
     return out, notes

@@ -129,6 +129,9 @@ def _shape(data):
 def start(brand, batch, name, chosen_from, question=None, pair=False):
     """A new script with its question filled in exactly as it was chosen. Never overwrites one."""
     path = path_of(brand, batch, name)
+    if not re.match(r"[A-Za-z0-9][A-Za-z0-9 _-]{0,59}$", name.strip()):      # its pictures' files are named after it
+        raise AnswerVideoError("'%s' can't be used as a video's name. Use plain letters, numbers, spaces and dashes, up to "
+                               "60 in all. The question itself can be in any language." % name)
     if os.path.exists(path):
         raise AnswerVideoError("There is already a script called '%s' in that batch. Nothing was changed." % name)
     if chosen_from != "person":

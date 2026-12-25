@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -207,7 +208,9 @@ class TestClips(ClipCase):
         newer = FIRST[:-4] + " (version 2).mp4"
         self.assertTrue((theirs.parent / newer).is_file())
         self.assertIn(newer, out)
-        self.assertIn(newer, Path(self.box, REC, DV.LIST_FILE).read_text(encoding="utf-8"))
+        listed = Path(self.box, REC, DV.LIST_FILE).read_text(encoding="utf-8")
+        self.assertIn(newer, listed)
+        self.assertIn("words for " + newer, listed)
         self.send()
         self.assertFalse((theirs.parent / (FIRST[:-4] + " (version 3).mp4")).exists())
 
@@ -364,7 +367,111 @@ class TestAFolderThatHangs(unittest.TestCase):
             self.assertEqual(os.listdir(os.path.join(to, "s")), [])
 
 
+def link(place, to):
+    try:
+        os.symlink(to, place, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        raise unittest.SkipTest("this computer does not let a test make a link")
+
+
+class TestALinkInTheSharedFolder(ClipCase):
+    """A folder inside the chosen one that is really a link to somewhere else, such as another client's folder."""
+
+    def setUp(self):
+        super().setUp()
+        VD.deliver(self.bakery, REC, clip_ids=["A1"])
+        self.theirs = os.path.join(self.shared, "Another client")
+        os.mkdir(self.theirs)
+
+    def test_nothing_is_copied_through_it(self):
+        link(os.path.join(self.box, REC), self.theirs)
+        code, out = self.send()
+        self.assertEqual(code, 1)
+        self.assertIn("leads outside the chosen shared folder", out)
+        self.assertEqual(self.there(self.theirs), [])
+
+    def test_nor_through_one_further_down_and_check_never_reads_there(self):
+        os.mkdir(os.path.join(self.box, REC))
+        inner = os.path.join(self.box, REC, "2 Short videos")
+        link(inner, self.theirs)
+        code, out = self.send()
+        self.assertEqual(code, 1)
+        self.assertIn("NOT COPIED", out)
+        self.assertEqual(self.there(self.theirs), [])
+        os.remove(inner) if os.path.islink(inner) else os.rmdir(inner)
+        self.assertEqual(self.send()[0], 0)
+        os.rename(inner, os.path.join(self.theirs, "moved"))
+        link(inner, os.path.join(self.theirs, "moved"))
+        found = DV.check(self.bakery, self.box)
+        self.assertEqual((found["same"], len(found["unread"])), ([REC + "/What is in this folder.txt"], len(found["unread"])))
+        self.assertGreater(len(found["unread"]), 0)
+
+
+class TestThisComputer(ClipCase):
+    def test_another_network_name_is_still_this_computer(self):
+        VD.deliver(self.bakery, REC, clip_ids=["A1"])
+        self.send()
+        with mock.patch.object(DV.platform, "node", return_value="Mac.lan"):
+            self.assertEqual(DV.saved_folder(self.bakery), self.box)
+            self.assertEqual(self.cli("check", "--brand", "maple-and-main")[0], 0)
+
+    def test_what_an_earlier_version_saved_under_the_name_still_counts_and_goes_on_counting(self):
+        VD.deliver(self.bakery, REC, clip_ids=["A1"])
+        with mock.patch.object(DV, "_computer", return_value="Ava's Mac"), \
+                mock.patch.object(DV.platform, "node", return_value="Ava's Mac"):
+            self.use(self.bakery)
+            self.send()
+        note = Path(self.bakery.path("_state", DV.STATE_FILE))
+        data = json.loads(note.read_text(encoding="utf-8"))
+        data["computers"] = {"Ava's Mac": data["computers"]["Ava's Mac"]}
+        note.write_text(json.dumps(data), encoding="utf-8")
+        with mock.patch.object(DV.platform, "node", return_value="Ava's Mac"):
+            self.assertEqual(DV.saved_folder(self.bakery), self.box)
+            self.assertIn("already there", self.send()[1])
+        with mock.patch.object(DV.platform, "node", return_value="Mac.lan"):
+            code, out = self.cli("check", "--brand", "maple-and-main")
+            self.assertEqual((code, "another computer" in out), (0, False), out)
+
+
 class TestPosts(Shared, test_export.ExportCase):
+    def test_a_post_whose_folder_holds_other_words_goes_whole_into_a_new_one_and_the_guide_says_which(self):
+        path = self.save([self.approved("li-1", scheduled_time_local="2026-10-05 12:00")])
+        self.run_export([path])
+        name = "2026-10-05 1200 linkedin person li-1"
+        step = Path(self.box, "Posts %s" % test_export.RUN, "4 Ready to post")
+        (step / name).mkdir(parents=True)
+        (step / name / "post.txt").write_text("OLD UNAPPROVED WORDS", encoding="utf-8")
+        (step / "README.txt").write_text("an old guide", encoding="utf-8")
+        self.use(self.brand)
+        ask = ("--brand", self.brand.id, "--posts", test_export.RUN)
+        self.assertIn(name + " (version 2)", self.cli("preview", *ask)[1])
+        code, out = self.cli("send", *ask, "--confirm")
+        self.assertEqual(code, 0, out)
+        self.assertIn("2 saved as a new version", out)
+        self.assertEqual((step / name / "post.txt").read_text(encoding="utf-8"), "OLD UNAPPROVED WORDS")
+        self.assertEqual(os.listdir(step / name), ["post.txt"])
+        self.assertTrue((step / (name + " (version 2)") / "post.txt").is_file())
+        self.assertIn("folder: %s (version 2)" % name, (step / "README (version 2).txt").read_text(encoding="utf-8"))
+        self.assertIn(name + " (version 2)", (step / "schedule.csv").read_text(encoding="utf-8-sig"))
+        listed = (step.parent / DV.LIST_FILE).read_text(encoding="utf-8")
+        self.assertIn("Read README (version 2).txt first", listed)
+        before = self.there()
+        self.assertIn("0 saved as a new version", self.cli("send", *ask, "--confirm")[1])
+        self.assertEqual(self.there(), before)
+
+    def test_a_picture_left_from_another_version_is_never_mixed_with_the_approved_post(self):
+        path = self.save([self.approved("li-1", scheduled_time_local="2026-10-05 12:00")])
+        self.run_export([path])
+        name = "2026-10-05 1200 linkedin person li-1"
+        folder = Path(self.box, "Posts %s" % test_export.RUN, "4 Ready to post", name)
+        folder.mkdir(parents=True)
+        (folder / "note from Ava.txt").write_text("nice", encoding="utf-8")
+        self.use(self.brand)
+        ask = ("--brand", self.brand.id, "--posts", test_export.RUN)
+        self.assertNotIn("(version 2)", self.cli("preview", *ask)[1])
+        (folder / "2.png").write_bytes(b"an old picture")
+        self.assertIn(name + " (version 2)", self.cli("preview", *ask)[1])
+
     def test_only_posts_that_are_still_what_was_approved_go(self):
         ok = self.approved("ig-1", platform="instagram", media_paths=[self.image()], scheduled_time_local="2026-10-05 06:30")
         hand, edited, gone = (self.approved("li-%d" % n, scheduled_time_local="2026-10-0%d 12:00" % n) for n in (6, 7, 8))
@@ -388,6 +495,17 @@ class TestPosts(Shared, test_export.ExportCase):
         for why in ("put up by hand", "not what was approved", "marked 'scheduled'"):
             self.assertIn(why, out)
         self.assertNotIn("li-7", Path(self.box, home, "README.txt").read_text(encoding="utf-8"))
+
+    def test_a_post_moved_since_its_folder_was_saved_is_listed_at_its_new_time(self):
+        path = self.save([self.approved("li-1", scheduled_time_local="2026-10-05 12:00")])
+        self.run_export([path])
+        posts, meta = test_export.P.load_batch(path, self.brand.id)
+        posts[0].scheduled_time_local = "2026-10-08 10:30"
+        test_export.P.save_batch(posts, path, meta)
+        guides = {i["names"][0]: i["data"].decode("utf-8-sig") for i in DV.make_plan(self.brand, posts=test_export.RUN).items
+                  if len(i["names"]) == 1}
+        self.assertIn("1,2026-10-08,10:30,", guides["schedule.csv"])
+        self.assertIn("1. 2026-10-08 10:30", guides["README.txt"])
 
     def test_posts_are_not_sent_for_review_and_a_strangers_list_is_refused(self):
         self.use(self.brand)
@@ -434,6 +552,56 @@ class TestScriptsAndLongVideos(Shared, test_board.BoardCase):
                          [("Opening day/3 Long videos/Opening day.mp4", "Ava Lindqvist said it is ready")])
         os.utime(os.path.join(home, montage.REPORT_FILE), (1, 1))                  # made again after its check
         self.assertEqual(DV.make_plan(self.bakery, long_video="Opening day", approved_by="Ava Lindqvist").items, [])
+
+    def deliver_film(self, content=None, **more):
+        home = Path(montage.film_dir(self.bakery, "Opening day"))
+        if content:
+            (home / montage.FILM_FILE).write_bytes(content)
+            os.utime(home / montage.REPORT_FILE)
+        plan = DV.make_plan(self.bakery, long_video="Opening day", approved_by="Ava Lindqvist", **more)
+        return DV.send(self.bakery, plan, self.box)
+
+    def test_going_back_to_an_earlier_cut_makes_that_one_the_newest(self):
+        self.film(self.bakery)
+        self.use(self.bakery)
+        for content in (b"first cut", b"second cut", b"first cut"):
+            self.deliver_film(content)
+        listed = Path(self.box, "Opening day", DV.LIST_FILE).read_text(encoding="utf-8")
+        self.assertIn("OLDER. Use Opening day.mp4 instead.", listed)
+        self.assertNotIn("Use Opening day (version 2).mp4", listed)
+
+    def test_check_lets_go_of_trouble_that_is_over(self):
+        self.film(self.bakery)
+        self.use(self.bakery)
+        real = SF.run
+
+        def dies(jobs, **kw):
+            for job, said in real(jobs, **kw):
+                if not job.get("dry", True):
+                    raise SF.Stalled("no answer")
+                yield job, said
+        with mock.patch.object(SF, "run", dies), self.assertRaises(SF.Stalled):
+            self.deliver_film()
+        self.assertIn("did not finish", " ".join(DV.check(self.bakery, self.box)["notes"]))
+        self.deliver_film(b"made again")
+        self.assertEqual(self.cli("check", "--brand", "maple-and-main")[0], 0)
+
+    def test_review_copies_somebody_took_away_are_no_failure(self):
+        self.film(self.bakery)
+        self.use(self.bakery)
+        DV.send(self.bakery, DV.make_plan(self.bakery, long_video="Opening day", review=True), self.box)
+        self.deliver_film()
+        shutil.rmtree(Path(self.box, "Opening day", DV.REVIEW))
+        code, out = self.cli("check", "--brand", "maple-and-main")
+        self.assertEqual((code, "MISSING" in out), (0, False), out)
+        self.assertIn("took them away", out)
+
+    def test_a_long_title_keeps_the_word_teleprompter(self):
+        for title in ("Short", "Why your sourdough comes out dense even when you follow the recipe exactly as it was written"):
+            names = [DV._safe_file(n) for n in (title + ".txt", DV._named(title, " - teleprompter.txt"))]
+            self.assertTrue(names[1].endswith(" - teleprompter.txt"), names)
+            self.assertLessEqual(len(names[1]), DV.NAME_MAX + 4)
+        self.assertEqual(DV._named("Short", " - teleprompter.txt"), "Short - teleprompter.txt")
 
     def test_a_regulated_brands_long_video_needs_the_named_person(self):
         self.film(self.clinic)

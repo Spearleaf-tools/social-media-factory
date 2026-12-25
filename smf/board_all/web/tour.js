@@ -1,138 +1,100 @@
-/* The guided tour. The words are in smf/board_all/tour_stops.json and the example work is made by smf/board_all/tour.py;
-   this file only shows them. While TOUR is set, api() answers from the example and refuses every change, load() leaves
-   the page alone, and everything behind the popup is out of reach. The page is loaded afresh at the end, so no example work
-   is ever left on screen. data-tour="short" starts the three stops a first visit gets; any other data-tour starts all of
-   them (data-tour="plan" at that stop). */
-const SHORT = ['path', 'scripts', 'help'];                // where the work goes, where you say yes, where Help is
-const TOUR_AT = {home: '#path', setup: '#exSetup', plan: '#plan .sec', pipeline: '.lanes', scripts: '.rvgrid', shoot: '#main .split',
-  calendar: '.tablewrap', results: '#main .grid4', history: '#histRows', help: '#appnav a[href="#help"]'};
-// What a lit button would do with real work. The first line that fits is used.
-const TOUR_WOULD = [['#rvApprove', 'say yes to this script'], ['#rvAll', 'list every waiting script by its title, and approve them once you confirm'],
-  ['[data-rvreason]', 'send this script back to your AI with that reason'], ['[data-made-switch]', 'change how this video gets made'],
-  ['[data-plan-add]', 'put this script on the shoot'], ['[data-hundo]', 'put it back the way it was'], ['tr[data-day]', 'show the posts of that day'],
-  ['a', 'open that page'], ['*', 'do what it says']];
+/* The guided tour: it goes from screen to screen on the person's own work, lights one real part at a time and says what it is
+   for in a bubble beside it. The words, and which part each stop points at, are in smf/board_all/tour_stops.json.
+   While TOUR is set, api() refuses every change, load() leaves the page alone, and the page behind cannot be pressed. */
+const tourSeen = () => { try { return !!localStorage.getItem('mc-tour'); } catch (_) { return true; } };       // a browser that remembers nothing is not asked every time
+const tourDone = () => { try { localStorage.setItem('mc-tour', 'done'); } catch (_) {} };
 
-async function tourAnswer(path, body) {
-  const [what, asked] = path.split('?'), x = TOUR.example;
-  if (body) throw new Error('this is the example, so nothing is changed');
-  if (what === 'api/item') return x.items[new URLSearchParams(asked).get('id')];
-  const got = {'api/history': x.history, 'api/calendar': x.calendar, 'api/plan': x.plan}[what];
-  if (!got) throw new Error('the example has nothing at that address');
-  return got;
-}
-function tourSay(m) { $('#tourSaid').textContent = m; placeTour(); }
-
-SCREENS.setup = () => hero('Set up your brand', 'What we found', 'We drafted some of your answers from what you shared. Please check them as you go.') + `<div class="wrap narrow">
-  <section class="sec" id="exSetup"><span class="label">What your AI read</span><div class="box snug">
-    <div class="planrow"><div><b>mapleandmain.example</b><small>Read: the home page, About, Bread and buns, Saturday class</small></div><span class="chip">Read</span></div>
-    <div class="planrow"><div><b>Bread class handout</b><small>Partly read: the words, not the photos</small></div><span class="chip line">Partly read</span></div></div>
-    <span class="label">Your steps</span><div class="box snug">${['Your business', 'Your ideal customer', 'What you sell', 'What you want to make', 'How you sound'].map((s, i) => `<div class="planrow"><b>${i + 1}. ${s}</b><span class="chip line">${i ? 'Not yet' : 'Done'}</span></div>`).join('')}</div></section></div>`;
-
-async function startTour(at) {
+async function startTour() {
   if (TOUR || startTour.busy) return;
   if (typing()) { toast('Save your edits first, then take the tour.'); return; }
   startTour.busy = true;
-  let got;
-  try { got = await api('api/tour'); } catch (e) { toast('The tour could not start: ' + e.message); return; } finally { startTour.busy = false; }
+  let stops;
+  try { stops = (await api('api/tour')).stops; } catch (e) { toast('The tour could not start: ' + e.message); return; } finally { startTour.busy = false; }
   const box = document.createElement('dialog');
   box.id = 'tour'; box.className = 'tour'; box.setAttribute('aria-labelledby', 'tourTitle'); box.setAttribute('aria-describedby', 'tourText');
-  box.innerHTML = `<div class="tour-spot" id="tourSpot"></div><div class="tour-pop" id="tourPop">
-    <div class="tour-top"><span class="note-sm"><span class="pill inline">Example</span> <span id="tourCount"></span></span><button class="linkbtn" type="button" id="tourSkip">Skip the tour</button></div>
-    <h2 id="tourTitle" tabindex="-1"></h2><p id="tourText"></p><div id="tourWords"></div>
-    <p class="note-sm" id="tourSaid" role="status"></p>
-    <div class="tour-nav"><button class="btn" type="button" id="tourBack">Back</button><button class="btn ink" type="button" id="tourNext">Next</button></div></div>`;
+  box.innerHTML = `<div class="tour-spot" id="tourSpot"></div><div class="tour-pop" id="tourPop"><span class="tour-tip" id="tourTip"></span>
+    <h2 id="tourTitle" tabindex="-1"></h2><p id="tourText"></p><div id="tourVideo"></div>
+    <div class="tour-nav"><span class="note-sm" id="tourCount"></span><button class="linkbtn" type="button" id="tourSkip">Close</button><button class="btn sm" type="button" id="tourBack">Back</button><button class="btn sm ink" type="button" id="tourNext">Next</button></div></div>`;
   document.body.append(box);
-  TOUR = {...got, stops: at === 'short' ? got.stops.filter(s => SHORT.includes(s.id)) : got.stops, n: 0, was: location.hash};
+  TOUR = {stops: stops.filter(s => s.early || !fresh()), n: 0, was: location.hash, day: calDay};      // before there is any work, most screens are not there to show
   if (typeof MCSettings !== 'undefined') MCSettings.readOnly(true);       // Settings asks the server itself, so it has its own switch
-  SNAP = got.example.snapshot; scope = SNAP.clients[0].key;
-  // Whatever was being looked at is put aside; the page is loaded afresh when the tour ends.
-  srBatch = rvSel = rvKey = histData = histFor = calData = calFor = calDay = planData = planFor = null;
-  madeFilter = histWho = 'all'; mineOnly = false; shootMode = 'plan'; openCards.clear(); folds.clear();
-  Object.keys(itemCache).forEach(k => delete itemCache[k]);
-  ['#approvebar', '#movebar', '#toast'].forEach(s => { if ($(s)) $(s).hidden = true; });
-  $('#exbar').hidden = false;
-  main.style.paddingBottom = '60vh';                      // so a short screen can be scrolled until its lit part has the popup under it
-  paintSwitch(); closeSwitch();
-  box.addEventListener('cancel', e => { e.preventDefault(); endTour(false); });
-  box.addEventListener('click', tourClick);
+  toastT && clearTimeout(toastT); $('#toast').hidden = true; closeSwitch();
+  box.addEventListener('cancel', e => { e.preventDefault(); endTour(); });
+  box.addEventListener('click', e => ({tourSkip: endTour, tourNext: nextStop, tourBack: backStop}[e.target.id] || (() => {}))());
   box.showModal();
-  goStop(Math.max(0, TOUR.stops.findIndex(s => s.screen === at)));
+  TOUR.redrawn = new MutationObserver(() => showPart(tourTarget()));       // a script that arrives late moves the part
+  TOUR.redrawn.observe(main, {childList: true, subtree: true});
+  goStop(0);
 }
 async function goStop(n) {
-  const s = TOUR.stops[TOUR.n = n], video = /^https:\/\//.test(s.video) ? `<a class="linkbtn" href="${esc(s.video)}" target="_blank" rel="noopener noreferrer">Watch this part (opens in a new tab)</a>` : '';
-  $('#tourCount').textContent = `Stop ${n + 1} of ${TOUR.stops.length}`; $('#tourTitle').textContent = s.title; $('#tourText').textContent = s.text;
-  $('#tourWords').innerHTML = (s.say ? sayBox(s.say, true) : '') + video; $('#tourSaid').textContent = '';
-  $('#tourBack').hidden = !n; $('#tourNext').textContent = n === TOUR.stops.length - 1 ? 'Finish' : 'Next';
-  history.replaceState(null, '', '#' + s.screen);
-  render();
-  await new Promise(go => setTimeout(go));              // a screen that asks for its example draws itself a second time
+  const s = TOUR.stops[TOUR.n = n], last = n === TOUR.stops.length - 1;
+  $('#tourCount').textContent = `${n + 1} of ${TOUR.stops.length}`; $('#tourTitle').textContent = s.title; $('#tourText').textContent = s.text;
+  $('#tourVideo').innerHTML = /^https:\/\//.test(s.video) ? `<a class="linkbtn" href="${esc(s.video)}" target="_blank" rel="noopener noreferrer">Watch this part (opens in a new tab)</a>` : '';
+  $('#tourBack').hidden = !n; $('#tourSkip').hidden = last; $('#tourNext').textContent = last ? 'Done' : 'Next';
+  if (location.hash !== '#' + s.screen) history.replaceState(null, '', '#' + s.screen);
+  calDay = null; render();
+  for (let i = 0; i < 100 && TOUR && TOUR.n === n; i++) {               // a screen that asks for its work draws itself a second time
+    if (s.open_day && !calDay && $('.cday')) { calDay = tourDay(); render(); }
+    if (tourTarget()) break;
+    $('#tourSpot').style.left = '-5000px';                                 // nothing is lit until the part is there
+    await new Promise(go => setTimeout(go, 50));
+  }
   if (!TOUR || TOUR.n !== n) return;
-  const at = tourTarget(), bar = $('.appbar');
-  window.scrollTo(0, bar.contains(at) ? 0 : at.getBoundingClientRect().top + scrollY - (getComputedStyle(bar).position === 'sticky' ? bar.offsetHeight : 0) - 22);
-  placeTour(); $('#tourTitle').focus({preventScroll: true});
+  showPart(tourTarget() || main); $('#tourTitle').focus({preventScroll: true});
 }
-// On a narrow screen the answer buttons sit under the whole script, so that stop lights the buttons.
-const tourTarget = () => { const at = TOUR.stops[TOUR.n].screen; return $(at === 'scripts' && innerWidth <= 1100 ? '.rvgrid > :last-child' : TOUR_AT[at]) || main; };
-// How far down the light can go: the last line above `most` that cuts through no title, button or card.
-const PIECES = 'h2,h3,b,p,small,button,a,dt,dd,.k,.c,.o,.d,.n,.label,.chip,.card2,.stage,.planrow,.topic,.hrow,tr';
-function wholeTo(pieces, most) {
-  const ends = pieces.map(r => r.bottom).filter(b => b <= most && !pieces.some(r => r.top < b - 1 && r.bottom > b + 1));
-  return ends.length ? Math.max(...ends) : most;
+// Brings the stop's part into view and lights it. A part in the bar is at the top of the page: on a phone the bar scrolls away.
+function showPart(at) {
+  if (!at) return;
+  const bar = $('.appbar');
+  at.scrollIntoView({inline: 'end', block: 'nearest'});          // sideways too: the board is wider than a small window, and its row names cover the left
+  window.scrollTo(0, bar.contains(at) ? 0 : at.getBoundingClientRect().top + scrollY - bar.offsetHeight - 40);
+  placeTour();
 }
-function placeTour() {                                    // the popup goes beside the lit part, or low and wide under it
+// The day the calendar stop opens: today or the next one with a post, or else the last one that had any, or else today.
+function tourDay() {
+  const days = calData ? [...new Set(calData.posts.map(p => p.day))].sort() : [];
+  return days.find(d => d >= calData.today) || days[days.length - 1] || (calData && calData.today);
+}
+// The first thing on the stop's list that is on the screen.
+const tourTarget = () => TOUR.stops[TOUR.n].at.flatMap(sel => [...document.querySelectorAll(sel)]).find(e => e.getBoundingClientRect().height) || null;
+function placeTour() {                                    // the bubble goes beside the lit part, or under it, or over it, with its tip on it
   if (!TOUR || !$('#tourPop')) return;
-  const at = tourTarget(), r = at.getBoundingClientRect(), pop = $('#tourPop'), W = document.documentElement.clientWidth, H = innerHeight, gap = 16, m = 12;
-  const floor = $('.appbar').contains(at) ? 6 : Math.max(6, $('.appbar').getBoundingClientRect().bottom + 6);
-  pop.classList.remove('low');
-  const top = Math.max(floor, r.top - 8), left = Math.max(6, r.left - 8), right = Math.min(W - 6, r.right + 8), beside = pop.offsetWidth + gap + m;
-  const onRight = W > 700 && right + beside <= W, onLeft = W > 700 && !onRight && left >= beside;
-  pop.classList.toggle('low', W > 700 && !onRight && !onLeft);
-  const pw = pop.offsetWidth, ph = pop.offsetHeight, most = onRight || onLeft ? H - 6 : H - m - ph - gap;
-  const pieces = () => [...at.querySelectorAll(PIECES)].map(e => e.getBoundingClientRect()).filter(p => p.height && p.bottom > top);
-  const bottom = r.bottom + 8 <= most ? r.bottom + 8 : wholeTo(pieces(), most);
-  const x = onRight ? right + gap : onLeft ? left - gap - pw : W > 700 ? Math.min(left, W - pw - m) : (W - pw) / 2;
-  let y = onRight || onLeft ? top : bottom + gap;
-  y = Math.max(m, Math.min(y, H - ph - m));
-  Object.assign($('#tourSpot').style, {left: left + 'px', top: top + 'px', width: right - left + 'px', height: Math.max(40, bottom - top) + 'px'});
+  const at = tourTarget() || main, r = at.getBoundingClientRect(), pop = $('#tourPop'), W = document.documentElement.clientWidth, H = innerHeight, gap = 18, m = 12;
+  const top = Math.max(4, r.top - 6), left = Math.max(4, r.left - 6), right = Math.min(W - 4, r.right + 6);
+  const pw = pop.offsetWidth, ph = pop.offsetHeight, bottom = Math.min(r.bottom + 6, H - 4);
+  const side = right + gap + pw + m <= W ? 'right' : left - gap - pw >= m ? 'left' : top - gap - ph >= m && H - bottom < ph + gap + m ? 'above' : 'below';
+  const end = side === 'below' ? Math.max(top + 40, Math.min(bottom, H - m - ph - gap)) : bottom;          // a part taller than the screen is lit as far as the bubble
+  const across = side === 'right' || side === 'left', mid = across ? Math.min((top + end) / 2, top + 60) : Math.min((left + right) / 2, left + 180);
+  const x = Math.max(m, Math.min(side === 'right' ? right + gap : side === 'left' ? left - gap - pw : mid - pw / 2, W - pw - m));      // its buttons are always in reach
+  const y = across ? Math.max(m, Math.min(mid - 40, H - ph - m)) : side === 'above' ? top - gap - ph : end + gap;
+  Object.assign($('#tourSpot').style, {left: left + 'px', top: top + 'px', width: right - left + 'px', height: Math.max(30, end - top) + 'px'});
   Object.assign(pop.style, {left: x + 'px', top: y + 'px'});
+  const along = across ? mid - y : mid - x;
+  pop.className = 'tour-pop ' + side;
+  Object.assign($('#tourTip').style, {left: across ? '' : Math.max(18, Math.min(along, pw - 18)) + 'px', top: across ? Math.max(18, Math.min(along, ph - 18)) + 'px' : ''});
 }
-function tourClick(e) {
-  if (e.target.id === 'tourSkip') return endTour(false);
-  if (e.target.id === 'tourNext') return nextStop();
-  if (e.target.id === 'tourBack') return backStop();
-  if (e.target.closest('#tourPop')) return;
-  const inside = el => { const r = el.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; };
-  if (!inside($('#tourSpot'))) return;                    // the page behind cannot be pressed, so look up what was meant
-  const el = [...tourTarget().querySelectorAll('button,a,tr[data-day]')].filter(inside).pop();
-  if (el) tourSay(`With your own work, this would ${TOUR_WOULD.find(([s]) => el.matches(s))[1]}. Nothing changes in the tour.`);
-}
-const nextStop = () => TOUR.n === TOUR.stops.length - 1 ? endTour(true) : goStop(TOUR.n + 1), backStop = () => { if (TOUR.n) goStop(TOUR.n - 1); };
-function endTour(finished) {
+const nextStop = () => TOUR.n === TOUR.stops.length - 1 ? endTour() : goStop(TOUR.n + 1), backStop = () => { if (TOUR.n) goStop(TOUR.n - 1); };
+function endTour() {                                      // back to the screen it was started from
   if (!TOUR) return;
   if (typeof MCSettings !== 'undefined') MCSettings.readOnly(false);
-  try {
-    localStorage.setItem('mc-tour', 'done');
-    sessionStorage.setItem('mc-tour-said', finished ? "That's the tour." : 'Skipped.');
-  } catch (_) {}
-  history.replaceState(null, '', finished ? '#home' : TOUR.was || '#home');      // done: Home has the next thing to do. Skipped: back where they were
-  location.reload();
-}
-function afterFirstLoad() {                               // called by load() once, when the first picture is on screen
-  let seen = 'done', said = null;                         // a browser that remembers nothing would start the tour every time
-  try { seen = localStorage.getItem('mc-tour'); said = sessionStorage.getItem('mc-tour-said'); sessionStorage.removeItem('mc-tour-said'); } catch (_) {}
-  if (said) toast(`${said} The full tour is in Help whenever you want it.`);
-  if (!seen && !ownBoard && !location.search && ['', '#home'].includes(location.hash)) startTour('short');
+  tourDone(); TOUR.redrawn.disconnect();
+  history.replaceState(null, '', TOUR.was || '#home'); calDay = TOUR.day;
+  TOUR = null; $('#tour').remove();
+  render(); window.scrollTo(0, 0);
 }
 
 // On window, so it comes before every other shortcut on the page: none of them may act during the tour.
 window.addEventListener('keydown', e => {
   if (!TOUR) return;
   e.stopImmediatePropagation();
-  if (e.key === 'Escape') { e.preventDefault(); endTour(false); }
+  if (e.key === 'Escape') { e.preventDefault(); endTour(); }
   else if (e.key === 'ArrowRight' || (e.key === 'Enter' && !e.target.closest('button,a'))) { e.preventDefault(); nextStop(); }
   else if (e.key === 'ArrowLeft') { e.preventDefault(); backStop(); }
 }, true);
-document.addEventListener('click', e => { const t = e.target.closest('[data-tour]'); if (t) startTour(t.dataset.tour); });
+document.addEventListener('click', e => {
+  if (e.target.closest('[data-tour]')) startTour();
+  if (e.target.closest('[data-tour-no]')) { tourDone(); render(); }
+});
 window.addEventListener('hashchange', () => { if (TOUR) goStop(TOUR.n); });     // the browser's own Back button
 window.addEventListener('resize', placeTour);
 window.addEventListener('scroll', placeTour, {passive: true});

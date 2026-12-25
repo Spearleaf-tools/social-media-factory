@@ -39,6 +39,7 @@ from smf import bootstrap, brands, timers
 from smf.board_all import appicon, door, help_view, mission, settings
 from smf.board_all.door import APP_NAME, PORT, TAKEN, URL, copy_mark as _copy_mark, who_has
 from smf.onboarding_page import session as onboarding, summary as brand_summary, voice, whats_next
+from smf.posting import overview
 from smf.posting.ledger import LedgerError
 from smf.posting.state import StateError
 from smf.studio.files import StudioError
@@ -84,6 +85,36 @@ def turn_away_outsiders():
             raise
 
 
+ONE_AT_A_TIME = threading.Lock()                # two presses never start two setups
+
+
+def open_a_setup(mark, wait=20):
+    """Put one setup on the page: the one with this mark, or with no mark a new brand's, empty. It is the page the chat opens,
+    started the same way. The setup that was there keeps its answers and stays in the list."""
+    waiting = {s["mark"]: s for s in onboarding.setups()}
+    if mark and mark not in waiting:
+        raise Refusal("That setup is not here any more, or its brand is already built. Reload this page.", 404)
+    if any(s["state"] == "building" and s["mark"] != mark for s in waiting.values()):
+        raise Refusal("Your AI is building a brand from your answers right now. Try again when it is done.", 409)
+    now = mission.open_setup()
+    if now:
+        here = onboarding.setup_mark(now["intake"])
+        intake = onboarding.load_intake(now)
+        if here == mark if mark else intake.get("state") != "complete" and onboarding.is_blank(intake):
+            return                                  # it is open already, or an empty one is
+    was = (now or {}).get("code")
+    started = door.run_alone(["onboard-page", "--no-browser", "--from-app"] + (["--setup", mark] if mark else []), "onboarding.log")
+    end = time.monotonic() + wait
+    while time.monotonic() < end:
+        now = mission.open_setup()
+        if now and now["code"] != was:
+            return
+        if started.poll() is not None:
+            break
+        time.sleep(0.1)
+    raise Refusal("The setup could not be opened. Nothing was lost. Ask your AI: open my brand setup.", 503)
+
+
 # ----------------------------------------------------------------------------- the server
 def create_app():
     app = Flask(__name__, static_folder=None)
@@ -116,9 +147,8 @@ def create_app():
     help_view.add_routes(app)                   # the Help tab: its words, and the two guide pages
 
     def could_not_open(brand_id, why):
-        board = ' · <a href="/b/%s/board">Its board</a>' % html.escape(brand_id) if brand_id in brand_ids() else ""
-        return Response('<!DOCTYPE html><meta charset="utf-8"><title>Could not open</title><p>%s</p>'
-                        '<p><a href="/">All brands</a>%s</p>' % (html.escape(why), board), 404, mimetype="text/html")
+        links = [("/#home", "Home")] + ([("/b/%s/board" % quote(brand_id), "Its board")] if brand_id in brand_ids() else [])
+        return review.words_page("This page <em>could not be opened</em>", "<p>%s</p>" % html.escape(why), links, 404)
 
     @app.route("/b/<brand_id>/", defaults={"rest": ""}, methods=["GET", "POST"])
     @app.route("/b/<brand_id>/<path:rest>", methods=["GET", "POST"])
@@ -148,10 +178,24 @@ def create_app():
         as_wsgi = lambda text: text.encode("utf-8").decode("latin-1")
         environ["SCRIPT_NAME"] = environ.get("SCRIPT_NAME", "") + as_wsgi("/b/" + brand_id + ("/batch/" + names if names else ""))
         environ["PATH_INFO"] = as_wsgi("/" + rest)
-        answer = Response.from_app(inner, environ)
-        if not rest and request.method == "GET" and answer.status_code == 404 and answer.is_json:     # no posts to review yet
-            return could_not_open(brand_id, answer.get_json().get("error", ""))
-        return answer
+        return Response.from_app(inner, environ)
+
+    def not_open(status):
+        return review.words_page("This setup <em>is not open</em>", "<p>Your answers are kept. To carry on, open the brand menu at "
+                                 "the top of Home and choose Add a brand.</p>", [("/#home", "Home")], status, (door.THEME,))
+
+    @app.post("/api/setup/open")
+    def setup_open():
+        said = request.get_json(silent=True)
+        mark = said.get("setup") if isinstance(said, dict) else None
+        if not isinstance(mark, str):
+            raise Refusal("That did not arrive in the shape this page sends.")
+        with ONE_AT_A_TIME:
+            try:
+                open_a_setup(mark)
+            except onboarding.SessionError as e:
+                raise Refusal(str(e), 409)
+        return jsonify({"open": True})              # the page goes to /onboarding, so the private code is never in it
 
     @app.route("/setup/", defaults={"rest": ""}, methods=["GET", "POST"])
     @app.route("/setup/<path:rest>", methods=["GET", "POST"])
@@ -160,10 +204,15 @@ def create_app():
         another code or a stopped session. The exact Origin rule is checked there, on what the browser really sent."""
         gone = Refusal("This onboarding page has been replaced or closed. Go back to the chat.", 503)
         session, code = onboarding.load_session(), rest.split("/")[0]
+        page_itself = request.method == "GET" and (not rest or rest == code + "/")     # not one of its own requests
         if session is None or not onboarding.in_app(session) \
                 or not secrets.compare_digest(code.encode("utf-8"), session["code"].encode("utf-8")):
+            if page_itself:
+                return not_open(404)
             raise Refusal("There is nothing at that address.", 404)
         if session.get("stop"):
+            if page_itself:
+                return not_open(503)
             raise gone
         request.max_content_length = LONGEST_POST
         try:
@@ -195,6 +244,8 @@ def create_app():
             got, body = pass_on(request.method, "/" + quote(rest) + ("?" + asked if asked else ""), sent or None,
                                 {k: request.headers[k] for k in ("Host", "Origin", "Content-Type") if k in request.headers})
         except (OSError, http.client.HTTPException):    # 503, not a refusal: the page keeps typing and tries it again
+            if page_itself:
+                return not_open(503)
             raise gone
         # The policy names the page's own scripts, so it comes along. A program from before it did allows any script.
         keep = ["Content-Type", "Location", "Content-Security-Policy"]
@@ -224,9 +275,10 @@ def create_app():
             page = brand_summary.served(brand, path)
         except brands.BrandError as e:
             return could_not_open(brand_id, "This page could not be opened: %s" % " ".join(str(e).split()))
-        review_link = '<a href="/b/%s/">Review posts</a>' % html.escape(quote(brand_id))
-        page = door.with_bar(page, "home").replace("</nav>", '</nav>\n  <span style="font-weight:600;font-size:13.5px">%s</span>'
-                                                   % review_link, 1)
+        page = door.with_bar(page, "home")
+        if overview._batches(brand)[0]:                     # only where there are posts to look at
+            page = page.replace("</nav>", '</nav>\n  <span style="font-weight:600;font-size:13.5px"><a href="/b/%s/">Review posts</a></span>'
+                                % html.escape(quote(brand_id)), 1)
         # In the app that page is part of Help. The saved file keeps its own link, to the page saved beside it.
         page = page.replace('href="%s"' % whats_next.MENU_NAME, 'href="/?client=%s#make"' % html.escape(quote(brand_id)))
         return Response(page, mimetype="text/html", headers={"Content-Security-Policy": SUMMARY_POLICY})

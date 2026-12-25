@@ -9,9 +9,12 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
 import plistlib
+import shutil
 import sys
+import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -21,6 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from smf import brands, cli, keys, timers as T                            # noqa: E402
+from smf.board_all import appicon                                         # noqa: E402
 from tests.posting_fakes import SendCase                                  # noqa: E402
 
 NS = "{http://schemas.microsoft.com/windows/2004/02/mit/task}"
@@ -44,6 +48,8 @@ class FakeSystem(object):
         if what in ("bootout", "/Delete"):
             self.jobs.discard(name)
             return 0, ""
+        if "/TN" not in command and what == "/Query":
+            return 0, "".join('"\\%s","N/A","Ready"\n' % job for job in sorted(self.jobs))
         return (0 if name in self.jobs else 1), ""
 
 
@@ -204,6 +210,164 @@ class TestOneComputerHoldsIt(TimerCase):
         with self.assertRaises(T.TimerError):
             T.remove("channels", None, confirm=True, pc=self.pc)
         self.assertEqual((len(self.files()), self.note()["computer"]), (1, "mac-one"))
+
+
+class TestAComputerThatDoesNotAnswer(TimerCase):
+    def test_no_answer_is_never_called_off_or_not_running(self):
+        for system in ("Windows", "Darwin"):
+            pc = self.computer("one-" + system, system)
+            T.add("channels", None, "08:30", confirm=True, pc=pc)
+            jobs = set(self.system.jobs)
+            pc.run = lambda command: (None, "TimeoutExpired")
+            with self.assertRaises(T.TimerError) as cm:
+                T.remove("channels", None, confirm=True, pc=pc)
+            self.assertIn("did not answer", str(cm.exception))
+            self.assertIsNotNone(self.note(), "the record of a job that may still be on is kept")
+            if system == "Windows":
+                self.assertIn("not known whether it runs", "\n".join(T.show("channels", None, pc=pc)))
+                with self.assertRaises(T.TimerError):
+                    T.add("channels", None, "09:00", confirm=True, pc=pc)
+            pc.run = self.system
+            self.assertEqual(self.system.jobs, jobs)
+            T.remove("channels", None, confirm=True, pc=pc)
+            self.assertEqual((self.system.jobs, self.note()), (set(), None))
+
+    def test_a_job_windows_refuses_to_delete_is_still_on_record(self):
+        pc = self.computer("pc-one", "Windows")
+        T.add("channels", None, "08:30", confirm=True, pc=pc)
+        pc.run = lambda command: (1, "ERROR: Access is denied.") if "/Delete" in command else self.system(command)
+        with self.assertRaises(T.TimerError):
+            T.remove("channels", None, confirm=True, pc=pc)
+        self.assertIsNotNone(self.note())
+
+    def test_the_real_runner_tells_no_answer_from_a_no(self):
+        with mock.patch.object(T.subprocess, "run", side_effect=T.subprocess.TimeoutExpired("x", 60)):
+            self.assertEqual(T._run(["x"])[0], None)
+
+
+class TestAfterAnUpdate(TimerCase):
+    """An update is a new folder with the brands copied into it. The job still starts the old one."""
+
+    def updated(self, system="Darwin", old_note=False):
+        """The same computer, asked by a copy of the Factory in a new folder."""
+        before = self.computer("one", system)
+        old = tempfile.mkdtemp()                                         # plain letters: Windows may misspell an accent
+        self.addCleanup(shutil.rmtree, old, ignore_errors=True)
+        with mock.patch.object(T.bootstrap, "ROOT", old):
+            T.add("channels", None, "08:30", confirm=True, pc=before)
+        if old_note:                                                      # a note written before 2.2.0 names no label
+            for b in brands.list_brands():
+                notes = T._notes(brands.load(b))
+                with notes.edit() as data:
+                    del data["jobs"]["channels"]["label"]
+                theirs = Path(old, "Client", b, "_state", T.NOTE_FILE)
+                theirs.parent.mkdir(parents=True, exist_ok=True)
+                theirs.write_text(Path(notes.path).read_text(encoding="utf-8"), encoding="utf-8")
+        after = self.computer("one", system)
+        after.jobs_dir = os.path.join(self.tmp.name, "new", "jobs")
+        return after, old
+
+    def test_the_old_job_is_shown_and_turned_off_for_real(self):
+        for system in ("Darwin", "Windows"):
+            for old_note in (False, True):
+                with self.subTest((system, old_note)):
+                    pc, old = self.updated(system, old_note)
+                    if system == "Windows":
+                        ask = self.system
+                        pc.run = lambda command: (0, "<WorkingDirectory>%s</WorkingDirectory>" % old) if "/XML" in command \
+                            and "/Query" in command else ask(command)
+                    said = "\n".join(T.show("channels", None, pc=pc))
+                    self.assertIn("runs from the Factory's earlier folder", said)
+                    self.assertNotIn("NOT running", said)
+                    self.assertIn("Turned off", "\n".join(T.remove("channels", None, confirm=True, pc=pc)))
+                    self.assertEqual((self.system.jobs, self.note()), (set(), None))
+                    self.assertEqual(self.files(pc), [])
+
+    def test_turning_it_on_in_the_new_folder_leaves_one_job(self):
+        pc, _old = self.updated()
+        self.assertIn("takes the place", "\n".join(T.add("channels", None, "08:30", pc=pc)))
+        T.add("channels", None, "08:30", confirm=True, pc=pc)
+        self.assertEqual((len(self.system.jobs), len(self.files(pc))), (1, 1))
+        self.assertEqual(plistlib.loads(Path(pc.agents_dir, self.files(pc)[0]).read_bytes())["WorkingDirectory"], T.bootstrap.ROOT)
+        self.assertNotIn("But", "\n".join(T.show("channels", None, pc=pc)))
+
+    def test_a_folder_that_is_gone_or_moved_is_said(self):
+        pc, old = self.updated()
+        os.rmdir(old)
+        self.assertIn("no longer there, so it is NOT running", "\n".join(T.show("channels", None, pc=pc)))
+        T.remove("channels", None, confirm=True, pc=pc)
+        T.add("channels", None, "08:30", confirm=True, pc=pc)
+        with mock.patch.object(T.bootstrap, "ROOT", os.path.join(self.tmp.name, "moved")):         # its own job, folder renamed
+            with open(T._record_path(pc, "channels-all"), encoding="utf-8") as f:
+                record = json.load(f)
+            record["command"][1] = os.path.join(self.tmp.name, "gone", "factory.py")
+            Path(T._record_path(pc, "channels-all")).write_text(json.dumps(record), encoding="utf-8")
+            self.assertIn("no longer there", "\n".join(T.show("channels", None, pc=pc)))
+            T.add("channels", None, "08:30", confirm=True, pc=pc)
+        self.assertEqual(len(self.system.jobs), 1)
+
+    def test_the_app_icon_of_the_earlier_folder_is_not_called_nothing(self):
+        folder, state = os.path.join(self.tmp.name, "Apps"), os.path.join(self.tmp.name, "state")
+        app = os.path.join(folder, appicon.NAME + ".app")
+        os.makedirs(app)
+        self.assertIn("did not make it, so it was left alone", appicon.remove(True, state, "Darwin", folder)[0])
+        self.assertTrue(os.path.isdir(app))
+        os.rmdir(app)
+        self.assertIn("nothing to remove", appicon.remove(True, state, "Darwin", folder)[0])
+
+    def test_the_job_of_a_folder_that_is_not_there_is_never_turned_off_without_naming_it(self):
+        # A note from before 2.2.0 has no label, and the folder may only be on a drive that is not plugged in.
+        pc, old = self.updated(old_note=True)
+        shutil.rmtree(old)
+        for confirm in (False, True):
+            if confirm:
+                self.assertIn(old, "\n".join(T.add("channels", None, "08:30", pc=pc)))
+            said = "\n".join(T.remove("channels", None, confirm=confirm, pc=pc))
+            self.assertIn("a Factory folder that is not there now: " + old, said)
+            self.assertIn("drive that is not plugged in", said)
+            self.assertEqual(len(self.system.jobs), 0 if confirm else 1)
+
+    def test_the_job_of_another_copy_with_its_own_brands_is_left_alone(self):
+        pc, old = self.updated(old_note=True)
+        for b in brands.list_brands():                                    # that folder's note is another one
+            theirs = Path(old, "Client", b, "_state", T.NOTE_FILE)
+            theirs.write_text(theirs.read_text(encoding="utf-8").replace("added_at\": \"20", "added_at\": \"19"), encoding="utf-8")
+        self.assertIn("NOT running", "\n".join(T.show("channels", None, pc=pc)))
+        self.assertIn("Another Factory folder on this computer still runs", "\n".join(T.remove("channels", None, confirm=True, pc=pc)))
+        self.assertEqual(len(self.system.jobs), 1)
+
+
+class TestABrandAddedLater(TimerCase):
+    def test_the_job_for_every_brand_covers_it_and_no_second_one_is_added(self):
+        T.add("channels", None, "08:30", confirm=True, pc=self.pc)
+        with T._notes(self.clinic).edit() as data:                        # as a brand made after that day: no note of its own
+            del data["jobs"]["channels"]
+        said = "\n".join(T.show("channels", self.clinic.id, pc=self.pc))
+        self.assertIn("every day at 08:30", said)
+        self.assertIn("the job for every brand", said)
+        self.assertNotIn("off", said)
+        with self.assertRaises(T.TimerError) as cm:
+            T.add("channels", self.clinic.id, "09:00", confirm=True, pc=self.pc)
+        self.assertIn("already covered", str(cm.exception))
+        with self.assertRaises(T.TimerError) as cm:
+            T.remove("channels", self.clinic.id, confirm=True, pc=self.pc)
+        self.assertIn("part of the automatic job for every brand", str(cm.exception))
+        self.assertEqual(len(self.system.jobs), 1)
+        T.add("channels", None, "07:15", confirm=True, pc=self.pc)         # the time of the main one can still change
+        self.assertEqual((len(self.system.jobs), self.note(self.clinic)["when"]), (1, "07:15"))
+        T.remove("channels", None, confirm=True, pc=self.pc)
+        self.assertIn("off", "\n".join(T.show("channels", self.clinic.id, pc=self.pc)))
+
+
+    def test_another_computers_job_says_nothing_about_a_brand_that_is_only_here(self):
+        T.add("channels", None, "08:30", confirm=True, pc=self.computer("mac-two", runner=FakeSystem()))
+        with T._notes(self.clinic).edit() as data:                        # the bakery is shared with it, the clinic is not
+            del data["jobs"]["channels"]
+        self.assertEqual(T.show("channels", self.clinic.id, pc=self.pc), ["Stride Physio: off."])
+        T.add("channels", self.clinic.id, "09:00", confirm=True, pc=self.pc)
+        self.assertEqual((len(self.system.jobs), self.note(self.clinic)["computer"]), (1, "mac-one"))
+        T.remove("channels", self.clinic.id, confirm=True, pc=self.pc)
+        self.assertEqual((len(self.system.jobs), self.note()["computer"]), (0, "mac-two"))
 
 
 class TestTheOption(TimerCase):

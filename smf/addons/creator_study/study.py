@@ -43,16 +43,22 @@ _SITES = {"instagram.com": "instagram", "tiktok.com": "tiktok", "youtube.com": "
 def parse_page(page, platform=None):
     """A profile link, or a name with its platform -> (platform, the name the pull expects)."""
     text = str(page or "").strip()
-    m = re.match(r"^(?:https?://)?(?:[\w-]+\.)*(instagram\.com|tiktok\.com|youtube\.com)/([^?#]+)", text, re.I)
+    m = re.match(r"^(?:https?://)?((?:[\w-]+\.)*)(instagram\.com|tiktok\.com|youtube\.com)/([^?#]+)", text, re.I)
     if m:
-        found = _SITES[m.group(1).lower()]
+        found = _SITES[m.group(2).lower()]
         if platform and platform != found:
             raise store.ResearchError("That link is on %s, not %s." % (found, platform))
-        parts = [p for p in m.group(2).split("/") if p]
+        parts = [p for p in m.group(3).split("/") if p]
+        if m.group(1).lower() in ("vm.", "vt.") or (parts and parts[0].lower() == {"tiktok": "t", "instagram": "share"}.get(found)):
+            raise store.ResearchError("That is a short share link, and it does not say whose page it is. Open it, go to the "
+                                      "creator's own page, and give the address of that page.")
         if found == "youtube" and parts and parts[0].lower() in ("channel", "c", "user") and len(parts) > 1:
             return found, "https://www.youtube.com/%s/%s" % (parts[0].lower(), parts[1])
         if not parts or parts[0].lower() in ("p", "reel", "reels", "shorts", "watch", "explore", "tv", "stories"):
             raise store.ResearchError("That is a link to one video, not to a creator's page. Give the page itself.")
+        if found == "tiktok" and not parts[0].startswith("@"):
+            raise store.ResearchError("That is not the address of a creator's page on TikTok. It has their name with an @ "
+                                      "in it, for example tiktok.com/@name.")
         return found, parts[0].lstrip("@")
     if "/" in text or not text:
         raise store.ResearchError("A creator study works from a page on Instagram, TikTok or YouTube Shorts.")

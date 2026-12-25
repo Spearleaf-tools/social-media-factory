@@ -25,20 +25,22 @@ segment before anything is cut (gate.publishable_pieces), and each piece carries
 cut point may cross however it was found.
 
 Every distinct stretch is encoded once into parts/ and clips are joined from parts without
-re-encoding, so a body shared by three hooks is bit-identical in all three and a re-run is cheap.
+re-encoding the picture, so a body shared by three hooks is bit-identical in all three and a re-run is cheap.
 The result is ROUGH on purpose: the whole frame, no loudness change, no text. Text, captions and
 reframing belong to later steps.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import tempfile
 
 from smf.video import cutlist, gate
-from smf.video.common import (CUT_LIST_FILE, Transcript, VideoError, as_brand, fmt_ts, has_audio, join_parts, locate,
-                              merge_report, output_dir, probe_duration, probe_shape, programs, resolve, run,
-                              stream_of, tokens_of, usable_part, write_json_atomic)
+from smf.video.common import (CUT_LIST_FILE, SOUND_FROM_ZERO, SQUARE_PIXELS, Transcript, VideoError, as_brand, cut_mark, file_stamp, fmt_ts,
+                              fps_text, has_audio, join_parts, locate, merge_report, output_dir, probe_duration,
+                              probe_fps, probe_shape, programs, resolve, run, stream_of, to_ordinary_colour,
+                              tokens_of, usable_part, write_json_atomic)
 from smf.video.common import lcs as _lcs
 from smf.brands import replace_patiently
 
@@ -255,9 +257,9 @@ def listen_with_model(source):
 
     def listen(win_start, win_end):
         with tempfile.TemporaryDirectory(prefix="smf-listen-") as scratch:
-            wav = os.path.join(scratch, "window.wav")
+            wav = os.path.join(scratch, "window.wav")          # on the video's clock, whenever its sound begins
             run([ff, "-y", "-hide_banner", "-loglevel", "error", "-ss", "%.3f" % win_start,
-                 "-t", "%.3f" % (win_end - win_start), "-i", source, "-vn", "-ac", "1", "-ar", "16000", wav],
+                 "-t", "%.3f" % (win_end - win_start), "-i", source, "-vn", "-af", SOUND_FROM_ZERO, "-ac", "1", "-ar", "16000", wav],
                 "pull a stretch of sound out of the video")
             segments, _info = model.transcribe(wav, word_timestamps=True)
             return [(win_start + w.start, win_start + w.end, w.word.strip())
@@ -417,34 +419,53 @@ def snap_alarm(planned, listened_with):
 
 
 # ----------------------------------------------------------------------------- encoding
-def encode_part(source, start, end, out_path, height=0, fade=CROSSFADE):
+# A part's sound is kept unpacked and packed once, when the parts are joined (common.join_parts).
+PART_SOUND, JOINED_SOUND = ("-c:a", "pcm_s16le"), ("-c:a", "aac", "-b:a", "192k")
+
+
+def part_seconds(start, end, fps):
+    """How long a part really is: whole frames, the nearest number of them."""
+    return max(1, int(round((end - start) * fps))) / float(fps)
+
+
+def encode_part(source, start, end, out_path, fps, height=0, fade=CROSSFADE):
     """One stretch of the source, re-encoded with the software encoder every computer has. `height`
-    optionally makes a smaller working copy of a very large master; cut points are unaffected."""
+    optionally makes a smaller working copy of a very large master; cut points are unaffected.
+
+    Zero is the moment that was asked for, for the picture and the sound alike, NOT wherever the first frame or the first
+    sound happens to be. A screen recording stores no new frame while nothing moves, so the search starts at the
+    whole picture before the cut and the last frame is held; a late sound track gets the silence it had. Both then
+    run exactly `frames` long, so any number of joined parts stays in step. What rounds up to a whole frame is silence:
+    past the end that was asked for may be somebody who must not be heard."""
     ff, _fp = programs()
-    dur = end - start
-    vf = "setpts=PTS-STARTPTS"
+    dur = part_seconds(start, end, fps)
+    frames, heard = int(round(dur * fps)), min(dur, end - start)
+    vf = "fps=%s:start_time=0,%s%s" % (fps_text(fps), to_ordinary_colour(source), SQUARE_PIXELS)
     if height:
         vf += ",scale=-2:%d:flags=lanczos" % int(height)
-    graph = ("[0:v]%s[v];[0:a]asetpts=PTS-STARTPTS,afade=t=in:st=0:d=%s,afade=t=out:st=%.3f:d=%s[a]"
-             % (vf, fade, max(0.0, dur - fade), fade))
+    graph = ("[0:V:0]%s,tpad=stop=-1:stop_mode=clone,trim=end_frame=%d[v];[0:a]atrim=start=0,%s,"
+             "atrim=end=%.6f,afade=t=in:st=0:d=%s,afade=t=out:st=%.3f:d=%s,apad,atrim=end=%.6f[a]"
+             % (vf, frames, SOUND_FROM_ZERO, heard, fade, max(0.0, heard - fade), fade, dur))
     # Written under a working name and renamed only when complete, so a run that is stopped half
     # way never leaves a broken file sitting under a finished file's name.
-    working = out_path[:-4] + ".working.mp4"
+    stem, ext = os.path.splitext(out_path)
+    working = stem + ".working" + ext
     try:
-        run([ff, "-y", "-hide_banner", "-loglevel", "error", "-ss", "%.3f" % start, "-t", "%.3f" % dur, "-i", source,
-             "-filter_complex", graph, "-map", "[v]", "-map", "[a]",
-             "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
-             "-c:a", "aac", "-b:a", "192k", working], "encode %s - %s" % (fmt_ts(start), fmt_ts(end)))
+        run([ff, "-y", "-hide_banner", "-loglevel", "error", "-noaccurate_seek", "-ss", "%.3f" % start, "-i", source,
+             "-filter_complex", graph, "-map", "[v]", "-map", "[a]", "-map_metadata", "-1",
+             "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p"]
+            + list(PART_SOUND) + ["-t", "%.6f" % dur, working], "encode %s - %s" % (fmt_ts(start), fmt_ts(end)))
         replace_patiently(working, out_path)
     finally:
         if os.path.exists(working):
             os.remove(working)
 
 
-def part_name(start, end, height=0):
-    # The height is part of the name because it is part of the result: without it, a saved
-    # small-size part would be silently reused for a full-size rebuild.
-    return "part-%010.3f-%010.3f%s.mp4" % (start, end, ("-h%d" % height) if height else "")
+def part_name(source, start, end, fps, height=0):
+    # Everything that shapes the result is in the name: without the height a small part would be silently
+    # reused for a full-size rebuild, and without the source a replaced video would never be cut again.
+    made_from = hashlib.sha1(("%s|%s" % (file_stamp(source), fps_text(fps))).encode("utf-8")).hexdigest()[:10]
+    return "part-%010.3f-%010.3f%s-%s.mov" % (start, end, ("-h%d" % height) if height else "", made_from)
 
 
 # ----------------------------------------------------------------------------- the whole job
@@ -485,6 +506,7 @@ def rough_cut(brand, recording, cut_list_path=None, only=None, dry_run=False, li
         raise VideoError("'%s' has sound but no picture. Clips are cut from a video, so name the video file under "
                          "'Cut from' in the cut list." % os.path.basename(source))
 
+    fps = probe_fps(source)
     planned, skipped = plan_clips(cl, transcript, policy, only)
     stamps = [seg[k] for item in planned for seg in item["segments"] for k in ("start", "end")]
 
@@ -514,9 +536,12 @@ def rough_cut(brand, recording, cut_list_path=None, only=None, dry_run=False, li
 
     parts_dir = os.path.join(out_dir, "parts")
     if not dry_run:
+        from smf.video import variants                  # here, because it reads what this file writes
+        variants.keep_sign_offs(brand, recording)
         os.makedirs(parts_dir, exist_ok=True)
     report = {"schema": 1, "kind": "rough", "brand": brand.id, "recording": recording,
-              "source": locate(brand, source), "source_duration": round(duration, 3), "shape": shape,
+              "source": locate(brand, source), "source_duration": round(duration, 3), "source_bytes": os.path.getsize(source),
+              "shape": shape,
               "cut_list": locate(brand, path), "offset": cl.offset, "speaker_check": policy.status,
               "on_camera": policy.on_camera(), "kept_out": policy.off_camera(), "listened_with": listened_with,
               "dry_run": bool(dry_run), "alarm": alarm, "clips": []}
@@ -534,9 +559,10 @@ def rough_cut(brand, recording, cut_list_path=None, only=None, dry_run=False, li
                                "cut": s["cut"], "duration": round(s["cut"][1] - s["cut"][0], 3),
                                "walls": [s["wall_lo"], s["wall_hi"]],
                                "snap": s["snap"], "starts_with": s["starts_with"],
-                               "ends_with": s["ends_with"], "part": "parts/" + part_name(s["cut"][0], s["cut"][1], height)}
+                               "ends_with": s["ends_with"], "part": "parts/" + part_name(source, *s["cut"], fps=fps, height=height)}
                               for s in segments],
                  "pieces": [s["cut"] for s in segments], "expected_duration": round(expected, 2)}
+        entry["mark"] = cut_mark(entry)
         say("%s  %s" % (clip.id, clip.body.title))
         for s in entry["segments"]:
             say("  %-4s %s - %s  ->  %s - %s   (start: %s, end: %s)"
@@ -548,13 +574,13 @@ def rough_cut(brand, recording, cut_list_path=None, only=None, dry_run=False, li
             parts = []
             for s in entry["segments"]:
                 p = os.path.join(out_dir, *s["part"].split("/"))
-                want = min(s["cut"][1], duration) - s["cut"][0]
-                if not usable_part(p, want):
-                    encode_part(source, s["cut"][0], s["cut"][1], p, height)
+                if not usable_part(p, part_seconds(*s["cut"], fps), 0.02):
+                    encode_part(source, s["cut"][0], s["cut"][1], p, fps, height)
                 parts.append(p)
             final = os.path.join(out_dir, entry["file"])
-            join_parts(parts, final, "join clip %s" % clip.id)
+            join_parts(parts, final, "join clip %s" % clip.id, JOINED_SOUND)
             actual = probe_duration(final)
+            report["shape"] = probe_shape(final)                    # as it was made: later steps crop this file
             entry["actual_duration"] = round(actual, 2)
             entry["status"] = "ok" if abs(actual - expected) < 0.35 else "duration-mismatch"
             say("  -> %s (%.1fs)" % (entry["file"], actual))

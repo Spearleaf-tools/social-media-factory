@@ -116,11 +116,25 @@ class TestEveryWorkflowHasAPointer(unittest.TestCase):
             run()
             gone = Path(pointers, "a-workflow-that-is-gone", "SKILL.md")
             gone.parent.mkdir()
-            gone.write_text("x", encoding="utf-8")
+            gone.write_text(guide.pointers()[str(start)], encoding="utf-8")        # one we made: it says so itself
             self.assertEqual(run("--check"), 1)
             run()
             self.assertFalse(gone.exists())
             self.assertEqual(run("--check"), 0)
+            self.assertEqual(start.with_name(guide.KEPT).read_text(encoding="utf-8"), "old words")
+
+    def test_a_workflow_somebody_wrote_themselves_is_kept(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        own = Path(folder, "skills", "customer-review", "SKILL.md")
+        own.parent.mkdir(parents=True)
+        own.write_text("---\nname: customer-review\n---\nAsk for the review.\n", encoding="utf-8")
+        with mock.patch.object(guide, "POINTERS", os.path.join(folder, "skills")), \
+                mock.patch.object(guide, "GUIDE", os.path.join(folder, "GUIDE.md")), \
+                mock.patch.object(guide.services, "MARKDOWN", os.path.join(folder, "SERVICES.md")), redirect_stdout(StringIO()):
+            self.assertEqual(guide.main([]), 0)
+            self.assertEqual(guide.main(["--check"]), 0, "theirs does not make ours out of date")
+        self.assertIn("Ask for the review.", own.read_text(encoding="utf-8"))
 
 
 class GuardCase(unittest.TestCase):

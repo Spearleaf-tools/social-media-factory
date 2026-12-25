@@ -37,9 +37,10 @@ Each still is compared with the last one KEPT, not with its neighbour, so a slow
 creep past one small step at a time. Every kept still records how many it absorbed and why, so
 nothing disappears silently, and `keep_raw=True` keeps every original still for checking.
 
-The honest limit: a number that flashes up on an unchanged scene for less than `local_every`
-seconds can be missed. For a slide-heavy video where numbers matter, set local_every to the same
-value as the interval and every change is kept.
+The honest limit: anything on screen for less than `every` seconds can fall between two stills, and a
+number that flashes up on an unchanged scene for less than `local_every` seconds can be missed. For a
+slide-heavy video where numbers matter, set both to CLOSE_LOOK: then only what is gone within half a
+second is missed.
 """
 from __future__ import annotations
 
@@ -53,6 +54,7 @@ from smf.research import store
 
 JOB = "video"
 INTERVAL = 2.0              # seconds between stills
+CLOSE_LOOK = 0.5            # the same, when every change has to be kept (the shortest gap there is)
 LOCAL_EVERY = 6.0           # same-scene changes are kept at most this often
 HASH_SIDE = 16              # 16 x 16 = a 256-bit hash
 SAME_SCENE_BITS = 26        # of 256: at or under this, the two stills show the same scene
@@ -384,6 +386,8 @@ def mine(brand, source, every=INTERVAL, local_every=LOCAL_EVERY, opening_seconds
     if local and not source.lower().endswith(VIDEO_TYPES):
         raise MinerError("That file is not a kind of video this can read (%s)." % ", ".join(VIDEO_TYPES))
 
+    if local:
+        store.refuse_another_brands(brand, source)
     name = label or (os.path.splitext(os.path.basename(source))[0] if local else source.rstrip("/").split("/")[-1])
     run_dir = store.new_run_dir(brand, JOB, name, today)
     meta, fetched = {}, None
@@ -445,5 +449,5 @@ def mine(brand, source, every=INTERVAL, local_every=LOCAL_EVERY, opening_seconds
                        extra={"video": dict(meta, seconds=round(seconds, 2)), "stills": stats,
                               "opening_stills": len(opening), "returned": len(kept), "warnings": warnings,
                               "cost": {"estimated_usd": 0, "note": "No cost: everything ran on this computer."}})
-    return {"ran": True, "folder": store.rel(brand, run_dir), "count": len(kept), "stats": stats,
+    return {"ran": True, "folder": store.rel(brand, run_dir), "read_first": "index.md", "count": len(kept), "stats": stats,
             "seconds": seconds, "transcribed": bool(spoken and spoken["segments"]), "warnings": warnings}

@@ -93,7 +93,7 @@ class TestTheSmallerFixes(unittest.TestCase):
 
     def test_offers_have_an_optional_price_and_none_yet_is_a_big_row(self):
         self.assertIn('textInput(fid(field, "price")', self.engine)
-        self.assertIn("if (pr) { r2.price = pr; }", self.engine)
+        self.assertIn("if (pr || (priceBox && hadPart(old2, \"price\"))) { r2.price = pr; }", self.engine)
         self.assertIn('label class="check row-check"', self.engine)
 
     def test_beliefs_start_with_one_pair(self):

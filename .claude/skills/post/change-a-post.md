@@ -7,8 +7,8 @@ removed in the network's own app: say so, and offer nothing else.
 ## Start with the day, not an id
 
 `factory.py change-post --brand <id> --day 2030-01-31` lists what the Factory booked that day: time,
-network, first words, and an id in square brackets. It needs no connection and changes nothing. A post
-booked directly in Metricool is not in it. Read the list to the person and ask which one, or all.
+network, first words, and an id in square brackets. It needs no connection and changes nothing. Posts saved to
+put up by hand are listed too, marked "for you to post by hand". A post booked directly in Metricool is not in it. Read the list to the person and ask which one, or all.
 
 ## Take back
 
@@ -22,6 +22,14 @@ booked directly in Metricool is not in it. Read the list to the person and ask w
 It is refused when the post goes out in less than 30 minutes, has gone out, or was changed in
 Metricool since it was sent; and for a version in a running TikTok test. Nothing is removed then.
 
+## The network refused it
+
+A refused post did not go out, but it is still on Metricool's calendar, so `schedule` will not send it again. Fix the
+cause first, for example connect the account again in Metricool. Then use the same commands as for a booked post, on
+**that** post: `--move-to` with a new time books it again, `--pull-back` takes it off so it can be edited and approved
+again. Read out the "Check:" line: they look on the network itself that the post really is not there. Preview, yes,
+`--confirm`.
+
 ## Move
 
 `factory.py change-post --brand <id> --post <post id> --move-to "2030-02-03 09:00"`, or for a whole day
@@ -34,6 +42,12 @@ post's time of day. Preview, yes, `--confirm`, as above.
   new one. If it says the new one was not made, tell them plainly: the old booking is gone, the new one
   is not there, and why.
 - A day is moved one post at a time and stops at the first unclear one.
+- A move never changes the account. If the brand's accounts were linked again since, it says so and leaves the
+  booking alone. To send it to the account linked now: take it back, approve, schedule.
+
+**A post saved to put up by hand** moves with the same commands, and needs no key. Only its planned day changes: their
+yes stays, and the ready-to-post folder on disk keeps the old day in its name. There is nothing to take back: if it
+should not go out, they do not post it.
 
 ## They already deleted it in Metricool
 

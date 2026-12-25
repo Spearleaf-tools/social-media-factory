@@ -22,6 +22,10 @@ h1,h2,h3{text-wrap:balance}
 /* app bar */
 .appbar{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--paper);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:20px;padding:12px 32px}
 .logo{height:20px;width:auto;display:block}
+.brand{display:flex;align-items:center;gap:9px;text-decoration:none;white-space:nowrap}
+.brand>svg{width:28px;height:28px;flex:none;display:block}
+.brand>span{display:flex;flex-direction:column;font-weight:700;font-size:18px;letter-spacing:-.025em;line-height:1}
+.brand small{font-size:9px;letter-spacing:.17em;text-transform:uppercase;color:var(--cobalt);margin-bottom:2px}
 .appbar nav{display:flex;gap:2px;overflow-x:auto;flex:1;min-width:0;scrollbar-width:none}
 .appbar nav a{text-decoration:none;padding:7px 12px;border-radius:999px;font-weight:600;font-size:13.5px;white-space:nowrap;display:flex;align-items:center;gap:6px;color:var(--ink2)}
 .appbar nav a:hover{background:var(--sand)}
@@ -196,8 +200,9 @@ h2{font-size:24px;font-weight:700;letter-spacing:-.015em;line-height:1.1}
 .rv{display:grid;grid-template-columns:300px minmax(0,1fr);gap:34px;align-items:start}
 .phone{border:10px solid var(--ink);border-radius:34px;padding:0;background:var(--ink);max-width:300px;width:100%;margin:0 auto;box-shadow:0 18px 40px rgba(27,23,20,.18)}
 .phone .screen{aspect-ratio:9/16;border-radius:24px;overflow:hidden;position:relative;background:linear-gradient(170deg,#efe7d6,#dccdb1);display:flex;flex-direction:column;justify-content:space-between;padding:16px 14px}
-.phone .screen::before{content:"";position:absolute;left:50%;bottom:-6%;width:70%;aspect-ratio:1;transform:translateX(-50%);border-radius:50% 50% 0 0;background:rgba(27,23,20,.16)}
-.phone .screen::after{content:"";position:absolute;left:50%;bottom:47%;width:30%;aspect-ratio:1;transform:translateX(-50%);border-radius:50%;background:rgba(27,23,20,.16)}
+.wide .phone{max-width:none;border-radius:22px}
+.wide .phone .screen{border-radius:12px}
+@media (min-width:981px){.rv.wide{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}}
 .phone .oncard{position:relative;z-index:1;background:var(--paper);border-radius:8px;padding:10px 12px;font-weight:700;font-size:17px;line-height:1.2}
 .phone .words{position:relative;z-index:1;margin-top:auto;margin-bottom:12px;text-align:center;font-weight:700;font-size:19px;line-height:1.15}
 .phone .words span{background:var(--gold);padding:0 4px;border-radius:3px}
@@ -282,6 +287,7 @@ h2{font-size:24px;font-weight:700;letter-spacing:-.015em;line-height:1.1}
 .swopt small{display:block;font-size:12px;color:var(--muted)}
 .swopt .need{font-size:11px;font-weight:700;background:var(--orange);border-radius:999px;padding:2px 9px;white-space:nowrap}
 .swopt .ok{font-size:11px;font-weight:600;color:var(--muted);white-space:nowrap}
+.av.add,:root.mc-dark .av.add{background:none;border:1.5px dashed var(--muted);color:var(--ink)}
 .swsep{height:1px;background:var(--line);margin:4px 6px}
 .swtip{font-size:11.5px;color:var(--muted);padding:8px 10px 4px}
 .swtip kbd{font-family:var(--font);font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 4px}
@@ -385,6 +391,7 @@ h2{font-size:24px;font-weight:700;letter-spacing:-.015em;line-height:1.1}
 :root.mc-dark .mini .t{background:rgba(255,255,255,.1)}
 :root.mc-dark .gtrack .fc{background:repeating-linear-gradient(135deg,rgba(244,239,228,.28) 0 4px,transparent 4px 8px)}
 :root.mc-dark .logo path[fill="#221E1A"]{fill:#F4EFE4}
+:root.mc-dark .brand rect{fill:var(--sand2)}
 :root.mc-dark .gear svg *,:root.mc-dark .swbtn svg path{stroke:#F4EFE4}
 :root.mc-dark .thumb{background:linear-gradient(170deg,#2b261f,#3a3127)}
 :root.mc-dark .thumb::before,:root.mc-dark .thumb::after{background:rgba(244,239,228,.12)}

@@ -6,7 +6,8 @@ work runs in a small second program (`python -m smf.addons.shared_folder`): it i
 one line when each is done and one line a second while it is busy, and is dropped when it goes quiet.
 
 Only `place` and `probe` write. `place` never overwrites a different file, never moves and never deletes
-anything but its own unfinished copy.
+anything but its own unfinished copy. A job that names its `root` never reads or writes outside it, not even
+through a link inside it (`leads_out`).
 """
 from __future__ import annotations
 
@@ -127,6 +128,13 @@ def _under(root, rel):
     return os.path.join(root, *rel.split("/"))
 
 
+def leads_out(root, rel, whole):
+    """A folder on the way there is a link to somewhere outside `root`. `whole`: the last name counts too."""
+    path = _under(root, rel)
+    here, top = (os.path.normcase(os.path.realpath(p)) for p in (path if whole else os.path.dirname(path), root))
+    return here != top and not here.startswith(top.rstrip(os.sep) + os.sep)
+
+
 def _state_of(path, size, sha):
     """missing | same | same-size (its contents are online only, so they were not read) | different"""
     try:
@@ -155,7 +163,7 @@ def place(job):
             return {"outcome": "already", "rel": rel}
         if found == "missing":
             break
-        if replaces and os.path.isfile(target) and _sha(target) == replaces:
+        if replaces and os.path.isfile(target) and not os.path.islink(target) and _sha(target) == replaces:
             over = True                                 # the Factory's own list, untouched since it wrote it
             break
     else:
@@ -224,16 +232,16 @@ def folders(job):
 
 def scan(job):
     """Every file under a folder, as names relative to it, and how many places could not be read."""
-    files, unreadable = [], []
-    for here, _dirs, names in os.walk(job["path"], onerror=lambda e: unreadable.append(1)):
-        files += [os.path.relpath(os.path.join(here, n), job["path"]).replace(os.sep, "/") for n in names]
+    files, unreadable, top = [], [], _under(job["root"], job["rel"])
+    for here, _dirs, names in os.walk(top, onerror=lambda e: unreadable.append(1)):
+        files += [os.path.relpath(os.path.join(here, n), top).replace(os.sep, "/") for n in names]
         _busy()
     return {"files": files, "unreadable": len(unreadable)}
 
 
 def read_start(job):
     try:
-        with open(job["path"], "r", encoding="utf-8-sig", errors="replace") as f:
+        with open(_under(job["root"], job["rel"]), "r", encoding="utf-8-sig", errors="replace") as f:
             return {"text": f.read(2000)}
     except FileNotFoundError:
         return {"text": None}
@@ -248,7 +256,10 @@ JOBS = {"place": place, "probe": probe, "folders": folders, "scan": scan, "read"
 def main():
     for job in json.loads(sys.stdin.buffer.read().decode("ascii")):
         try:
-            said = JOBS[job["do"]](job)
+            if "root" in job and leads_out(job["root"], job["rel"], whole=job["do"] in ("read", "scan")):
+                said = {"error": "a folder there is a link that leads outside the chosen shared folder"}
+            else:
+                said = JOBS[job["do"]](job)
         except OSError as e:
             said = {"error": "the disk or the online storage is full" if e.errno == errno.ENOSPC
                     else (e.strerror or type(e).__name__).lower()}

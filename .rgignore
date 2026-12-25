@@ -1,0 +1,6 @@
+# Files that hold keys. A search with rg (ripgrep), and every AI tool that uses it, leaves these out.
+# .gitignore names them too, but rg only obeys that one inside a git repository, and a downloaded
+# copy is not one. Do not delete this file.
+keys.env
+.env
+.env.*

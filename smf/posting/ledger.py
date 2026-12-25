@@ -63,10 +63,26 @@ def _text_sha(text):
     return hashlib.sha256((text or "").strip().encode("utf-8")).hexdigest()
 
 
+TEXT_START = 80
+
+
+def words_sha(op):
+    """The fingerprint of the exact words a send had, or "" when the record holds only how they start. The oldest
+    records have no fingerprint, but words shorter than TEXT_START are there in full."""
+    start = op.get("text_start") or ""
+    return op.get("text_sha") or (_text_sha(start) if start.strip() and len(start) < TEXT_START else "")
+
+
 def operation_key(post):
     basis = json.dumps([post.brand, post.identity, post.platform, post.text, list(post.thread),
                         list(post.media_paths), post.scheduled_time_iso], ensure_ascii=False, sort_keys=True)
     return hashlib.sha256(basis.encode("utf-8")).hexdigest()[:24]
+
+
+def network_unknown(entry):
+    """True when a calendar entry does not say, for every place it goes, which network that is. Such an
+    entry is never proof that a post is not there."""
+    return any(not n.strip() for n in (entry.get("network") or "").split(","))
 
 
 def _version(op):
@@ -207,10 +223,12 @@ class Ledger(object):
     def all(self):
         return dict(self._read()["operations"])
 
-    def reserve(self, post, provider, provider_brand_id, batch=""):
+    def reserve(self, post, provider, provider_brand_id, batch="", repeat=None, **remember):
         """Claim the right to send this exact post. Returns (key, None) when the caller may send,
         or (key, reason) when it must not: already sent, already being sent, or unresolved.
-        `batch` is the name of the batch file the post came from; see the module notes."""
+        `batch` is the name of the batch file the post came from; see the module notes.
+        `repeat(operations)` is asked last, inside the lock: why another send already carries this post, or
+        "". So two batches going out at once can never both book it. `remember` is kept with the send."""
         key = operation_key(post)
 
         def fn(data):
@@ -246,10 +264,14 @@ class Ledger(object):
                 return ("an earlier version of this post already went out from this batch (the service calls it "
                         "%s). Sending the changed version would post it twice. If it really is a new post, give it "
                         "its own id" % (other.get("provider_post_id") or "no id"))
+            again = repeat(data["operations"]) if repeat else ""
+            if again:
+                return again
             data["operations"][key] = {
+                **remember,
                 "state": "reserved", "post_id": post.id, "identity": post.identity, "platform": post.platform,
                 "provider": provider, "provider_brand_id": provider_brand_id, "provider_post_id": "",
-                "scheduled_time_iso": post.scheduled_time_iso, "text_start": (post.text or "")[:80],
+                "scheduled_time_iso": post.scheduled_time_iso, "text_start": (post.text or "")[:TEXT_START],
                 "text_sha": _text_sha(post.text), "batch": batch, "attempt": (op or {}).get("attempt", 0) + 1,
                 "reserved_at": time.strftime("%Y-%m-%d %H:%M:%S"), "reserved_at_ts": time.time(), "note": ""}
             if op and op["state"] == "withdrawn":              # booked again exactly as it was: keep what happened
@@ -313,7 +335,7 @@ class Ledger(object):
         return {k: v for k, v in self._read()["operations"].items() if v["state"] in UNSETTLED}
 
     # ---------------------------------------------------------------- reconciliation
-    def reconcile(self, provider, timezone, window_hours=36, now=None):
+    def reconcile(self, provider, timezone, window_hours=36, now=None, words=None):
         """Settle every 'unknown' (and abandoned 'reserved') send by looking at the service's own
         calendar. Found there -> sent. Not there, on a calendar read long enough after the send
         -> failed, and therefore safe to retry. Not there yet, but read too soon -> left alone.
@@ -322,7 +344,7 @@ class Ledger(object):
         A calendar that cannot be read, or that comes back in a shape this code does not know,
         is not evidence of anything: that send is left unknown and listed in "could_not_check".
         Returns {"found": [...], "not_found": [...], "too_soon": [...], "could_not_check": [...]}.
-        `now` is for tests."""
+        `words` is {key: the full words}, for old records that only remember how the words start. `now` is for tests."""
         from datetime import datetime, timedelta
         from smf.posting.provider import ProviderError
         report = {"found": [], "not_found": [], "too_soon": [], "could_not_check": []}
@@ -352,17 +374,17 @@ class Ledger(object):
                      if k != key and o.get("provider_post_id") and o["state"] in OWNS_ENTRY}
             owned |= {past.get("provider_post_id") for o in record.values() for past in [o] + o.get("history", [])
                       if past.get("state") == "withdrawn"}
-            on_network = [e for e in entries if e.get("id") not in owned and not e.get("draft")
-                          and op["platform"][:4] in (e.get("network") or "")]
-            exact = [e for e in on_network if op.get("text_sha") and _text_sha(e.get("text")) == op["text_sha"]]
+            free = [e for e in entries if e.get("id") not in owned and not e.get("draft")]
+            on_network = [e for e in free if op["platform"][:4] in (e.get("network") or "")]
+            sha = words_sha(op) or (_text_sha(words[key]) if key in (words or {}) else "")
+            exact = [e for e in on_network if sha and _text_sha(e.get("text")) == sha]
             want = (op.get("text_start") or "").strip()
             loose = [e for e in on_network if want and (e.get("text") or "").strip().startswith(want[:60])]
-            if exact:
-                candidates = exact
-            elif op.get("text_sha"):
-                candidates = []                 # we know the exact words; a lookalike is not a match
-            else:
-                candidates = loose              # older records only remember how the text starts
+            if loose and not sha:               # it opens the same, and nobody knows how this one went on
+                report["could_not_check"].append({"post_id": op["post_id"], "why": (
+                    "the service's calendar has a post that opens with the same words, and this old record does not say how "
+                    "its words went on. Look at it there, then settle this one with --settle")})
+                continue
 
             def distance(e):
                 try:
@@ -371,7 +393,17 @@ class Ledger(object):
                 except ValueError:
                     return float("inf")
 
-            match = min(candidates, key=distance) if candidates else None
+            match = min(exact, key=distance) if exact else None
+
+            def could_be_it(e):
+                said = (e.get("text") or "").strip()
+                return network_unknown(e) and (not said or (_text_sha(said) == sha if sha else said.startswith(want[:60])))
+
+            if not match and any(could_be_it(e) for e in free):
+                report["could_not_check"].append({"post_id": op["post_id"], "why": (
+                    "the service's calendar has a post that may be this one, but it does not say for which network. "
+                    "Look at it there, then settle this one with --settle")})
+                continue
             sent_at = op.get("updated_at_ts") or op.get("reserved_at_ts") or 0
             if match:
                 if self.set_if(key, op, "sent", provider_post_id=str(match["id"])):

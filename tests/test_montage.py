@@ -520,7 +520,14 @@ class TestTheFootageFolder(MontageCase):
         Path(montage.footage_dir(self.brand), "notes.txt").write_text("where it came from", encoding="utf-8")
         found = montage.scan_footage(self.brand)
         self.assertEqual(found["added"], ["oven"])
-        self.assertEqual(found["files"], 1)
+        self.assertEqual((found["files"], found["skipped"]), (1, []))
+        self.drop("IMG_2041.HEIC")
+        found = montage.scan_footage(self.brand)
+        self.assertEqual(found["skipped"], ["IMG_2041.HEIC"])
+        with mock.patch("builtins.print") as said:
+            from smf.video import montage_cli
+            montage_cli._say_footage(found)
+        self.assertIn("saved as a JPEG", " ".join(str(c.args[0]) for c in said.call_args_list))
 
     def test_a_damaged_footage_list_is_reported_not_overwritten(self):
         os.makedirs(montage.footage_dir(self.brand), exist_ok=True)
@@ -1371,6 +1378,27 @@ class TestWithRealFootage(BrandCase):
         report = montage.render(self.brand, FILM, say=lambda *_: None)
         self.assertLessEqual(abs(report["picture_seconds"] - report["sound_seconds"]), 1.0 / 25 + 0.03)
         self.assertAlmostEqual(report["picture_seconds"], report["timeline"]["seconds"], delta=0.08)
+
+    def test_a_gif_and_a_shot_from_a_part_where_nothing_moves(self):
+        def make(*args):
+            subprocess.run([self.ff, "-y", "-v", "error"] + list(args), check=True, cwd=self.home)
+        make("-f", "lavfi", "-i", "color=c=green:s=200x200:r=5:d=1", "logo.gif")
+        # a screen recording: one blue picture at 0 s, one red from 3.4 s, nothing stored in between
+        make("-f", "lavfi", "-i", "color=c=blue:s=320x180:r=25:d=4,drawbox=c=red:t=fill:enable='gte(t,3.39)',select='lt(n,1)+gte(t,3.39)'",
+             "-fps_mode", "passthrough", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "screen.mp4")
+        plan = self.plan()
+        plan["sources"].update(logo={"file": "logo.gif", "credit": "Test logo"}, screen={"file": "screen.mp4", "credit": "Test screen"})
+        plan["lines"][0]["shots"] = [{"source": "screen", "at": 1.0, "seconds": 1.0}, {"source": "logo", "at": 0, "move": "none"}]
+        Path(self.home, montage.PLAN_FILE).write_text(json.dumps(plan), encoding="utf-8")
+        montage.render(self.brand, FILM, say=lambda *_: None)
+
+        def colour(at):
+            return tuple(subprocess.run([self.ff, "-v", "error", "-ss", str(at), "-i", os.path.join(self.home, montage.FILM_FILE), "-frames:v",
+                                         "1", "-vf", "scale=1:1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True).stdout)
+        r, g, b = colour(1.1)                                       # the opening shot lasts one second, then the screen
+        self.assertTrue(b > 200 and r < 60, (r, g, b))
+        r, g, b = colour(2.6)
+        self.assertTrue(g > 90 and r < 60 and b < 60, (r, g, b))
 
     def test_a_dry_run_makes_nothing(self):
         self.plan()

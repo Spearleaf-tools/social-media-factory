@@ -29,6 +29,7 @@ from smf.onboarding_page import session as S
 from smf.onboarding_page import summary, whats_next
 from smf.posting.ledger import Ledger
 from smf.studio import topics as T
+from tests import example_board
 from tests.test_mission import BAKERY, CLINIC, MissionCase, needs_flask, work
 from tests.test_settings import HERE, SettingsCase
 
@@ -45,7 +46,7 @@ EVERY = [{"known": known, "closed": [n for n, on in zip(G.CLOSABLE, some) if on]
 NOT_WHOLE = r'<div class="box"[^>]*><b>Not the whole picture\.</b>.*?</div>'
 BLOCKS = {
     "bar-count": [("home", r'<span class="count" id="pipeCount">\d+</span>')],
-    "bar-example": [("tour", r'<p class="exbar" id="exbar">.*?</p>'), ("tour", r'<span class="pill inline">Example</span> <span id="tourCount">')],
+    "plan-example": [("example plan", r'<p class="note-box2" id="examplePlan">.*?</p>')],
     "bar-undo": [("pressed", r'<div class="toast" id="toast".*?id="tUndo".*?</div>')],
     "bar-are-you-sure": [("pressed", r'<div id="approvebar".*?id="approveYes".*?id="approveNo".*?</div>')],
     "welcome-yes": [("welcome", r"Nothing goes out until you say yes\.")],
@@ -60,7 +61,7 @@ BLOCKS = {
     "home-brand-unreadable": [("everyone", r'<div class="tile dim".*?Could not be read.*?</p></div>')],
     "plan-unreadable": [("plan", NOT_WHOLE)],
     "plan-choose": [("plan", r'<div class="topic">.*?Choose in the chat</span></div></div>'), ("plan", r"1 more is yours to choose, in the chat\."),
-                    ("plan", r'<p class="say-line">Show me the topics that need my yes\.</p>')],
+                    ("plan", r'<p class="say-line">[^<]*show me the topics that need my yes[^<]*</p>')],
     "pipeline-waits": [("pipeline", r"<h1><em>\d+</em> waiting on you in the pipeline</h1>"), ("pipeline", r'<div class="timebox">.*?</div></div>')],
     "pipeline-unreadable": [(page, NOT_WHOLE) for page in ("pipeline", "scripts", "final", "shoot", "results")],
     "pipeline-cards": [("pipeline", r'<div class="card2 need.*?</div>'), ("pipeline", r"<button[^>]*data-card-act=.*?</button>"),
@@ -115,14 +116,14 @@ MISSION_CONTROL = """(async () => {
   const out = {}, it = {client: '%(brand)s', id: 'earlier:old-1'};
   const see = async (name, hash, who) => { scope = who; await go(hash); out[name] = showing(document.body); };
   for (const [name, hash] of [['home', '#home'], ['plan', '#plan'], ['scripts', '#scripts'], ['final', '#final'], ['calendar', '#calendar'],
-    ['history', '#history'], ['shoot', '#shoot'], ['results', '#results'], ['make', '#make'], ['styles', '#styles']]) await see(name, hash, '%(brand)s');
+    ['history', '#history'], ['shoot', '#shoot'], ['results', '#results'], ['make', '#make'], ['styles', '#styles'], ['skills', '#skills']]) await see(name, hash, '%(brand)s');
   rvSel = '%(brand)s|script:week 2|01'; await see('scripts', '#scripts', '%(brand)s');          // the one the checker has read
   await see('everyone', '#home', 'all'); await see('other', '#home', '%(own)s');
   cardsFor([clientOf('%(brand)s')]).forEach(x => openCards.add(x.key)); await see('pipeline', '#pipeline', '%(brand)s');
   await confirmApprove([it], '', null); undoToast('Approved 1 item.', it.client, {id: 'x'}); out.pressed = showing(document.body);
   $('#approvebar').hidden = $('#toast').hidden = true;
-  const real = SNAP; SNAP = {...SNAP, own: false, clients: []}; await see('welcome', '#home', 'all'); SNAP = real;
-  await startTour(''); await go('#home'); out.tour = showing(document.body);
+  const real = SNAP; SNAP = {...SNAP, own: false, clients: []}; await see('welcome', '#home', 'all');
+  examplePlan = (await api('api/tour')).plan; planData = {clients: []}; planScope = scope; planFor = scope + '|' + SNAP.generated; await see('example plan', '#plan', 'all'); SNAP = real;
   return out;
 })()"""
 
@@ -209,7 +210,7 @@ class TestMissionControl(Drawn, MissionCase):
     def answers(self):
         urls = ["api/snapshot", "api/tour", "api/help"]
         urls += ["api/%s?client=%s%s" % (what, who, more) for who in (BAKERY, "all")
-                 for what, more in (("calendar", "&days=21"), ("plan", ""), ("history", "&limit=400"))]
+                 for what, more in (("calendar", "&days=28"), ("plan", ""), ("history", "&limit=400"))]
         snap = self.get("/api/snapshot")
         urls += ["api/item?client=%s&id=%s" % (BAKERY, quote(i["id"], safe="!*'()~")) for c in snap["clients"] if c["key"] == BAKERY
                  for b in c["batches"] for i in b["items"]]
@@ -303,8 +304,7 @@ class TestSettings(Drawn, SettingsCase):
         self.file.write_text(self.file.read_text(encoding="utf-8") + "a stray line\n", encoding="utf-8")
 
     def pages(self):
-        with self.client.get("/api/tour", base_url=HERE) as answer:
-            example = answer.get_json()["example"]["snapshot"]
+        example = example_board.build()["example"]["snapshot"]
         return {"settings": self.draw({"api/snapshot": example, "api/settings": self.call("GET")},
                                       "(async () => { await go('#settings'); return showing(document.body); })()")}
 

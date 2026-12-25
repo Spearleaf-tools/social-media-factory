@@ -37,12 +37,11 @@ from __future__ import annotations
 import os
 import subprocess
 
-from smf.brands import replace_patiently
 from smf.video import edit_rules, gate
-from smf.video.common import (Transcript, VideoError, as_brand, fmt_ts, join_parts, locate, merge_report, norm_token,
-                              output_dir, probe_duration, programs, read_json, resolve, run, usable_part,
-                              write_json_atomic)
-from smf.video.rough_cut import encode_part, part_name
+from smf.video.common import (SOUND_FROM_ZERO, Transcript, VideoError, as_brand, fmt_ts, join_parts, locate, merge_report, norm_token,
+                              output_dir, probe_duration, probe_fps, probe_shape, programs, read_json, resolve,
+                              usable_part, write_json_atomic)
+from smf.video.rough_cut import JOINED_SOUND, encode_part, part_name, part_seconds
 
 FADE = 0.02            # a 20 ms fade on the sound at each piece edge, so joins never click
 FILLERS = frozenset("um umm uh uhh uhm er erm ah ahh hmm mm mhm".split())
@@ -111,7 +110,7 @@ class Envelope(object):
         hop = int(ENV_HOP * rate)
         hop_bytes = hop * 4
         try:
-            proc = subprocess.Popen([ff, "-v", "error", "-i", source, "-vn", "-ac", "1", "-ar", str(rate),
+            proc = subprocess.Popen([ff, "-v", "error", "-i", source, "-vn", "-af", SOUND_FROM_ZERO, "-ac", "1", "-ar", str(rate),
                                      "-f", "f32le", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         except OSError as e:
             raise VideoError("Could not measure the recording's sound: the video program would not start (%s)." % e)
@@ -336,26 +335,17 @@ def plan_segment(seg_start, seg_end, words, settings=None, envelope=None, starts
 
 
 def encode_whole(source, pieces, out_path, fps, fade=FADE):
-    """The clip made in ONE pass. A part saved on its own ends a few hundredths late, because sound is packed in
-    blocks, and with a cut every second or two that adds up until the captions trail the voice."""
-    ff, _fp = programs()
-    cmd, graph = [ff, "-y", "-hide_banner", "-loglevel", "error"], []
-    for i, (a, b) in enumerate(pieces):
-        length = b - a
-        cmd += ["-ss", "%.3f" % a, "-t", "%.3f" % length, "-i", source]
-        graph.append("[%d:v]fps=%.5f,trim=end_frame=%d,setpts=PTS-STARTPTS[v%d];[%d:a]asetpts=PTS-STARTPTS,atrim=0:%.3f,"
-                     "afade=t=in:d=%s,afade=t=out:st=%.3f:d=%s[a%d]"
-                     % (i, fps, max(1, int(round(length * fps))), i, i, length, fade, max(0.0, length - fade), fade, i))
-    graph.append("".join("[v%d][a%d]" % (i, i) for i in range(len(pieces))) + "concat=n=%d:v=1:a=1[v][a]" % len(pieces))
-    working = out_path[:-4] + ".working.mp4"
-    try:
-        run(cmd + ["-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "fast",
-                   "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", working],
-            "make %s" % os.path.basename(out_path))
-        replace_patiently(working, out_path)
-    finally:
-        if os.path.exists(working):
-            os.remove(working)
+    """The clip, joined from its pieces. Each piece is made on its own and kept beside the clip (one at a time, because
+    opening a large recording once per piece can use up a computer's memory), and the sound is packed once over the
+    whole length: packed piece by piece it would run a little longer at every cut, and the captions would trail the voice."""
+    folder, parts = os.path.join(os.path.dirname(out_path), "parts"), []
+    os.makedirs(folder, exist_ok=True)
+    for a, b in pieces:
+        part = os.path.join(folder, part_name(source, a, b, fps))
+        if not usable_part(part, part_seconds(a, b, fps), 0.02):
+            encode_part(source, a, b, part, fps, fade=fade)
+        parts.append(part)
+    join_parts(parts, out_path, "make %s" % os.path.basename(out_path), JOINED_SOUND)
 
 
 def edge_loss(rough_len, keeps, removals):
@@ -367,18 +357,6 @@ def edge_loss(rough_len, keeps, removals):
     fine_len = sum(y - x for x, y in keeps)
     taken = sum(b - a for a, b, _why in removals)
     return (rough_len - fine_len - taken) / rough_len
-
-
-def probe_fps(path):
-    _ff, fp = programs()
-    r = run([fp, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=avg_frame_rate",
-             "-of", "default=noprint_wrappers=1:nokey=1", path], "read the frame rate")
-    num, _, den = r.stdout.strip().partition("/")
-    try:
-        fps = float(num) / float(den or 1)
-    except (ValueError, ZeroDivisionError):
-        fps = 0.0
-    return fps if 1.0 <= fps <= 240.0 else 30.0
 
 
 def find_retakes(todo, words, policy, cfg, envelope):
@@ -469,11 +447,13 @@ def fine_cut(brand, recording, only=None, dry_run=False, settings=None, say=None
             if back:
                 say("Note: wrong takes were cut out of %s before, and this run puts them back. To keep them out, ask "
                     "for the list of mistakes again." % ", ".join(sorted(back)))
-        os.makedirs(os.path.join(out_dir, "parts"), exist_ok=True)
+        from smf.video import variants                  # here, because it reads what this file writes
+        variants.keep_sign_offs(brand, recording)
+        os.makedirs(out_dir, exist_ok=True)
 
     report = {"schema": 1, "kind": "fine", "brand": brand.id, "recording": recording, "source": locate(brand, source),
               "offset": offset, "settings": cfg, "dry_run": bool(dry_run), "clips": []}
-    for carried in ("source_duration", "shape", "cut_list", "speaker_check", "on_camera", "kept_out"):
+    for carried in ("source_duration", "source_bytes", "shape", "cut_list", "speaker_check", "on_camera", "kept_out"):
         report[carried] = rough.get(carried)
     if retakes:
         report["retakes"] = found
@@ -505,7 +485,7 @@ def fine_cut(brand, recording, only=None, dry_run=False, settings=None, say=None
         lost_at_edges = edge_loss(rough_len, pieces, removals)
         entry = {k: clip.get(k, "") for k in ("id", "file", "body", "hook", "title", "hook_text", "on_screen_text",
                                               "lower_third", "gate", "disclaimer", "sign_off_by", "signed_off")}
-        entry.update({"rough_duration": round(rough_len, 2), "fine_duration": round(fine_len, 2),
+        entry.update({"rough_mark": clip.get("mark"), "rough_duration": round(rough_len, 2), "fine_duration": round(fine_len, 2),
                       "pieces": [[round(x, 3), round(y, 3)] for x, y in pieces], "segments": segments,
                       "removals": [{"from": round(a, 3), "to": round(b, 3), "seconds": round(b - a, 2), "reason": why}
                                    for a, b, why in removals]})
@@ -529,21 +509,14 @@ def fine_cut(brand, recording, only=None, dry_run=False, settings=None, say=None
             report["clips"].append(entry)
             continue
 
-        parts, final, tight = [], os.path.join(out_dir, entry["file"]), cfg["out_pad"] < CUT_OUT_PAD
-        if tight:
-            encode_whole(source, pieces, final, fps)
-        for a, b in () if tight else pieces:
-            p = os.path.join(out_dir, "parts", part_name(a, b))
-            if not usable_part(p, b - a):
-                encode_part(source, a, b, p, fade=FADE)
-            parts.append(p)
-        if parts:
-            join_parts(parts, final, "join clip %s" % clip["id"])
+        final = os.path.join(out_dir, entry["file"])
+        encode_whole(source, pieces, final, fps)
         actual = probe_duration(final)
+        report["shape"] = probe_shape(final)
         entry["actual_duration"] = round(actual, 2)
         # Everything above reports the PLANNED length. Only measuring the finished file shows a
         # join that silently lost a piece.
-        entry["status"] = "ok" if abs(actual - fine_len) <= (0.1 if tight else 1.0) else "duration-mismatch"
+        entry["status"] = "ok" if abs(actual - fine_len) <= 0.1 else "duration-mismatch"
         if entry["status"] != "ok":
             broken.append("%s (made %.1fs, planned %.1fs)" % (clip["id"], actual, fine_len))
         report["clips"].append(entry)

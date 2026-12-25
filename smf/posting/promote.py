@@ -47,7 +47,7 @@ from __future__ import annotations
 import hashlib
 import os
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from smf import brands, services
@@ -127,32 +127,26 @@ def _version_hash(rel):
     return hashlib.sha256(rel.encode("utf-8")).hexdigest()[:6]
 
 
-def _wave_times(brand, day, n, turn):
-    """n times spread through the day, rotated by `turn` so version 1 is not always first."""
-    windows = sorted(int(w[:2]) * 60 + int(w[3:]) for w in brand.posting_windows)
+def _wave_times(brand, day, n, turn, taken=()):
+    """n times spread through the day, rotated by `turn` so version 1 is not always first, or None when they do not
+    fit. No two at one real minute, whatever the clocks do that night, and none on a minute in `taken`."""
+    windows = sorted({int(w[:2]) * 60 + int(w[3:]) for w in brand.posting_windows})
     if n <= len(windows):
         picks = [windows[round(i * (len(windows) - 1) / (n - 1))] if n > 1 else windows[0] for i in range(n)]
-    else:
-        picks = [windows[0] + i * SPREAD_MINUTES for i in range(n)]
-    picks = sorted(set(min(m, 23 * 60 + 45) for m in picks))
-    while len(picks) < n:                                # windows too close together: push later ones apart
-        picks.append(min(picks[-1] + 20, 23 * 60 + 59))
-    out = []
-    for i in range(n):
-        minute = picks[(i + turn) % n]
-        local = datetime.strptime(day, "%Y-%m-%d").replace(hour=minute // 60, minute=minute % 60,
-                                                           tzinfo=ZoneInfo(brand.timezone))
-        out.append((local.strftime("%Y-%m-%d %H:%M"), local.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")))
-    return out
-
-
-def _batch_path(brand, prefix):
-    name = "%s-%s.json" % (prefix, datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S"))
-    path, n = brand.path("Output", "batches", name), 1
-    while os.path.exists(path):
-        n += 1
-        path = brand.path("Output", "batches", name[:-5] + "-%d.json" % n)
-    return path
+    else:                                                # fewer posting times than versions: spread them, before midnight
+        last = 23 * 60 + 45
+        first = min(windows[0], last - (n - 1) * 20)
+        step = min(SPREAD_MINUTES, (last - first) // (n - 1))
+        picks = [first + i * step for i in range(n)]
+    times, held = [], set(taken)
+    for pick in picks:
+        near = [pick] + [pick + way * k * 20 for k in range(1, 72) for way in (1, -1)]
+        found = SH.first_free_minute(brand, day, near, held, 20)
+        if found is None:
+            return None
+        times.append(found)
+        held.add(SH.minute_of(found[0]))
+    return [times[(i + turn) % n] for i in range(n)]
 
 
 # ----------------------------------------------------------------------------- step 1: the test wave
@@ -184,6 +178,7 @@ def plan_test_wave(brand, identity=None, days=7, start=None, save=False, today=N
             day = max(day, datetime.strptime(taken[-1], "%Y-%m-%d").date() + timedelta(days=1))
         last_allowed = day + timedelta(days=days - 1)
         posts, records = [], {}
+        book, _dropped, _notes = SH.existing_bookings(brand, SH.state_file(brand).read(), today=today)
         for index, clip in enumerate(found["clips"]):
             if clip["kind"] != "short" or len(clip["files"]) < 2:
                 continue
@@ -209,6 +204,10 @@ def plan_test_wave(brand, identity=None, days=7, start=None, save=False, today=N
                 continue
             day_text = day.strftime("%Y-%m-%d")
             cid = SH.clip_hash(clip["key"])
+            times = _wave_times(brand, day_text, len(words), index, book.minutes[(identity, TEST_PLATFORM, day_text)])
+            if times is None:
+                result["deferred"].append({"clip": clip["key"], "why": "that day has no room left on TikTok"})
+                continue
             try:
                 media = [SH.media_path_for(brand, found, f, copy=save) for f in clip["files"]]
             except SH.ShortsError as e:
@@ -216,7 +215,7 @@ def plan_test_wave(brand, identity=None, days=7, start=None, save=False, today=N
                 continue
             wave = {"clip": clip["key"], "day": day_text, "posts": []}
             entries = {}
-            for i, (f, (local, iso)) in enumerate(zip(clip["files"], _wave_times(brand, day_text, len(words), index))):
+            for i, (f, (local, iso)) in enumerate(zip(clip["files"], times)):
                 post_id = "test-%s-%s-%s-%s" % (cid, _version_hash(f["rel"]), identity, TEST_PLATFORM)
                 posts.append(P.new_post(brand, id=post_id, identity=identity, platform=TEST_PLATFORM,
                                         text=words[i], media_paths=[media[i]], topic_id=clip["key"],
@@ -234,8 +233,8 @@ def plan_test_wave(brand, identity=None, days=7, start=None, save=False, today=N
             P.check_batch(posts, brand)
         result["posts"] = posts
         if save and posts:
-            path = _batch_path(brand, "promote-test")
-            P.save_batch(posts, path, {"kind": "promote-test", "made_by": "test-and-promote", "warning": WARNING})
+            path = SH.save_new_batch(brand, "promote-test", posts, {"kind": "promote-test", "made_by": "test-and-promote",
+                                                                    "warning": WARNING})
             for key, record in records.items():
                 record["test"]["batch"] = os.path.basename(path)
                 data["clips"][key] = record
@@ -423,13 +422,18 @@ def plan_promotion(brand, clip_key=None, provider=None, days=30, save=False, tod
             if day is None:
                 result["notes"].append("'%s' did not fit on %s in the next %d days." % (key, platform, days))
                 continue
+            slot = SH._slot(brand, day, all_accounts.index((identity, platform)), book.count[(identity, platform, "short", day)],
+                            book.minutes[(identity, platform, day)])
+            if slot is None:
+                result["notes"].append("'%s' found no free time on %s on %s." % (key, platform, day))
+                continue
             try:
                 media = SH.media_path_for(brand, found, {"rel": rel, "path": source}, copy=save)
             except SH.ShortsError as e:
                 result["needs_a_look"].append({"clip": key, "why": str(e)})
                 continue
-            nth = book.count[(identity, platform, "short", day)]
-            local, iso = SH._slot(brand, day, all_accounts.index((identity, platform)), nth)
+            local, iso = slot
+            book.takes(identity, platform, local)
             post_id = "promo-%s-%s-%s" % (cid, identity, platform)
             book.add(cid, identity, platform, "short", day, post_id=post_id)
             posts.append(P.new_post(brand, id=post_id, identity=identity, platform=platform, text=words,
@@ -447,8 +451,8 @@ def plan_promotion(brand, clip_key=None, provider=None, days=30, save=False, tod
             P.assert_drip(posts)
         result["posts"] = posts
         if save and posts:
-            path = _batch_path(brand, "promote-winners")
-            P.save_batch(posts, path, {"kind": "promote-winners", "made_by": "test-and-promote", "warning": WARNING})
+            path = SH.save_new_batch(brand, "promote-winners", posts, {"kind": "promote-winners",
+                                                                       "made_by": "test-and-promote", "warning": WARNING})
             name = os.path.basename(path)
             for post_id, b in bookings.items():
                 shorts_data["bookings"][post_id] = dict(b, batch=name)

@@ -85,7 +85,9 @@ it is clear and they say yes, let new posts use the word:
 
     factory.py funnel ready --brand <id> --word STARTER --confirm
 
-Before that, no post should ask anyone to comment the word. Any change to the messages means a new yes and testing again.
+Before that, no post should ask anyone to comment the word. Any change to the messages means a new yes and testing again. After
+every edit to the plan, run `funnel check` straight away: it stops new posts from asking for the word until the new flow has passed. If it
+says so, tell them, and hold any drafted post that asks for that word.
 
 ## 5. Every new post with a word
 

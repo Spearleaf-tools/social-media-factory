@@ -35,8 +35,9 @@ function askMove(plan) {
 }
 async function doMove() {
   const p = pendingMove; pendingMove = null; const bar = $('#movebar'); if (bar) bar.hidden = true; if (!p) return;
-  for (const s of p.steps) await act(p.x.client.key, s.op, s.ids, s.op === 'made' ? 'Moved from the board' : 'From the board', s.extra || null,
-    `${p.x.n} ${p.x.n === 1 ? 'item' : 'items'} ${s.say}.`);
+  const saved = [];
+  for (const s of p.steps) if (!await act(p.x.client.key, s.op, s.ids, s.op === 'made' ? 'Moved from the board' : 'From the board', s.extra || null,
+    `${p.x.n} ${p.x.n === 1 ? 'item' : 'items'} ${s.say}.`, saved)) return;
 }
 function moveMenu(x) {
   if (!MOVABLE.includes(x.made)) return '';

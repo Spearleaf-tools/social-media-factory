@@ -514,7 +514,6 @@ class TestEverySaveWaitsForWindows(BrandCase):
         allowed = {
             "smf/brands.py": 1,                       # replace_patiently itself
             "smf/onboarding_page/session.py": 2,      # write_json keeps its own short retry; shutil.move files material
-            "smf/studio/export.py": 1,                # renames a finished folder, not a file
             "smf/studio/render/__init__.py": 4,       # all-or-nothing picture swap with its own way back
             "smf/studio/render/engine.py": 1,         # an optional debugging copy; failure is ignored
             "smf/video/deliver.py": 2,                # os.rename: must refuse to overwrite a finished film
@@ -666,6 +665,7 @@ class TestTheBrandCommandsDoOnlyWhatTheyAreAsked(BrandCase):
         rc, text = self.run_cmd(brands.cli_check)                     # no brand: every brand, it only reads
         self.assertIn("(maple-and-main)", text)
         self.assertIn("(stride-physio)", text)
+        self.assertEqual(self.run_cmd(brands.cli_check, "--brand", "maple-and-main"), self.run_cmd(brands.cli_check, "maple-and-main"))
         rc, text = self.run_cmd(brands.cli_check, "maple-and-main", "stride-physio")
         self.assertIn("(stride-physio)", text)
 

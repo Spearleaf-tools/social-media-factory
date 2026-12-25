@@ -84,7 +84,7 @@ _WARM_UP = re.compile(r"(?:so,? |okay,? |ok,? )?(?:hi|hey|hello|welcome|what'?s 
                       r"today (?:i|we)(?:'m| am|'re| are)? (?:want|going|gonna|talking)|(?:i|we)(?:'m| am|'re| are) (?:going to|gonna) "
                       r"(?:talk|show|tell)|let me (?:tell|show) you|so basically)\b", re.IGNORECASE)
 _LINE_NAMED = re.compile(r"\blines?\s+(\d{1,2})\b", re.IGNORECASE)
-_WORD = re.compile(r"[a-z0-9]+(?:'[a-z]+)?")
+_WORD = re.compile(r"[^\W_]+(?:'[^\W\d_]+)?")               # in any alphabet
 _PERCENT = re.compile(r"%|\bper ?cent\b", re.IGNORECASE)
 
 # Words that carry no subject. Two lines that only share these do not agree about anything.
@@ -104,7 +104,7 @@ _TEENS = {"ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14,
           "seventeen": 17, "eighteen": 18, "nineteen": 19}
 _TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80,
          "ninety": 90}
-_SCALES = {"hundred": 100, "thousand": 1000, "million": 1000000}
+_SCALES = {"hundred": 100, "thousand": 1000, "million": 1000000, "billion": 1000000000}
 _NUMBER_WORD = re.compile(r"\b(?:%s)(?:[ -](?:%s))*\b" % ("|".join(list(_TEENS) + list(_TENS) + list(_SCALES) + list(_UNITS)),
                                                           "|".join(list(_UNITS) + list(_TEENS) + list(_TENS) + list(_SCALES) + ["and"])),
                           re.IGNORECASE)
@@ -137,10 +137,10 @@ def _stem(word):
 def subject_words(text):
     """The words in a phrase that could be its subject, as rough stems."""
     out = set()
-    for w in _WORD.findall((text or "").lower()):
-        if w in _EMPTY_WORDS or (len(w) < 3 and not w.isdigit()):
+    for w in _WORD.findall(grounding.fold(text)):
+        if w in _EMPTY_WORDS or (len(w) < 3 and not w.isdigit() and not grounding.UNSPACED.search(w)):
             continue
-        out.add(_stem(w))
+        out.update(grounding.other_alphabet_terms(w) if grounding.OTHER_ALPHABET.search(w) else [_stem(w)])
     return out
 
 
@@ -173,6 +173,8 @@ def digits_view(text):
     "the two loaves" is a description, not a claim, and flagging it would bury the real findings.
     (Writers are told to put every real fact in digits.)"""
     def swap(match):
+        if re.search(r"\d[ -]$", match.string[:match.start()]):
+            return match.group(0)                            # "8 million" is one number already
         value = _number_value(match.group(0))
         return str(value) if value is not None and value >= 13 else match.group(0)
     return _NUMBER_WORD.sub(swap, text or "")
@@ -215,7 +217,7 @@ def standing_lines(brand):
 
 
 def _flat(text):
-    return " ".join(_WORD.findall((text or "").lower().replace("\u2019", "'")))
+    return " ".join(_WORD.findall(grounding.fold(text)))
 
 
 def _standing_findings(brief, standing, findings):
@@ -232,6 +234,9 @@ def _agreement_findings(opening):
     """The three parts of an opening must each carry the subject of the promise, and the words a
     viewer reads must share a subject with the words they hear."""
     out = []
+    # How words change their endings is only known here for English, and Latin letters are close enough to block on. In
+    # another alphabet the comparison can miss a match, so it is a note for the person.
+    level = "WARN" if grounding.OTHER_ALPHABET.search(grounding.fold(opening.promise)) else "ERROR"
     promise = subject_words(opening.promise)
     if not promise:
         if opening.promise:
@@ -239,19 +244,19 @@ def _agreement_findings(opening):
                                "the viewer gets in a few plain words, for example 'how to tell when dough has "
                                "proofed'.", opening.promise[:60]))
         return out
-    sample = ", ".join(sorted(w for w in _WORD.findall(opening.promise.lower())
+    sample = ", ".join(sorted(w for w in _WORD.findall(grounding.fold(opening.promise))
                               if w not in _EMPTY_WORDS and len(w) >= 3)[:4])
     parts = (("the words on screen", opening.on_screen, "reads"),
              ("the first picture", opening.show, "sees"),
              ("the first spoken line", opening.say, "hears"))
     for name, text, verb in parts:
         if text and not (subject_words(text) & promise):
-            out.append(Finding("ERROR", "hook-disagrees",
+            out.append(Finding(level, "hook-disagrees",
                                "The opening: %s and the promise are about different things. The viewer %s one "
                                "thing and is promised another. Bring the subject of the promise (%s) into %s, "
                                "or change the promise." % (name, verb, sample, name), text[:60]))
     if opening.on_screen and opening.say and not (subject_words(opening.on_screen) & subject_words(opening.say)):
-        out.append(Finding("ERROR", "hook-disagrees",
+        out.append(Finding(level, "hook-disagrees",
                            "The opening: the words on screen and the first spoken line share no subject. Someone "
                            "watching without sound and someone listening would describe two different videos.",
                            opening.on_screen[:60]))
@@ -503,7 +508,7 @@ def _stated_findings(brief):
 
 
 # ----------------------------------------------------------------------------- 3. sourcing
-def _source_findings(where, text, source, brand, proof_ids, in_opening):
+def _source_findings(where, text, source, brand, proof_ids, in_opening, corpus):
     """Findings for one line that states a fact, plus whether it ended up unverified."""
     out, unverified = [], False
     note = (source or "").strip()
@@ -516,7 +521,7 @@ def _source_findings(where, text, source, brand, proof_ids, in_opening):
     if not found["ok"]:
         return [Finding("ERROR", "source-missing", "%s points to '%s', but %s." % (where, note, found["detail"]),
                         text[:60])], False
-    report = grounding.ground_draft(digits_view(text), brand, proof_ids=proof_ids)
+    report = grounding.ground_draft(digits_view(text), brand, proof_ids=proof_ids, corpus=corpus)
     if found["kind"] == "note":
         unverified = True
         if in_opening:
@@ -538,7 +543,24 @@ def _source_findings(where, text, source, brand, proof_ids, in_opening):
             out.append(Finding("WARN", "unverified", "%s states %s, which does not appear in any of %s's facts, "
                                "research or linked proof. It is labelled unverified until it does."
                                % (where, numbers, brand.name), text[:60]))
+    if report["private_only"]:
+        out.append(Finding("ERROR", "private-proof", "%s states %s, which comes only from proof marked as not for "
+                           "publishing. Take it out, or get permission and update the proof item."
+                           % (where, ", ".join(report["private_only"])), text[:60]))
+    # A source that states this very figure settles it. Otherwise a figure the files hold about something else is no backing.
+    stated = grounding.resolve_source_pointer(brand, note)["numbers"]
+    for n in report["numbers"]:
+        if n.get("unconfirmed") and not any(e.value == n["value"] and grounding.same_kind(n["units"], e.units) for e in stated):
+            unverified = True
+            out.append(_unbacked(where, n["unconfirmed"], text, in_opening and found["kind"] in ("fact", "proof", "note")))
     return out, unverified
+
+
+def _unbacked(where, why, text, blocks):
+    """A claim nothing on file confirms: a note, or a stop when an opening leans on it with nothing to show."""
+    if blocks:
+        return Finding("ERROR", "hook-unbacked", "%s leans on a claim nobody can check: %s" % (where, why), text[:60])
+    return Finding("WARN", "unverified", "%s: %s It is labelled unverified until then." % (where, why), text[:60])
 
 
 def _sourcing_findings(brief, brand):
@@ -553,10 +575,16 @@ def _sourcing_findings(brief, brand):
     if brief.cta.say:
         checks.append(("The call to action", " ".join(x for x in (brief.cta.say, brief.cta.on_screen, brief.cta.editor) if x),
                        brief.cta.source, False))
+    corpus = grounding.build_corpus(brand, brief.proof_ids)
     for where, text, source, in_opening in checks:
+        # "Voted best in the state" has no figure in it and is still a claim, as it is in a post.
+        checkable = topics.resolve_source_ref(brand, source)["kind"] != "note" if (source or "").strip() else False
+        for why in grounding.check_wording(text, brand, brief.proof_ids, corpus=corpus)["unconfirmed"]:
+            out.append(_unbacked(where, why, text, in_opening and not checkable))
+            unverified = True
         if not states_a_fact(text) and not (source or "").strip():
             continue
-        found, flagged = _source_findings(where, text, source, brand, brief.proof_ids, in_opening)
+        found, flagged = _source_findings(where, text, source, brand, brief.proof_ids, in_opening, corpus)
         out += found
         unverified = unverified or flagged
     return out, unverified
@@ -616,7 +644,7 @@ def check_brief(brief, brand, batch=None, script_id=None, stated=False, styled=F
 
     errors = [f for f in findings if f.severity == "ERROR"]
     warnings = [f for f in findings if f.severity == "WARN"]
-    blocked = any(f.rule in ("no-source", "source-missing", "hook-unbacked") for f in errors)
+    blocked = any(f.rule in ("no-source", "source-missing", "hook-unbacked", "private-proof") for f in errors)
     sign_off = any(f.rule == "needs-sign-off" for f in warnings)
     comp = brand.data.get("compliance") or {}
     return {"ok": not errors,

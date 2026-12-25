@@ -22,7 +22,8 @@ their numbers. Read `by-hand.md` in this folder for that.
    to send again. Until this runs, those posts stay parked, which is how a double post is avoided. A post being taken back is settled here too: "not booked
    any more" (it needs approving again) or "NOT taken back" (say so, and why).
 2. **Did it go out?** Posts whose time has passed but which the network refused, each with the
-   network's reason. "Could not look" is reported as exactly that, never as "all fine".
+   network's reason. "Could not look" is reported as exactly that, never as "all fine". An account that was connected
+   to another page or profile since it was linked is left out of all of this and named: ask whether that change is right.
 3. **Saves the numbers on this computer.** Schedulers only keep a short window of post results.
    Each run adds to a permanent local record inside the brand's folder. Nothing is ever rewritten.
    It can do this every day by itself, off until they say yes: `channels.md`, "Saving the numbers every day".
@@ -84,8 +85,10 @@ out". How to read the answer, and how to run it every morning: `channels.md` in 
 
 ## If something was refused
 
-Tell them the network's reason in plain words and what fixes it. Re-sending is always a new
-preview and a new yes in **post**. Never resend automatically.
+Tell them the network's reason in plain words and what fixes it. The results name each refused post by its id.
+Once the cause is fixed (for example the account is connected again) and they have looked on the network that the
+post really is not there, give that same post a new time: post skill, `change-a-post.md`, "The network refused it".
+Never make a second post with the same words for it. It is always a preview and a new yes. Never resend automatically.
 
 ## If a send cannot be settled
 
@@ -102,6 +105,6 @@ subject, the shape, the first line, the kind of picture) and say it as **one** t
 of next week. Feed that into **plan-content**. For short-form video, the **write-scripts**
 skill's audit does this properly, one variable at a time.
 
-This runs when they ask. If they want their results every morning, and the app you run in can
-schedule a task, offer one that says "check my results for <brand>". If it can't, say so. The channel
-check is the one thing the Factory can run every day by itself (`channels.md`).
+This runs when they ask. The Factory can do two things every day by itself, each off until they say yes: save the
+numbers, and the channel check (both in `channels.md`). Neither writes a report. If they want one every morning, and
+the app you run in can schedule a task, offer one that says "check my results for <brand>". If it can't, say so.

@@ -38,11 +38,13 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import time
 
 from smf.scripts import ScriptsError
 from smf.scripts import menu
 from smf.scripts import paths as P
+from smf.studio import grounding
 from smf.studio.files import StudioError, as_brand, read_json, write_json
 
 STEPS = ("pitched", "approved", "draft", "validated", "recorded")
@@ -290,7 +292,7 @@ def create_batch(brand, batch, track="topics", source="", note="", mix=None):
 # ----------------------------------------------------------------------------- what has been made before
 def already_made(brand, except_batch=None):
     """Every subject this brand has pitched or made in ANY batch: {key: "batch/id title"}.
-    Keys are the topic id, the recording body and the title slug. A pitch that was cut does not
+    Keys are the topic id, the recording body and the whole title. A pitch that was cut does not
     count. A damaged record in any batch stops this, because skipping it would report its
     subjects as new."""
     brand = as_brand(brand)
@@ -313,8 +315,9 @@ def _subject_keys(entry):
         keys.append("topic:%s" % entry["topic_id"])
     if entry.get("body"):
         keys.append("body:%s|%s" % (entry.get("source_ref", ""), entry["body"]))
-    if entry.get("slug"):
-        keys.append("slug:%s" % entry["slug"])
+    title = " ".join(re.findall(r"[^\W_]+", grounding.fold(entry.get("title"))))      # the file name is cut short, the title is not
+    if title:
+        keys.append("title:%s" % title)
     return keys
 
 

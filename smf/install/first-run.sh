@@ -16,13 +16,20 @@ mkdir -p "$BIN"
 
 if [ ! -x "$BIN/uv" ]; then
   echo "Downloading the installer program into this folder..."
+  GET="$BIN/uv-install.sh"
   if command -v curl >/dev/null 2>&1; then
-    curl -LsSf https://astral.sh/uv/install.sh | UV_UNMANAGED_INSTALL="$BIN" sh
+    curl -LsSf -o "$GET" https://astral.sh/uv/install.sh && UV_UNMANAGED_INSTALL="$BIN" sh "$GET" || true
   elif command -v wget >/dev/null 2>&1; then
-    wget -qO- https://astral.sh/uv/install.sh | UV_UNMANAGED_INSTALL="$BIN" sh
+    wget -qO "$GET" https://astral.sh/uv/install.sh && UV_UNMANAGED_INSTALL="$BIN" sh "$GET" || true
   else
     echo "This computer has neither curl nor wget, so nothing can be downloaded from here."
     echo "Install Python 3.12 from https://www.python.org/downloads/ and then run: python3 factory.py setup"
+    exit 1
+  fi
+  if [ ! -x "$BIN/uv" ]; then
+    echo "The download was blocked or failed. Check the internet connection and run this again."
+    echo "On a work computer, IT may need to allow astral.sh and github.com."
+    echo "Or install Python 3.12 from https://www.python.org/downloads/ and run: python3 factory.py setup"
     exit 1
   fi
 fi

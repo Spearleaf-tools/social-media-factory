@@ -4,7 +4,7 @@ A number in a post is a claim a reader can check. So a draft's numbers are compa
 brand's OWN evidence, and each match keeps a note of where it came from, so the writer can credit
 the source and a reviewer can see when a number matched the wrong thing.
 
-Three places count as evidence:
+Four places count as evidence:
 
   1. Studio/facts.json          facts the brand has verified, each with a source
                                 {"facts": [{"id": "proof-18h", "claim": "We proof our sourdough for 18 hours.",
@@ -14,7 +14,8 @@ Three places count as evidence:
   2. Inputs/Research/**/*.csv   stat files the brand collected. Column names vary from file to
                                 file, so they are found by meaning (finding/stat/claim, source,
                                 url/link, confidence), and a broken file is skipped, not fatal.
-  3. Studio/registry.db         proof items, but only the ones LINKED to this piece of writing.
+  3. the offers in the settings  what each one costs (its `price`), and nothing else about it
+  4. Studio/registry.db         proof items, but only the ones LINKED to this piece of writing.
                                 A number that only appears in unlinked proof gets a hint instead.
 
 Numbers that merely describe the post itself are not claims: a list marker ("2."), "Step 3",
@@ -48,10 +49,11 @@ import json
 import os
 import re
 import sqlite3
-from dataclasses import dataclass
+import unicodedata
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from smf.studio.files import StudioError, as_brand, read_json, relative, write_json
+from smf.studio.files import StudioError, as_brand, locked, read_json, relative, write_json
 
 FACTS_FILE = ("Studio", "facts.json")
 RESEARCH_DIR = ("Inputs", "Research")
@@ -71,6 +73,12 @@ STRUCTURAL_NOUNS = ("things?|ways?|steps?|reasons?|mistakes?|signs?|lessons?|que
                     "parts?|points?|moves?|habits?|checks?|beliefs?|objections?|misconceptions?")
 _COUNT_OF_PARTS = re.compile(r"^\s+(?:\w+\s+){0,2}?(?:%s)\b" % STRUCTURAL_NOUNS, re.IGNORECASE)
 _LIST_MARKER_AFTER = re.compile(r"^[.)]\s")
+_KEYCAP = r"\ufe0f?\u20e3"                # what turns a digit into an emoji number
+_KEYCAP_AFTER = re.compile("^" + _KEYCAP)
+_KEYCAP_DIGITS = re.compile(r"\d" + _KEYCAP)
+_LOOSE_MARKER_AFTER = re.compile(r"^(?:[:/)](?:\s|$)|[^\S\n]+[-\u2013\u2014]\s+(?!\d))")      # "1:", "1/", "(1)", "1 - "
+LONGEST_LIST = 20                       # past this a number that opens a line is a marker only when the one before it is there
+_SCALE_AFTER = re.compile(r"(?:[ \u00a0-](?:hundred|thousand|million|billion)\b)+", re.IGNORECASE)
 # "Step 2" is a label. "#1" and "number 1" are NOT: they are ranking claims and need evidence like any other.
 _LABEL_BEFORE = re.compile(r"(?:^|\s)(?:step|part|tip|lesson|rule|myth|mistake|reason|question)\s*$", re.IGNORECASE)
 
@@ -170,16 +178,34 @@ def _normalise(number, suffix):
     return round(value, 6)
 
 
+def _opens_a_line(text, number):
+    """Does another line of this text start with this number as a list marker?"""
+    return bool(re.search(r"(?m)^[^\S\n]*\(?%d(?:[.):/]|%s|[^\S\n]+[-\u2013\u2014]\s)" % (number, _KEYCAP), text))
+
+
+def _is_list_marker(text, raw, before, after):
+    if not raw.isdigit() or _KEYCAP_DIGITS.sub("", before).strip() not in ("", "("):
+        return False
+    if _KEYCAP_AFTER.match(after):
+        return True
+    n = int(raw)
+    if _LIST_MARKER_AFTER.match(after) and not before.strip():
+        return n <= LONGEST_LIST or _opens_a_line(text, n - 1)
+    # "8: that is how many we take" is a claim. These forms count only beside another line numbered the same way.
+    return bool(_LOOSE_MARKER_AFTER.match(after)) and (_opens_a_line(text, n - 1) or _opens_a_line(text, n + 1))
+
+
 def _is_structural(text, match):
     """True for a number that only organises the post: a list marker, a 'Step 2' label, '3 tips'."""
     line_start = text.rfind("\n", 0, match.start()) + 1
     before = text[line_start:match.start()]
     after = text[match.end():match.end() + 40]
-    if not before.strip() and _LIST_MARKER_AFTER.match(after):
-        return True
-    if _LABEL_BEFORE.search(before):
-        return True
     raw = match.group(0)
+    if _is_list_marker(text, raw, before, after) or _LABEL_BEFORE.search(before):
+        return True
+    units, said = _units_after(text, match.end(), raw)
+    if COUNT not in units and re.match(r"\s+of\b", text[match.end() + len(said):]):
+        return False                                        # "10 years of lessons" is about the years
     return raw.isdigit() and int(raw) <= 12 and bool(_COUNT_OF_PARTS.match(after))
 
 
@@ -212,10 +238,17 @@ def extract_numbers(text):
     text = text or ""
     out = []
     for m in _NUMBER.finditer(text):
-        raw = m.group(0).strip()
-        units, said = _units_after(text, m.end(), raw)
-        out.append({"raw": raw, "value": _normalise(m.group(1), m.group(2)), "structural": _is_structural(text, m),
-                    "units": sorted(units), "shown": (raw + said).strip(), "start": m.start()})
+        raw, end, value = m.group(0).strip(), m.end(), _normalise(m.group(1), m.group(2))
+        row = {"raw": raw, "value": value}
+        scale = None if m.group(2) else _SCALE_AFTER.match(text, end)      # "8 million" is one number, not an 8
+        if scale:
+            for word in re.findall(r"[a-z]+", scale.group(0).lower()):
+                value *= 100 if word == "hundred" else _SCALES[word]
+            end = scale.end()
+            row = {"raw": raw + scale.group(0), "value": round(value, 6), "before_scale": row["value"]}
+        units, said = _units_after(text, end, raw)
+        out.append(dict(row, structural=not scale and _is_structural(text, m), units=sorted(units),
+                        shown=(row["raw"] + said).strip(), start=m.start()))
     return out
 
 
@@ -311,15 +344,30 @@ def facts_path(brand):
     return brand.path(*FACTS_FILE)
 
 
-def load_facts(brand):
-    """(facts, notes). A fact needs a claim and a source; anything else is described in notes."""
+def _facts_file(brand):
+    """(the file as {"facts": [...]}, why it cannot be used). A bare list of facts is a facts file too."""
     path = facts_path(brand)
     if not os.path.isfile(path):
-        return [], []
+        return {"facts": []}, ""
     data = read_json(path, "%s's facts file (Studio/facts.json)" % brand.name)
-    rows = data.get("facts") if isinstance(data, dict) else data
+    data = {"facts": data} if isinstance(data, list) else data
+    if isinstance(data, dict) and data.get("brand") not in (None, "", brand.id):
+        return None, ("The facts file in %s's folder belongs to %s, so nothing in it was used. Ask your AI assistant to "
+                      "put %s's own facts file back." % (brand.name, data["brand"], brand.name))
+    if not isinstance(data, dict) or not isinstance(data.get("facts", []), list):
+        return None, ("%s's facts file (Studio/facts.json) is not in the expected shape, so nothing in it was used. Ask "
+                      "your AI assistant to repair it." % brand.name)
+    return dict(data, facts=data.get("facts", [])), ""
+
+
+def load_facts(brand):
+    """(facts, notes). A fact needs a claim and a source; anything else is described in notes. A file that belongs
+    to another brand, or that is laid out in a way nobody recognises, holds no facts for this one."""
+    data, wrong = _facts_file(brand)
+    if wrong:
+        return [], [wrong]
     facts, notes = [], []
-    for i, row in enumerate(rows if isinstance(rows, list) else [], start=1):
+    for i, row in enumerate(data["facts"], start=1):
         if not isinstance(row, dict) or not str(row.get("claim") or "").strip():
             notes.append("Fact number %d in the facts file has no claim, so it was skipped." % i)
             continue
@@ -328,7 +376,7 @@ def load_facts(brand):
                          % str(row["claim"])[:80])
             continue
         facts.append({"id": str(row.get("id") or "fact-%d" % i), "claim": str(row["claim"]).strip(),
-                      "values": sorted(_declared_values(row) | _values_in(str(row["claim"]))),
+                      "values": sorted(_stated_values(row)),
                       "source": str(row["source"]).strip()})
     return facts, notes
 
@@ -350,6 +398,13 @@ def _declared_values(row):
     return out
 
 
+def _stated_values(row):
+    """Every number a fact states. A file saved before "1.2 million" was read as one number also lists the bare 1.2,
+    which the fact never said."""
+    found = extract_numbers(str(row["claim"]))
+    return (_declared_values(row) - {n["before_scale"] for n in found if "before_scale" in n}) | {n["value"] for n in found}
+
+
 def add_fact(brand, claim, source, values=None, fact_id=None):
     """Record one verified fact. Both the claim and where it comes from are required. `values` is
     only needed when the claim spells a number out in words ("two hundred and forty")."""
@@ -359,24 +414,21 @@ def add_fact(brand, claim, source, values=None, fact_id=None):
     if not str(source or "").strip():
         raise GroundingError("A fact needs a source: who said it, which document, or where it can be checked. "
                              "Without one it cannot back a claim in a post.")
-    path = facts_path(brand)
-    data = {"brand": brand.id, "facts": []}
-    if os.path.isfile(path):
-        loaded = read_json(path, "%s's facts file (Studio/facts.json)" % brand.name)
-        if isinstance(loaded, dict) and isinstance(loaded.get("facts"), list):
-            data = loaded
-    taken = {str(f.get("id")) for f in data["facts"] if isinstance(f, dict)}
-    n = len(data["facts"]) + 1
-    while not fact_id or fact_id in taken:
-        fact_id, n = "fact-%d" % n, n + 1
     if values is not None and not isinstance(values, (list, tuple)):
         values = [values]
-    stated = _declared_values({"values": list(values or [])}) | _values_in(str(claim))
-    row = {"id": fact_id, "claim": str(claim).strip(), "values": [_plain(v) for v in sorted(stated)],
-           "source": str(source).strip(), "checked": datetime.date.today().isoformat()}
-    data["facts"].append(row)
-    data["brand"] = brand.id
-    write_json(path, data)
+    stated = _stated_values({"claim": str(claim), "values": list(values or [])})
+    path = facts_path(brand)
+    with locked(path):
+        data, wrong = _facts_file(brand)
+        if wrong:
+            raise GroundingError(wrong + " The new fact was not saved.")
+        taken = {str(f.get("id")) for f in data["facts"] if isinstance(f, dict)}
+        n = len(data["facts"]) + 1
+        while not fact_id or fact_id in taken:
+            fact_id, n = "fact-%d" % n, n + 1
+        row = {"id": fact_id, "claim": str(claim).strip(), "values": [_plain(v) for v in sorted(stated)],
+               "source": str(source).strip(), "checked": datetime.date.today().isoformat()}
+        write_json(path, dict(data, brand=brand.id, facts=data["facts"] + [row]))
     return row
 
 
@@ -414,6 +466,23 @@ def _fact_values(brand):
                                      units=frozenset(said["units"]) if said else ANY_KIND,
                                      shown=said["shown"] if said else _plain(v)))
     return out, notes
+
+
+def _prices(brand):
+    """[("offer:weekend-class", "Saturday class: $95", "$95")]: what each offer costs, as the brand's own settings say it."""
+    return [("offer:%s" % o.get("id"), "%s: %s" % (o.get("name") or "", o["price"]), str(o["price"])) for o in brand.data.get("offers") or []
+            if isinstance(o, dict) and str(o.get("price") or "").strip()]
+
+
+def price_values(brand):
+    """The prices in the settings. They are what the brand charges, so a post may state them. A number in an offer's
+    name ("Sourdough 101") is not a price: the name only says what the price is for."""
+    out = []
+    for ref, line, price in _prices(brand):
+        for e in _evidence_from(price, "brand_fact", "the offers in the brand settings", ref):
+            units = frozenset(["money"]) if e.units == {COUNT} else e.units                      # a price typed as "95"
+            out.append(replace(e, units=units, snippet=line[:200]))
+    return out
 
 
 # ----------------------------------------------------------------------------- research stat files
@@ -572,7 +641,12 @@ def build_corpus(brand, proof_ids=()):
     facts, notes = _fact_values(brand)
     research, more = _research_values(brand)
     linked, _missing = load_proof(brand, proof_ids)
-    return Corpus(facts + research + _proof_values(linked), notes + more)
+    return Corpus(facts + price_values(brand) + research + _proof_values(linked), notes + more)
+
+
+def without_proof(corpus, proof_ids):
+    """The same evidence without these proof items."""
+    return Corpus([i for i in corpus.items if i.kind != "proof" or i.ref not in proof_ids], corpus.notes)
 
 
 HOW_TO_ADD_A_FACT = ("If a number is true, record it so it can be checked: ask your AI assistant to \"add a fact\" with the "
@@ -595,7 +669,26 @@ off once one only other others our ours out over own really said same say says s
 some still such take taken tell than that the their theirs them then there these they thing things this those through
 time today too under until upon use used uses very want wants was way ways well went were what when where which while
 who why will with without would yet you your yours""".split())
-_WORDISH = re.compile(r"[A-Za-z][A-Za-z'’-]*")
+# Words in any alphabet. Some are written without spaces (Japanese, Chinese, Thai, Lao, Khmer, Burmese), so there a
+# "word" is every two letters that stand together.
+_LETTER = r"[^\W\d_]"
+_WORDISH = re.compile(r"%s(?:%s|['-])*" % (_LETTER, _LETTER))
+UNSPACED = re.compile("[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]")
+OTHER_ALPHABET = re.compile(r"[^\W\d_\x00-\u024f]")          # a letter that is not a Latin one
+
+
+def fold(text):
+    """Lower case, straight apostrophes, no accents: one word is written one way, in any alphabet."""
+    low = unicodedata.normalize("NFKD", str(text or "").lower().replace("’", "'"))
+    return "".join(c for c in low if not unicodedata.category(c).startswith("M"))
+
+
+def other_alphabet_terms(word):
+    """The terms in one folded word that is not in Latin letters. The endings of other languages are not known here, so
+    a longer word loses its last two letters."""
+    if UNSPACED.search(word):
+        return [word[i:i + 2] for i in range(max(1, len(word) - 1))]
+    return [word[:max(4, len(word) - 2)]]
 
 
 def stem(word):
@@ -614,15 +707,18 @@ def stem(word):
 
 
 _UNIT_WORDS = list(_MEASURE_OF) + ["percent", "percentage", "dollars", "dollar", "euros", "cents", "pence",
-                                   "pounds", "times", "degrees", "hundred", "thousand", "million"]
+                                   "pounds", "times", "degrees", "hundred", "thousand", "million", "billion"]
 
 
 def key_terms(text):
     """The words a passage turns on, stemmed, in order, without repeats."""
     out = []
-    for raw in _WORDISH.findall(text or ""):
-        for part in raw.split("-"):
-            low = part.lower().replace("’", "'")
+    for raw in _WORDISH.findall(fold(text)):
+        for low in raw.split("-"):
+            if OTHER_ALPHABET.search(low):
+                if len(low) >= 4 or UNSPACED.search(low):
+                    out += [t for t in dict.fromkeys(other_alphabet_terms(low)) if t not in out]
+                continue
             if len(low) < 4 or low in _STOP:
                 continue
             s = stem(low)
@@ -735,6 +831,7 @@ def check_wording(text, brand, proof_ids=(), corpus=None):
     facts, _notes = load_facts(brand)
     linked, _missing = load_proof(brand, proof_ids)
     publishable = [p for p in linked if p.get("may_publish") in ("anonymised", "yes")]
+    corpus = without_proof(corpus, {p["proof_id"] for p in linked if p not in publishable})
     said = " ".join([brand_own_words(brand)] + [f["claim"] for f in facts]
                     + ["%s. %s" % (p.get("title") or "", p.get("detail") or "") for p in publishable])
     known = set(key_terms(said))
@@ -777,6 +874,16 @@ def _sentence_around(text, start):
     return window
 
 
+def _about_the_same(a, b):
+    """Do two lists of terms share a subject? One word in common is enough in a language whose small words are known
+    here. In any other, "our" and "every" look like subjects, so a good part of the shorter list has to be there."""
+    common = a & b
+    if not any(OTHER_ALPHABET.search(t) for t in common):
+        return bool(common)
+    shorter = min(len(a), len(b))
+    return len(common) >= min(shorter, max(2, -(-shorter // 3)))
+
+
 def _trace(text, item, corpus):
     """Match ONE number in a draft against the brand's evidence. A value alone is not a match:
     the value, what it measures, and what the sentence is about all have to agree. Returns
@@ -795,7 +902,7 @@ def _trace(text, item, corpus):
     context = set(key_terms(_sentence_around(text, item["start"]))) - _UNIT_STEMS
 
     def shares(e):
-        return bool(context & (set(key_terms(e.snippet)) - _UNIT_STEMS))
+        return _about_the_same(context, set(key_terms(e.snippet)) - _UNIT_STEMS)
 
     same.sort(key=lambda e: (shares(e), not e.weak), reverse=True)
     best = same[0]
@@ -820,11 +927,13 @@ def ground_draft(text, brand, proof_ids=(), corpus=None):
 
     Returns a dict:
       ok               True when no number is left untraced and every linked proof id exists
-      numbers          [{raw, value, structural, grounded, confirmed, provenance: [...]}]
+      numbers          [{raw, value, structural, grounded, confirmed, provenance: [...]}], with the plain sentence
+                       under "unconfirmed" when there is one
       ungrounded       the raw numbers that traced to nothing
       unconfirmed      plain sentences about numbers that are traced but not confirmed
       attributions     credit lines for every research stat the draft used
       sources_used     who is being relied on
+      private_only     the raw numbers that only proof marked as not for publishing backs up
       unknown_proof_ids
       hints            e.g. "27 appears in proof item p-004, which is not linked to this post"
       notes            evidence files that could not be used
@@ -840,8 +949,10 @@ def ground_draft(text, brand, proof_ids=(), corpus=None):
     linked, missing = load_proof(brand, proof_ids)
     corpus = build_corpus(brand, proof_ids) if corpus is None else corpus
     linked_ids = {p["proof_id"] for p in linked}
+    private = {p["proof_id"] for p in linked if p.get("may_publish") not in ("anonymised", "yes")}
+    public = without_proof(corpus, private)
 
-    numbers, ungrounded, attributions, sources_used = [], [], [], []
+    private_only, numbers, ungrounded, attributions, sources_used = [], [], [], [], []
     unconfirmed, near_misses = [], []
     for n in extract_numbers(text) + spelled_numbers(text):
         entry = dict(n)
@@ -851,6 +962,13 @@ def ground_draft(text, brand, proof_ids=(), corpus=None):
             numbers.append(entry)
             continue
         traced = _trace(text, n, corpus)
+        if any(p.kind == "proof" and p.ref in private for p in traced["provenance"]):
+            # The same figure about something else, in a public place, does not make a private one public.
+            in_public = _trace(text, n, public)
+            if not in_public["grounded"] or (traced["confirmed"] and in_public["why"] == "context"):
+                private_only += [n["raw"]] if n["raw"] not in private_only else []
+            else:
+                traced = in_public
         entry["grounded"] = traced["grounded"]
         entry["confirmed"] = traced["confirmed"]
         entry["provenance"] = [p.as_dict() for p in traced["provenance"]]
@@ -865,6 +983,7 @@ def ground_draft(text, brand, proof_ids=(), corpus=None):
             # treated as an invention. Written as a share or an amount, it is a figure like any other.
             line = ("\"%s\" is written in words, and nothing in %s's files says it. %s"
                     % (n["shown"], brand.name, WHAT_TO_DO))
+            entry["unconfirmed"] = line
             if line not in unconfirmed:
                 unconfirmed.append(line)
         elif not traced["grounded"]:
@@ -876,7 +995,7 @@ def ground_draft(text, brand, proof_ids=(), corpus=None):
                 if miss not in near_misses:
                     near_misses.append(miss)
         elif not traced["confirmed"]:
-            line = _unconfirmed_sentence(text, n, traced, brand.name)
+            line = entry["unconfirmed"] = _unconfirmed_sentence(text, n, traced, brand.name)
             if line not in unconfirmed:
                 unconfirmed.append(line)
         numbers.append(entry)
@@ -912,6 +1031,7 @@ def ground_draft(text, brand, proof_ids=(), corpus=None):
         explanation = "Every number in the draft traces to the brand's own facts, research or linked proof."
 
     return {"ok": not ungrounded and not missing, "numbers": numbers, "ungrounded": ungrounded,
+            "private_only": private_only,
             "unconfirmed": unconfirmed, "attributions": attributions, "sources_used": sources_used,
             "unknown_proof_ids": missing, "hints": hints, "notes": list(corpus.notes),
             "corpus_size": len(corpus), "explanation": explanation}
@@ -988,11 +1108,11 @@ def _why_not_drawn(brand, source, pointer):
 
 
 # ----------------------------------------------------------------------------- facts for a contract
-_WORD = re.compile(r"[a-z][a-z'-]{3,}")
+_WORD = re.compile(r"%s(?:%s|['-]){3,}" % (_LETTER, _LETTER))
 
 
 def _overlap(a, b):
-    return len(set(_WORD.findall(a.lower())) & set(_WORD.findall(b.lower())))
+    return len(set(_WORD.findall(fold(a))) & set(_WORD.findall(fold(b))))
 
 
 def facts_for_topic(brand, topic_text, proof_ids=(), max_facts=40, max_stats=15):
@@ -1012,7 +1132,7 @@ def facts_for_topic(brand, topic_text, proof_ids=(), max_facts=40, max_stats=15)
         stats.append(item)
     ranked_stats = sorted(enumerate(stats), key=lambda t: (-_overlap(topic_text, t[1].snippet), t[0]))
 
-    return {"facts": [f for _i, f in ranked_facts[:max_facts]],
+    return {"facts": [f for _i, f in ranked_facts[:max_facts]], "prices": [line for _ref, line, _price in _prices(brand)],
             "stats": [{"finding": s.snippet, "source": s.source, "url": s.url, "confidence": s.confidence,
                        "file": s.ref, "confirmed": not s.weak, "not_confirmed_because": s.weak}
                       for _i, s in ranked_stats[:max_stats]],

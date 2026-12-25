@@ -688,6 +688,7 @@ def _save_short(ready, video, name, seconds):
     entry = dict(video["clip"], file=name, status="ok", actual_duration=round(seconds, 2),
                  shots=[dict(s, seconds=round(s["frames"] / ready.fps, 2)) for s in video["shots"]])
     clips = [c for c in now.get("clips", []) if c["id"] != entry["id"]] + [entry]
+    variants.keep_sign_offs(ready.brand, ready.recording)        # a yes so far was to the short as it is until now
     # `source` names no single file on purpose: a later single-camera re-cut must not mix its clips in with these.
     write_json_atomic(path, dict(base, made_with=MADE_WITH, source="face and screen (see 'cut_from' in this report)",
                                  cut_from=base.get("source"), clips=sorted(clips, key=lambda c: c["id"]),

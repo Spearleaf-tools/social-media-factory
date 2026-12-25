@@ -557,6 +557,20 @@ class TestTheSpeakerGateStillApplies(TwoCameraCase):
                 self.assertIn("wrong size or the wrong sign", found[0].detail)
 
 
+class TestASavedPart(TwoCameraCase):
+    def test_a_replaced_camera_file_is_never_served_from_the_old_part(self):
+        files = {k: {"path": os.path.join(self.folder, n), "offset": 0.0, "nudge": 0.0}
+                 for k, n in (("A", CAMERA_A), ("B", CAMERA_B), ("sound", CAMERA_A))}
+        ready = {"brand": self.brand, "files": files, "size": (320, 180), "fps_text": "25", "look_at": {}, "left": "A"}
+
+        def name():
+            return multicam_clips.part_name([1.0, 2.0], [], ready, "software")
+        before = name()
+        self.assertEqual(name(), before)
+        Path(self.folder, CAMERA_B).write_bytes(b"a corrected copy")
+        self.assertNotEqual(name(), before)
+
+
 class TestHostileFolderNames(TwoCameraCase):
     def test_the_setup_survives_a_folder_with_a_space_an_apostrophe_and_an_accent(self):
         self.save_setup(speakers={AVA: "A", JONAH: "B"})

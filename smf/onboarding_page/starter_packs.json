@@ -1,6 +1,7 @@
 {
   "about": "Starter packs by type of business (spec smf-spec-onboarding-v2.md rev 12, N3). Bundled with the Social Media Factory, read by the onboarding page on this computer: nothing is fetched. A pack only suggests what is general to a trade, never what only the owner can say. Every suggestion is shown as 'Suggested for <pack>. Please check' and nothing counts until the owner keeps it. Packs hold no statistics, prices or claims of results. 'suggestions' may only fill the allowlisted fields (audience_who, audience_way, myths, mistakes, rules, platforms); questions, objections and steps get 'topic_ideas' instead (post ideas, never answers). 'compliance_candidate' only suggests a compliance pack; the owner turns it on. Change a pack: raise 'version'.",
-  "version": 1,
+  "version": 2,
+  "about_rules": "What goes in the box \"Claims you never make\": each line is the claim itself, as it would read in a post, because a post that says it is stopped. Never an instruction ('never promise...').",
   "allowlist": ["audience_who", "audience_way", "myths", "mistakes", "rules", "platforms"],
   "topic_fields": ["audience_questions", "objections", "steps"],
   "packs": [
@@ -39,7 +40,7 @@
         "audience_way": ["They don't have much time", "They feel out of place in a gym", "They've tried before and lost motivation"],
         "myths": ["You need hours in the gym every day to see change", "Lifting weights makes you bulky", "Soreness means it was a good workout"],
         "mistakes": ["Doing too much in the first week", "Skipping warm-ups", "Changing programmes before giving one a fair try"],
-        "rules": ["Never promise a specific amount of weight loss", "Don't give medical advice; suggest checking with a doctor"],
+        "rules": ["guaranteed weight loss", "guaranteed results", "works for everybody"],
         "platforms": ["instagram", "tiktok", "youtube", "facebook"]
       },
       "topic_ideas": {
@@ -64,7 +65,7 @@
         "audience_way": ["They feel stressed most of the time", "They're curious but unsure what a session involves", "They've tried other things that didn't stick"],
         "myths": ["You have to empty your mind to meditate", "One session fixes everything", "This kind of work replaces medical care"],
         "mistakes": ["Expecting instant results", "Only practising when things are already bad", "Comparing their experience with someone else's"],
-        "rules": ["Never claim to cure or treat a medical condition", "Don't tell anyone to stop medical treatment", "Describe what people may feel, never guarantee it"],
+        "rules": ["cures anxiety", "cures depression", "heals trauma", "replaces medical treatment", "guaranteed results"],
         "platforms": ["instagram", "tiktok", "youtube", "facebook"]
       },
       "topic_ideas": {
@@ -89,7 +90,7 @@
         "audience_way": ["They're anxious about appointments", "They don't understand their options", "They worry about cost and what's covered"],
         "myths": ["If it doesn't hurt, there's nothing wrong", "Check-ups are only needed when there's a problem", "Online advice is as good as an examination"],
         "mistakes": ["Waiting until something hurts", "Skipping follow-up appointments", "Stopping a treatment plan early"],
-        "rules": ["Never promise a medical result", "No before-and-after claims without the patient's written permission", "Don't diagnose in posts; invite people to book an assessment", "Follow your professional body's advertising rules"],
+        "rules": ["guaranteed results", "completely painless", "100% safe", "free of side effects"],
         "platforms": ["facebook", "instagram", "youtube"]
       },
       "topic_ideas": {
@@ -114,7 +115,7 @@
         "audience_way": ["They've been let down by contractors before", "They don't know what a fair job looks like", "They can't tell if it's urgent or can wait"],
         "myths": ["The cheapest quote is the best deal", "Maintenance is only needed when something breaks", "Any handyman can do this job"],
         "mistakes": ["Waiting until a small problem gets expensive", "Choosing on price alone", "Skipping seasonal maintenance"],
-        "rules": ["Only show customers' homes with their permission", "Keep licences and insurance claims accurate"],
+        "rules": ["guaranteed to pass inspection", "cheapest in town"],
         "platforms": ["facebook", "instagram", "youtube", "tiktok"]
       },
       "topic_ideas": {
@@ -139,7 +140,7 @@
         "audience_way": ["They're short on time", "They've had poor service before", "They find it hard to compare providers"],
         "myths": ["Everyone in this field offers the same thing", "Doing it yourself always saves money", "A bigger firm always means better service"],
         "mistakes": ["Waiting until it's urgent to ask for help", "Choosing on price alone", "Not explaining what they really need at the start"],
-        "rules": ["Never share client or candidate details without permission", "Don't promise outcomes you can't control"],
+        "rules": ["guaranteed job", "guaranteed placement", "guaranteed results"],
         "platforms": ["linkedin", "instagram", "youtube"]
       },
       "topic_ideas": {
@@ -164,7 +165,7 @@
         "audience_way": ["They don't know what's fresh today", "They aren't sure what to choose", "They've had disappointing food from places that look good"],
         "myths": ["Good bread needs special equipment", "Fresh-baked always means made from scratch", "Sourdough always tastes sour"],
         "mistakes": ["Storing bread in the fridge", "Rushing the prove", "Buying the same thing every time"],
-        "rules": ["Keep allergen information accurate"],
+        "rules": ["completely allergen free", "safe for every allergy"],
         "platforms": ["instagram", "facebook", "tiktok"]
       },
       "topic_ideas": {

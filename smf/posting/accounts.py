@@ -31,7 +31,7 @@ from __future__ import annotations
 from smf import brands
 from smf.brands import BrandError
 from smf.posting.provider import ProviderError, Transport
-from smf.posting.send import other_brand_claims
+from smf.posting.send import no_service, other_brand_claims
 from smf.studio.lint import PLATFORM_CHAR_LIMITS
 
 PLATFORMS = tuple(sorted(PLATFORM_CHAR_LIMITS))
@@ -50,8 +50,7 @@ def open_provider(brand, allow_writes=False, opener=None):
     not chosen one gets a plain error. `allow_writes` stays False unless a person confirmed."""
     name = provider_name(brand)
     if name == "none":
-        raise AccountsError("%s has not chosen a scheduling service yet. Choose one in onboarding, or save a "
-                            "ready-to-post folder instead." % brand.name)
+        raise AccountsError(no_service(brand))
     if name == "metricool":
         from smf.posting.metricool import Metricool
         return Metricool(Transport(allow_writes=bool(allow_writes), opener=opener))

@@ -85,9 +85,10 @@ def _parser():
 
     p = add("video", "Mine one video (a link, or a file on this computer) for facts, numbers and lessons.", False)
     p.add_argument("--source", required=True, help="a web link, or the path to a video file")
-    p.add_argument("--every", type=float, default=2.0, help="seconds between stills")
+    p.add_argument("--every", type=float, help="seconds between stills (default 2, or 0.5 with --keep-every-change). "
+                   "Something on screen for less than this can be missed")
     p.add_argument("--keep-every-change", action="store_true",
-                   help="for slide-heavy videos where numbers matter: keep every change, however small")
+                   help="for slide-heavy videos where numbers matter: look twice a second and keep every change, however small")
     p.add_argument("--opening-seconds", type=int, default=0, help="also save one still a second for the opening")
     p.add_argument("--no-transcript", action="store_true")
     p.add_argument("--language", help="the language spoken, for example en; default: detect it")
@@ -112,7 +113,7 @@ def _finish(out):
               "--confirm.")
         return 0
     print("Saved %d to the brand's folder: %s" % (out.get("count", 0), out["folder"]))
-    print("Read summary.md in that folder first.")
+    print("Read %s in that folder first." % out.get("read_first", "summary.md"))
     if out.get("partial"):
         print("NOTE: the run stopped early, so this is only part of what was asked for.")
     for w in out.get("warnings") or []:
@@ -200,8 +201,9 @@ def cli_research(args):
             return _comments(brand, a, limit, confirm)
         if a.verb == "video":
             from smf.research import video_miner
-            return _finish(video_miner.mine(brand, a.source, every=a.every,
-                                            local_every=a.every if a.keep_every_change else video_miner.LOCAL_EVERY,
+            every = a.every or (video_miner.CLOSE_LOOK if a.keep_every_change else video_miner.INTERVAL)
+            return _finish(video_miner.mine(brand, a.source, every=every,
+                                            local_every=every if a.keep_every_change else video_miner.LOCAL_EVERY,
                                             opening_seconds=a.opening_seconds, language=a.language,
                                             transcript=not a.no_transcript))
         if a.verb == "papers":

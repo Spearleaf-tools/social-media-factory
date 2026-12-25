@@ -1,6 +1,6 @@
 ---
 name: review
-description: Open the review page so the person can read every post and picture, then approve, edit, turn down or ask for a remake. Use when the person says "let me review", "show me the posts", "I want to approve these", "open the review page", "what did you write", or after write-posts and make-visuals. Runs only on this computer; nothing is sent anywhere. Handles "remake the ones I flagged", and opens the board, one page with everything the brand is making: "show me the board", "show me everything", "what's waiting on me", "let me read the scripts". Also the compliance check: "is this OK to post", "who has to sign this off". Every brand on one page: "show me all my clients", "what is booked", "watch the finished videos", "keep the board always on" (all-brands.md). And the claims check, whether a draft agrees with what the person says elsewhere: "does this contradict anything I've said", "I don't say that any more", "we don't offer that", "I always say only if with that".
+description: Open the review page to read every post and picture, then approve, edit, turn down or ask for a remake. Use when the person says "let me review", "show me the posts", "I want to approve these", "open the review page", "what did you write", or after write-posts and make-visuals. Runs only on this computer; nothing is sent anywhere. Handles "remake the ones I flagged", and opens the board, one page with everything the brand is making: "show me the board", "show me everything", "what's waiting on me", "let me read the scripts". Also the compliance check: "is this OK to post", "who has to sign this off". Every brand on one page: "show me all my clients", "what is booked", "watch the finished videos", "keep the board always on" (all-brands.md). And the claims check, whether a draft agrees with what the person says elsewhere: "does this contradict anything I've said", "I don't say that any more", "we don't offer that", "I always say only if with that".
 ---
 
 # Review
@@ -10,8 +10,9 @@ page is where that happens. It runs on this computer only, in their browser, and
 
 ## Open it
 
-`factory.py review --brand <id>` opens the newest batch. Name batches after the command to open
-particular ones; several batches open as one session. Only the batches you named are on the page. It opens
+`factory.py review --brand <id>` opens every batch with a post that still needs them. Name batches after the command to open
+particular ones; several batches open as one session. Only the batches you named are on the page. When it opens
+all of them and one cannot be opened with the rest, a note at the top names it and says why. It opens
 inside Mission Control, prints the address (it starts with `http://127.0.0.1:8630/`) and opens the browser.
 
 If Mission Control was already open, the command ends at once and the page is there: nothing more is
@@ -45,9 +46,15 @@ look. Tell them this once; it is why they can trust what goes out.
 
 `factory.py posts list --brand <id> --batch <batch>` shows where every post stands.
 
-- **Asked for a remake:** read their note on each (it is saved with the post), rewrite that post
-  from its contract with the note in mind (**write-posts**), and add the new version. Do not
-  edit an approved post behind their back.
+- **Asked for a remake:** the list shows their note on each. The new version goes in the old one's place, so
+  the post comes back to the page for their yes:
+  - **New words:** rewrite it from its contract with the note in mind (**write-posts**), then the same
+    `factory.py posts add ...` as before with `--replaces <post id>`. It keeps its day, and its pictures unless
+    you give new ones. For a thread, give `--thread` again.
+  - **A new picture:** redraw it (**make-visuals**), then
+    `factory.py posts attach --brand <id> --batch <batch> --id <post id> --replace --media <all its pictures>`.
+  - Never change a post's words inside the batch file: nobody would have checked the new ones. And never change an
+    approved post behind their back; `--replaces` refuses one.
 - **Turned down:** leave it. Ask whether the topic should be dropped or tried another way.
 - **Approved:** offer the next step in one line: "Schedule these to your accounts, or save a
   folder you can post by hand?" (**post**).

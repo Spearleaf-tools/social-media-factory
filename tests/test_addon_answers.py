@@ -19,8 +19,10 @@ from pathlib import Path
 from unittest import mock
 
 from smf import brands
+from smf.addons import deliver
 from smf.addons.answer_video import AnswerVideoError, cli, make, script
 from smf.studio import grounding
+from smf.video.common import VideoError
 from smf.video import montage, overlays, transcribe
 from tests.test_brands import BAKERY, BrandCase
 from tests.test_montage import HAS_REQUESTS, HAS_VIDEO, NEEDS_REQUESTS, NEEDS_VIDEO
@@ -119,6 +121,11 @@ class TestTheWords(AnswerCase):
         made = json.loads(Path(script.path_of(self.brand, BATCH, "fresh")).read_text(encoding="utf-8"))
         self.assertEqual((made["question"], made["lines"][0]["say"]), (QUESTION, QUESTION))
         self.assertEqual(self.run_verb(*args)[0], 1)
+
+    def test_a_name_the_pictures_could_not_carry_is_refused_before_anything_is_written(self):
+        code, said = self.run_verb("new", "--batch", BATCH, "--name", "\u51b7\u51cd", "--from", "audience.questions_they_ask[0]")
+        self.assertEqual(code, 1)
+        self.assertIn("can't be used as a video's name", said)
 
     def test_a_batch_with_a_script_it_cannot_read_is_never_all_clear(self):
         self.write()
@@ -247,12 +254,161 @@ class TestPayingForTheVoice(AnswerCase):
         with self.assertRaises(AnswerVideoError):
             make.speak(self.brand, BATCH, NAME)
 
+    def test_a_yes_is_only_for_what_the_preview_showed(self):
+        make.preview(self.brand, BATCH, NAME)
+        self.write(dict(GOOD, description="Slice the loaf before freezing."))
+        with self.assertRaises(AnswerVideoError) as e:
+            make.approve(self.brand, BATCH, NAME, "Ava")
+        self.assertIn("Make the preview again", str(e.exception))
+        self.yes()
+
+    def test_a_yes_an_earlier_version_recorded_still_counts(self):
+        self.yes()
+        make.change(self.brand, BATCH, lambda d: (d.pop("previewed"), d.pop("films")))
+        self.assertGreater(make.speak(self.brand, BATCH, NAME)["usd"], 0)
+
+    def test_in_a_regulated_business_only_the_named_person_can_say_yes(self):
+        self.yes()                                                      # Ava's, from before the brand said it is regulated
+        self.brand = brands.update(self.brand.id, {"business": {"regulated": "health"}})
+        make.preview(self.brand, BATCH, NAME)
+        with self.assertRaises(AnswerVideoError) as e:
+            make.approve(self.brand, BATCH, NAME, "Ava")
+        self.assertIn("name nobody who signs off", str(e.exception))
+        self.brand = brands.update(self.brand.id, {"compliance": {"sign_off_by": "Maya Lind"}})
+        make.preview(self.brand, BATCH, NAME)
+        for refused in (lambda: make.approve(self.brand, BATCH, NAME, "Ava"), lambda: make.speak(self.brand, BATCH, NAME)):
+            with self.assertRaises(AnswerVideoError) as e:
+                refused()
+            self.assertIn("a yes from Maya Lind", str(e.exception))
+        make.approve(self.brand, BATCH, NAME, "maya  lind")
+        make.speak(self.brand, BATCH, NAME)
+
+    def two_videos(self):
+        """Two whose names read the same once joined with a space: (batch, name), and another picture in the second."""
+        other = copy.deepcopy(GOOD)
+        other["pictures"]["yes"]["html"] = "<h1>A different picture.</h1>"
+        for (batch, name), data in ((("winter", "rye loaf"), GOOD), (("winter rye", "loaf"), other)):
+            path = Path(script.path_of(self.brand, batch, name))
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps(data), encoding="utf-8")
+        return ("winter", "rye loaf"), ("winter rye", "loaf")
+
+    def test_two_videos_never_share_a_folder(self):
+        one, two = self.two_videos()
+        make.preview(self.brand, *one)
+        make.approve(self.brand, *one, "Ava")
+        make.preview(self.brand, *two)
+        make.speak(self.brand, *one)                                   # its pictures are still the ones that were approved
+        self.assertNotEqual(make.film_for(self.brand, *one), make.film_for(self.brand, *two))
+
+    def test_a_video_an_earlier_version_made_is_still_found_and_two_that_shared_are_pulled_apart(self):
+        one, two = self.two_videos()
+        with mock.patch.object(make, "film_for", lambda _brand, batch, name: make.film_of(batch, name)), \
+                mock.patch.object(make, "_settle_film"):
+            make.preview(self.brand, *one)
+            make.approve(self.brand, *one, "Ava")
+        self.assertEqual(make.film_for(self.brand, *one), "answer winter rye loaf")
+        make.speak(self.brand, *one, confirm=True)
+        make.preview(self.brand, *one)
+        self.assertEqual(make.film_for(self.brand, *one), "answer winter rye loaf", "alone in its folder, it stays there")
+        with mock.patch.object(make, "film_for", lambda _brand, batch, name: make.film_of(batch, name)), \
+                mock.patch.object(make, "_settle_film"):
+            make.preview(self.brand, *two)
+        make.preview(self.brand, *one)
+        self.assertNotEqual(make.film_for(self.brand, *one), make.film_for(self.brand, *two))
+        self.assertTrue(all(r["voiced"] for r in make.takes(self.brand, *one, GOOD)), "the voice is not paid for twice")
+
+    def test_a_failed_remake_keeps_the_last_good_film(self):
+        self.yes()
+        make.speak(self.brand, BATCH, NAME, confirm=True)
+        home = Path(montage.film_dir(self.brand, make.film_of(BATCH, NAME)))
+        (home / montage.FILM_FILE).write_bytes(b"the last good film")
+        before = sorted(p.name for p in home.iterdir())
+
+        def drawn(brand, film, **_k):
+            Path(montage.film_dir(brand, film), montage.FILM_FILE).write_bytes(b"no captions yet")
+            return {"timeline": {"seconds": 4.0, "lines": [{"start": float(n)} for n in range(4)]}}
+
+        def joined(rows, _scratch, out):
+            Path(out).write_bytes(b"sound")
+            return [(n * 1.0, n + 1.0) for n in range(len(rows))]
+        beside = Path(montage.create(self.brand, home.name + " (making)", title="Behind the scenes"))    # another film
+        plan = beside.read_bytes()
+        broken = VideoError("Could not read a take.")
+        for more in ({"one_recording": mock.Mock(side_effect=broken)},
+                     {"one_recording": joined, "_overlays": mock.Mock(), "_burn": mock.Mock(side_effect=broken)}):
+            with mock.patch.multiple(make, **more), mock.patch.object(montage, "render", drawn), \
+                    self.assertRaises(AnswerVideoError):
+                make.render(self.brand, BATCH, NAME, say=lambda *_: None)
+            self.assertEqual((home / montage.FILM_FILE).read_bytes(), b"the last good film")
+            self.assertEqual(sorted(p.name for p in home.iterdir()), before)
+            self.assertEqual(sorted(p.name for p in home.parent.iterdir()), [home.name, home.name + " (making)"])
+            self.assertEqual(beside.read_bytes(), plan)
+
     def test_the_words_under_the_video_always_say_it_is_ai(self):
         code, said = self.run_verb("preview", "--batch", BATCH, "--name", NAME)
         self.assertEqual(code, 0, said)
         self.assertIn(make.AI_LINE_PAIR, said)
         self.assertIn("Ava's own freezer notes", said)
         self.assertIn("Nothing was sent", said)
+
+
+class TestHandingOver(AnswerCase):
+    """A made and approved video, by its record alone: what may happen in the folder the posting tools look in."""
+
+    def setUp(self):
+        super().setUp()
+        self.inbox = Path(self.brand.path("Inputs", "finished videos"))
+        self.inbox.mkdir(parents=True)
+        self.brand = brands.update(self.brand.id, {"video": {"inbox_folder": "Inputs/finished videos"}})
+
+    def hand(self, batch=BATCH, name=NAME, film=b"a film", confirm=True, **changes):
+        path = Path(script.path_of(self.brand, batch, name))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(dict(GOOD, **changes)), encoding="utf-8")
+        home = Path(montage.film_dir(self.brand, make.film_for(self.brand, batch, name)))
+        home.mkdir(parents=True, exist_ok=True)
+        (home / montage.FILM_FILE).write_bytes(film)
+        record = {"approved": {name: {"by": "Ava", "sha": "s"}},
+                  "made": {name: {"sha": make._sha(str(home / montage.FILM_FILE)), "yes": "s"}}}
+        with mock.patch.object(make, "_approved", return_value=record):
+            return make.hand_over(self.brand, batch, name, confirm=confirm)
+
+    def there(self):
+        return sorted(p.name for p in self.inbox.iterdir())
+
+    def test_words_that_are_there_already_are_never_replaced(self):
+        words = self.inbox / "january-freezing.txt"
+        words.write_text("My own caption", encoding="utf-8")
+        for confirm in (False, True):
+            with self.assertRaises(AnswerVideoError) as e:
+                self.hand(confirm=confirm)
+            self.assertIn("not the ones that were approved", str(e.exception))
+        self.assertEqual((self.there(), words.read_text(encoding="utf-8")), (["january-freezing.txt"], "My own caption"))
+
+    def test_a_video_without_its_words_is_not_called_done(self):
+        self.assertTrue(self.hand()["copied"])
+        self.assertTrue(self.hand()["already"])
+        (self.inbox / "january-freezing.txt").unlink()
+        self.assertFalse(self.hand(confirm=False)["already"])
+        self.assertTrue(self.hand()["copied"])
+        self.assertEqual(self.there(), ["january-freezing.mp4", "january-freezing.txt"])
+
+    def test_names_that_shorten_or_join_to_the_same_words_stay_apart(self):
+        long = "can-you-freeze-sourdough-bread-for-three-"
+        for batch, name in ((BATCH, long + "months"), (BATCH, long + "weeks"), ("winter", "rye loaf"), ("winter rye", "loaf")):
+            self.assertTrue(self.hand(batch, name, film=name.encode())["copied"])
+        self.assertEqual(len([n for n in self.there() if n.endswith(".mp4")]), 4)
+
+    def test_what_an_earlier_version_handed_over_is_recognised(self):
+        old = self.inbox / "winter-rye-loaf.mp4"
+        old.write_bytes(b"a film")
+        (self.inbox / "winter-rye-loaf.txt").write_text(make.words_under(self.brand, GOOD), encoding="utf-8")
+        self.assertTrue(self.hand("winter", "rye loaf")["already"])
+        with self.assertRaises(AnswerVideoError):
+            self.hand("winter", "rye loaf", film=b"made again")         # the first may have been posted
+        self.assertEqual(self.hand("winter rye", "loaf", film=b"another", title="Another title")["copied"], True)
+        self.assertEqual(old.read_bytes(), b"a film")
 
 
 class TestTimes(unittest.TestCase):
@@ -314,6 +470,9 @@ class TestOneRealVideo(AnswerCase):
         film = home / montage.FILM_FILE
         self.assertEqual(make.probe_shape(str(film))["height"], overlays.CANVAS_H)
         self.assertTrue((home / montage.SHEET_FILE).is_file())
+        self.assertEqual([p.name for p in home.parent.iterdir()], [home.name], "nothing is left of the making of it")
+        plan = deliver.make_plan(self.brand, long_video=home.name, approved_by="Ava")
+        self.assertEqual((len(plan.items) > 0, plan.left_out), (True, []))
         # Once in every line, after a still has become a movement and a movement a still: the captions
         # are there, and the picture's colour is the one that was drawn.
         timeline = json.loads((home / "report.json").read_text(encoding="utf-8"))["timeline"]["lines"]

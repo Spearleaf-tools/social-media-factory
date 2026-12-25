@@ -18,7 +18,7 @@
   var UI = null;
   var prefs = { voice: false, read: false };
   var voiceAvailable = false, voiceState = "missing", voiceCost = "", consented = false;
-  var local = { skip: {}, chat: {} };      // per-field marks the answers file has no place for yet
+  var local = { skip: {} };      // per-field marks the answers file has no place for yet
   var storeKey = "smf-v2-" + location.pathname;
   var typedKey = "smf-v2-typed-" + location.pathname;     // typing not confirmed yet (UX audit #2)
 
@@ -42,9 +42,18 @@
     var opts = data === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) };
     return fetch(base + path, opts).then(function (res) {
       return res.json().catch(function () { return {}; }).then(function (body) {
-        if (!res.ok) { var e = new Error(body.error || "That didn't save. Try again."); e.status = res.status; throw e; }
+        if (!res.ok) { var e = new Error(body.error || "That didn't save. Try again."); e.status = res.status; e.stale = !!body.stale; throw e; }
         return body;
       });
+    });
+  }
+  // Every answer is saved whole, built from what this tab last saw. The stamp says which copy that was: when another tab
+  // changed it since, the server refuses, and `make` builds it again from the latest.
+  function stampOf(key) { return ((S && S.stamps) || {})[key] || ""; }
+  function saveAnswer(key, make, tries) {
+    return api("answer", { key: key, answer: make(), seen: stampOf(key) }).catch(function (e) {
+      if (!e.stale || tries >= 3) { throw e; }
+      return api("session").then(function (s) { S = s; return saveAnswer(key, make, (tries || 0) + 1); });
     });
   }
 
@@ -66,10 +75,12 @@
   }
   function live(list) { return (list || []).filter(function (x) { return x && !x.remove; }); }
 
+  function inChat(field) { return ((S && S.for_chat) || []).indexOf(field.id) >= 0; }
+  function setChat(field, on) { return api("for-chat", { field: field.id, on: on }).then(function (s) { S = s; }); }
   /* One field's state: "ok" confirmed, "check" a draft to look at, "skipped", "chat", or "wait".
      Several core fields share one answer (name, audience, voice); each shows its own part's state. */
   function stateOf(field) {
-    if (local.chat[field.id]) { return "chat"; }
+    if (inChat(field)) { return "chat"; }
     if (field.id === "goal_platforms") { return goalPlatformsState(); }
     var parts = partsOf(field), statuses = [];
     parts.forEach(function (p) { if (p.has) { statuses.push(p.status); } });
@@ -103,16 +114,23 @@
     if (local.skip.goal_platforms || [mk, pl, g].some(function (x) { return x && x.status === "skipped"; })) { return "skipped"; }
     return "wait";
   }
-  // [{has: answered?, status}] for each stored piece the field shows.
+  // Already theirs: confirmed, or read back from their brand. A draft is not, so a part of it that no box shows is never
+  // confirmed along with the rest.
+  function theirs(x) { return !!x && (x.status === "confirmed" || !!x.restored); }
+  function holdsAnswer(field) {
+    return partsOf(field).some(function (p) { return p.has && theirs(p); }) ||
+      (field.kind === "goal_platforms" && (theirs(answer("make")) || theirs(answer("platforms"))));
+  }
+  // [{has: answered?, status, restored}] for each stored piece the field shows.
   function partsOf(field) {
     var out = [];
     function obj(o, names) {
       if (!o || typeof o !== "object") { return; }
       var has = names ? names.some(function (n) { return filled(o[n]); }) : true;
       if (o.status === "skipped" || o.status === "for_chat") { has = true; }
-      out.push({ has: has, status: o.status });
+      out.push({ has: has, status: o.status, restored: o.restored });
     }
-    function list(l) { live(l).forEach(function (x) { out.push({ has: true, status: x.status }); }); }
+    function list(l) { live(l).forEach(function (x) { out.push({ has: true, status: x.status, restored: x.restored }); }); }
     var a = answer(field.key);
     switch (field.kind) {
       case "name": obj(a, ["value"]); break;
@@ -241,17 +259,23 @@
     return s && s.length ? s : null;
   }
   function choosePack(id, how) {
-    var p = id === "none" ? null : packById(id), old = answer("starter_pack") || {};
-    var sp = id === "none" ? { status: "skipped", source: "typed", origin: "person" }
-      : { id: id, version: (P && P.version) || 1, status: how === "picked" ? "confirmed" : "unconfirmed", source: "typed", origin: "person" };
-    if (id === "custom" && old.suggestions) { sp.suggestions = old.suggestions; }
+    var p = id === "none" ? null : packById(id);
+    function chosen() {
+      var old = answer("starter_pack") || {};
+      var sp = id === "none" ? { status: "skipped", source: "typed", origin: "person" }
+        : { id: id, version: (P && P.version) || 1, status: how === "picked" ? "confirmed" : "unconfirmed", source: "typed", origin: "person" };
+      if (id === "custom" && old.suggestions) { sp.suggestions = old.suggestions; }
+      return sp;
+    }
     // Platforms a pack suggests wait, unassigned, until the owner says who posts where (N6). Switching replaces
     // only the ones nobody has acted on; anything confirmed stays.
-    var kept = (answer("platform_candidates") || []).filter(function (c) { return c.status !== "unconfirmed"; });
-    var fresh = p ? (p.suggestions.platforms || []).filter(function (pl) { return !kept.some(function (c) { return c.platform === pl; }); }).map(function (pl) {
-      return { platform: pl, status: "unconfirmed", source: "draft", origin: "starter-pack", generator: generator(p) }; }) : [];
-    return api("answer", { key: "starter_pack", answer: sp })
-      .then(function () { return api("answer", { key: "platform_candidates", answer: kept.concat(fresh) }); })
+    function platforms() {
+      var kept = (answer("platform_candidates") || []).filter(function (c) { return c.status !== "unconfirmed"; });
+      return kept.concat(p ? (p.suggestions.platforms || []).filter(function (pl) { return !kept.some(function (c) { return c.platform === pl; }); }).map(function (pl) {
+        return { platform: pl, status: "unconfirmed", source: "draft", origin: "starter-pack", generator: generator(p) }; }) : []);
+    }
+    return saveAnswer("starter_pack", chosen)
+      .then(function (s) { S = s; return saveAnswer("platform_candidates", platforms); })
       .then(function (s) { S = s; if (UI.packChanged) { UI.packChanged(); } });
   }
   function packLineHTML() {
@@ -307,7 +331,7 @@
         return textInput(fid(field, "i" + i + "-" + p.name), p.label + (rows.length > 1 ? " " + (i + 1) : ""), it[p.name], p.type || "text");
       }).join("") + (it.quoted && it.status === "unconfirmed" ? quoteLine(it) : "") + '<button type="button" class="link small" data-remove>Remove</button></div>';
     }).join("") + "</div>" +
-      (max && rows.length >= max && !hide ? "" : '<button type="button" class="link" data-add>' + esc(collapsed || "Add another") + "</button>");
+      '<button type="button" class="link" data-add' + (max && rows.length >= max && !hide ? " hidden" : "") + ">" + esc(collapsed || "Add another") + "</button>";
   }
   var EXP = { name: "experience", label: "What experience taught you this? (optional)", type: "longtext" };
 
@@ -357,11 +381,14 @@
         return '<label class="check row-check"><input type="checkbox" id="' + fid(field, "none") + '"' + (rung.none_yet ? " checked" : "") + "> None yet</label>" +
           '<div id="' + fid(field, "fields") + '"' + (rung.none_yet ? " hidden" : "") + ">" +
           textInput(fid(field, "name"), "Its name", rung.name) + textInput(fid(field, "line"), "One line on what it is", rung.line) +
-          (field.rung === "free" ? "" : textInput(fid(field, "price"), "Price (optional): an amount, “varies” or “not set yet”", rung.price)) + "</div>";
+          (field.rung === "free" ? "" : textInput(fid(field, "price"), "Price (optional): an amount, “varies” or “not set yet”", rung.price)) +
+          textInput(fid(field, "link"), (field.rung === "free" ? "Link where people get it" : "Link where people buy or book it") + " (optional)", rung.link) +
+          textInput(fid(field, "cta"), "What should people do next? (optional) For example: book a spot on our website", rung.call_to_action) + "</div>";
       case "rules":
         var ru = a || {};
         return choiceRow(fid(field, "industry"), "Your industry", [{ id: "none", label: "None of these" }, { id: "health", label: "Health or wellness" }, { id: "finance", label: "Finance" }, { id: "legal", label: "Legal" }, { id: "other", label: "Something else" }], ru.industry) +
           textInput(fid(field, "never_claim"), "Claims you never make (one per line)", ru.never_claim, "lines") +
+          '<p class="hint">Type the claim itself, the way it would read in a post: \u201ccures eczema\u201d or \u201cguaranteed results\u201d. A post that says it is stopped.</p>' +
           textInput(fid(field, "never_name"), "People or businesses you never name (one per line)", ru.never_name, "lines") +
           textInput(fid(field, "hated_words"), "Words you never use (one per line)", ru.hated_words, "lines") +
           textInput(fid(field, "sign_off"), "Who checks posts before they go out (one per line)", ru.sign_off, "lines");
@@ -577,16 +604,18 @@
     var items = $(fid(field, "items")); if (!items) { return; }
     var rows = items.querySelectorAll(".item"), last = rows[rows.length - 1];
     var lastEmpty = last && Array.prototype.every.call(last.querySelectorAll("input, textarea"), function (e) { return !e.value.trim(); });
-    if (!lastEmpty) { var add = items.nextElementSibling; if (add && add.hasAttribute("data-add")) { add.click(); } rows = items.querySelectorAll(".item"); last = rows[rows.length - 1]; }
+    if (!lastEmpty) { var add = items.nextElementSibling; if (add && add.hidden) { return err(field, "This list is full. Remove one first."); } if (add && add.hasAttribute("data-add")) { add.click(); } rows = items.querySelectorAll(".item"); last = rows[rows.length - 1]; }
     var box = last.querySelector("input, textarea");
     if (box) { box.value = text; box.focus(); }
     if (gen) { last.setAttribute("data-gen", gen); last.setAttribute("data-origin", gen.indexOf("pack:") === 0 ? "starter-pack" : "description"); last.setAttribute("data-text", text); }
   }
   function saveIdea(field, text, gen) {
-    var list = (answer("topic_ideas") || []).slice(), n = list.length + 1;
-    while (byId(list, "idea-" + n)) { n++; }
-    list.push({ id: "idea-" + n, field: field.id, text: text, status: "confirmed", source: "draft", origin: gen.indexOf("pack:") === 0 ? "starter-pack" : "description", generator: gen });
-    return api("answer", { key: "topic_ideas", answer: list }).then(function (s) { S = s; });
+    return saveAnswer("topic_ideas", function () {
+      var list = (answer("topic_ideas") || []).slice(), n = list.length + 1;
+      while (byId(list, "idea-" + n)) { n++; }
+      list.push({ id: "idea-" + n, field: field.id, text: text, status: "confirmed", source: "draft", origin: gen.indexOf("pack:") === 0 ? "starter-pack" : "description", generator: gen });
+      return list;
+    }).then(function (s) { S = s; });
   }
   // A readable palette made here, with no internet: light background, dark text, an accent that stands out.
   function hsl(h, s, l) {
@@ -611,12 +640,12 @@
     return { background: "#FAF7F2", text: "#1C1917", accent: "#B45309" };
   }
   function identityRow(field, x) {
-    var k = x.kind, label = { person: "The person", company: "The company", other: "Something else" }[k];
-    return '<div class="item identity" data-kind="' + esc(k) + '"><div class="f sub">' + esc(label) + "</div>" +
-      textInput(fid(field, k + "-name"), k === "person" ? "Name, spelled exactly" : "Name, spelled exactly", x.name) +
-      '<p class="spelled" id="' + esc(fid(field, k + "-spelled")) + '">' + esc(spell(x.name)) + "</p>" +
-      (k === "person" ? textInput(fid(field, k + "-role"), "Role (optional)", x.role) + textInput(fid(field, k + "-video"), "Line under their name in videos (optional)", x.video_line) : "") +
-      textInput(fid(field, k + "-handle"), "Handle (optional)", x.handle) + "</div>";
+    var k = x.kind, at = x.id || k, label = { person: "The person", company: "The company", other: "Something else" }[k];
+    return '<div class="item identity" data-kind="' + esc(k) + '" data-key="' + esc(at) + '"><div class="f sub">' + esc(label) + "</div>" +
+      textInput(fid(field, at + "-name"), k === "person" ? "Name, spelled exactly" : "Name, spelled exactly", x.name) +
+      '<p class="spelled" id="' + esc(fid(field, at + "-spelled")) + '">' + esc(spell(x.name)) + "</p>" +
+      (k === "person" ? textInput(fid(field, at + "-role"), "Role (optional)", x.role) + textInput(fid(field, at + "-video"), "Line under their name in videos (optional)", x.video_line) : "") +
+      textInput(fid(field, at + "-handle"), "Handle (optional)", x.handle) + "</div>";
   }
   function spell(t) { t = String(t || "").trim(); return t ? "Spelled: " + t.toUpperCase().split(/\s+/).map(function (w) { return w.split("").join("-"); }).join("  ") : ""; }
 
@@ -810,7 +839,7 @@
     var nm = box.querySelector("#" + fid(field, "value"));
     if (field.kind === "name" && nm) { nm.oninput = function () { $(fid(field, "spelled")).textContent = spell(nm.value); }; }
     box.querySelectorAll(".identity input[id$='-name']").forEach(function (el) {
-      el.oninput = function () { var k = el.closest(".identity").getAttribute("data-kind"); $(fid(field, k + "-spelled")).textContent = spell(el.value); };
+      el.oninput = function () { el.closest(".identity").querySelector(".spelled").textContent = spell(el.value); };
     });
     var none = $(fid(field, "none"));
     if (none) { none.onchange = function () { $(fid(field, "fields")).hidden = none.checked; }; }
@@ -894,9 +923,9 @@
   function redrawIdentities(field, box) {
     var picked = Array.prototype.map.call(box.querySelectorAll("#" + fid(field, "kinds") + " [aria-pressed=true]"), function (b) { return b.getAttribute("data-val"); });
     var people = $(fid(field, "people")), have = {};
-    people.querySelectorAll(".identity").forEach(function (row) { have[row.getAttribute("data-kind")] = row; });
+    people.querySelectorAll(".identity").forEach(function (row) { var k = row.getAttribute("data-kind"); (have[k] = have[k] || []).push(row); });
     picked.forEach(function (k) { if (!have[k]) { people.insertAdjacentHTML("beforeend", identityRow(field, { kind: k })); } });
-    Object.keys(have).forEach(function (k) { if (picked.indexOf(k) < 0) { people.removeChild(have[k]); } });
+    Object.keys(have).forEach(function (k) { if (picked.indexOf(k) < 0) { have[k].forEach(function (row) { people.removeChild(row); }); } });
     wire(field);
   }
   function lum(hex) {
@@ -976,6 +1005,7 @@
     if (old.source === "draft" || old.source === "draft-edited") { return String(newText || "") === String(oldText || "") ? "draft" : "draft-edited"; }
     return old.source === "typed" ? "typed" : old.source;
   }
+  var MARKS_KEPT = ["status", "source", "origin", "refs", "generator", "parts", "prompted_by", "excerpt", "derived_from", "tapped", "spelled", "own_words"];
   var SOURCE_MARKS = ["refs", "generator", "parts", "prompted_by", "excerpt"];
   function stamp(o, old, status, text, oldText) {
     o.status = status;
@@ -989,6 +1019,8 @@
     }
     return o;
   }
+  // A part they had an answer in and emptied is sent empty, so the brand loses it too. A part left out is left as it was.
+  function hadPart(old, name) { return !!old && old[name] !== undefined; }
   // Every part of an item counts when telling an unchanged item from an edited one (not only its first part).
   function itemText(it, parts) { return parts.map(function (p) { return (it && it[p.name]) || ""; }).join("\u241f"); }
   // An edited quote of the owner's own writing is now the owner's own typing: never shown as a quote again, but
@@ -1014,6 +1046,7 @@
       if (!id) { var n = 1; while (used[prefix + "-" + n]) { n++; } id = prefix + "-" + n; used[id] = true; }
       var old = byId(oldList, id);
       it.id = id;
+      parts.forEach(function (p) { if (it[p.name] === undefined && hadPart(old, p.name)) { it[p.name] = row.querySelector("[id$='-" + p.name + "']") || !theirs(old) ? "" : old[p.name]; } });
       stamp(it, old, status, itemText(it, parts), old ? itemText(old, parts) : "");
       // A myth or mistake the owner kept from a pack (after "Yes, I've seen this") keeps where it came from (N3).
       var gen = row.getAttribute("data-gen");
@@ -1096,15 +1129,22 @@
         var old = field.path ? root[field.path] : a, text = "", otherKeys = {};
         field.parts.forEach(function (p) {
           var v2;
-          if (p.type === "choice") { v2 = pressed(fid(field, p.name))[0]; }
+          if (p.type === "choice") { v2 = pressed(fid(field, p.name))[0]; if (v2 === undefined && !p.key && (!old || theirs(old))) { return; } }      // can't be untapped, so none tapped was never a no
           else if (p.type === "multi") { v2 = pressed(fid(field, p.name)); }
           else if (p.type === "lines") { v2 = lines(val(fid(field, p.name))); }
           else if (p.type === "number") { var t = val(fid(field, p.name)).trim(); v2 = t === "" ? undefined : Number(t); }
           else { v2 = val(fid(field, p.name)).trim(); }
           if (p.key) { otherKeys[p.key] = otherKeys[p.key] || {}; otherKeys[p.key][p.name] = v2; return; }
-          if (v2 === undefined || v2 === "" || (Array.isArray(v2) && !v2.length)) { delete target[p.name]; } else { target[p.name] = v2; text += JSON.stringify(v2); }
+          if (v2 === undefined || v2 === "" || (Array.isArray(v2) && !v2.length)) { if (hadPart(old, p.name)) { target[p.name] = v2 === undefined ? null : v2; } else { delete target[p.name]; } } else { target[p.name] = v2; text += JSON.stringify(v2); }
         });
-        var oldText = ""; field.parts.forEach(function (p) { if (!p.key && old && old[p.name] !== undefined) { oldText += JSON.stringify(old[p.name]); } });
+        if (old && !theirs(old)) {
+          var asked = MARKS_KEPT.slice();
+          F.core.concat(F.extra || [], F.deep).forEach(function (f) {
+            if (f === field || (f.key === field.key && !f.path && !field.path)) { asked = asked.concat((f.parts || []).map(function (p) { return p.name; }), f.list || [], f.kind === "name" ? ["value"] : []); }
+          });
+          Object.keys(target).forEach(function (k) { if (asked.indexOf(k) < 0) { delete target[k]; } });
+        }
+        var oldText = ""; field.parts.forEach(function (p) { if (!p.key && old && filled(old[p.name])) { oldText += JSON.stringify(old[p.name]); } });
         stamp(target, old, C, text, oldText);
         if (C === "confirmed") { carryProposal(field, target, proposalText(field, target)); }   // the owner chose the new words
         if (field.key === "name" && C === "confirmed") {
@@ -1137,8 +1177,8 @@
         var p = a || {}, cb = clone(p.core_belief) || {}, v4 = val(fid(field, "core")).trim();
         if (C === "skipped") { cb = { status: "skipped", source: "typed" }; p.contrarian = []; }
         else {
-          if (v4) { cb.value = v4; } else { delete cb.value; }
-          var e4 = val(fid(field, "core-exp")).trim(); if (e4) { cb.experience = e4; } else { delete cb.experience; }
+          if (v4 || hadPart(cb, "value")) { cb.value = v4; }
+          var e4 = val(fid(field, "core-exp")).trim(); if (e4 || hadPart(cb, "experience")) { cb.experience = e4; }
           cb.status = C;
           var was = p.core_belief || {};
           var unchanged = (cb.value || "") === (was.value || "") && (cb.experience || "") === (was.experience || "");
@@ -1169,8 +1209,8 @@
       case "story": {
         var pp = a || {}, st = clone(pp.story) || {};
         var ca = val(fid(field, "catalyst")).trim(), ct = val(fid(field, "core_truth")).trim();
-        if (ca) { st.catalyst = ca; } else { delete st.catalyst; }
-        if (ct) { st.core_truth = ct; } else { delete st.core_truth; }
+        if (ca || hadPart(st, "catalyst")) { st.catalyst = ca; }
+        if (ct || hadPart(st, "core_truth")) { st.core_truth = ct; }
         st.proof = mergeList(st.proof, C === "skipped" ? [] : readItems(field, fid(field, "items"), [{ name: "value" }], "sp", C, st.proof));
         stamp(st, pp.story, C, ca + ct, (pp.story || {}).catalyst + (pp.story || {}).core_truth);
         pp.story = st; put("positioning", pp); break;
@@ -1192,10 +1232,11 @@
           else {
             var nm = val(fid(field, "name")).trim(), ln = val(fid(field, "line")).trim();
             if (!nm) { throw new Error("Give it a name, or tick None yet."); }
-            r2.name = nm; if (ln) { r2.line = ln; }
+            r2.name = nm; if (ln || hadPart(old2, "line")) { r2.line = ln; }
             var priceBox = $(fid(field, "price")), pr = priceBox ? priceBox.value.trim() : "";
-            ["link", "price", "keyword", "keyword_ready", "call_to_action"].forEach(function (k) { if (old2 && old2[k] !== undefined && !(k === "price" && priceBox)) { r2[k] = old2[k]; } });
-            if (pr) { r2.price = pr; }
+            ["price", "keyword", "keyword_ready"].forEach(function (k) { if (theirs(old2) && old2[k] !== undefined && !(k === "price" && priceBox)) { r2[k] = old2[k]; } });
+            if (pr || (priceBox && hadPart(old2, "price"))) { r2.price = pr; }
+            [["link", "link"], ["call_to_action", "cta"]].forEach(function (x) { var w = val(fid(field, x[1])).trim(); if (w || hadPart(old2, x[0])) { r2[x[0]] = w; } });
           }
         }
         stamp(r2, old2, C, (r2.name || "") + (r2.line || ""), old2 ? (old2.name || "") + (old2.line || "") : "");
@@ -1205,7 +1246,7 @@
         var ru = clone(a) || {};
         var ind = pressed(fid(field, "industry"))[0];
         if (ind) { ru.industry = ind; }
-        ["never_claim", "never_name", "hated_words", "sign_off"].forEach(function (k) { var l = lines(val(fid(field, k))); if (l.length) { ru[k] = l; } else { delete ru[k]; } });
+        ["never_claim", "never_name", "hated_words", "sign_off"].forEach(function (k) { var l = lines(val(fid(field, k))); if (l.length || hadPart(ru, k)) { ru[k] = l; } });
         stamp(ru, a, C, JSON.stringify(ru), JSON.stringify(a || {}));
         if (C === "confirmed") { ru.tapped = true; }
         put("rules", ru); break;
@@ -1221,7 +1262,8 @@
         // Fonts are optional and saved on their own (N5): no preference leaves them out.
         var fh = val(fid(field, "font-heading")), fb = val(fid(field, "font-body"));
         if (C === "confirmed" && (fh || fb || answer("fonts"))) {
-          var fo = { status: "confirmed", source: "typed", origin: "person" }; if (fh) { fo.heading = fh; } if (fb) { fo.body = fb; }
+          var fo = { status: "confirmed", source: "typed", origin: "person" }, oldF = answer("fonts");
+          if (fh || hadPart(oldF, "heading")) { fo.heading = fh; } if (fb || hadPart(oldF, "body")) { fo.body = fb; }
           var fp = pack() && pack().font_pair;
           if (fp && fh === fp.heading && fb === fp.body) { fo.source = "draft"; fo.origin = pack().custom ? "description" : "starter-pack"; fo.generator = generator(pack()); }
           put("fonts", fo);
@@ -1236,20 +1278,20 @@
           });
           var here = {}; fm.speakers.forEach(function (x) { here[x.id] = true; });
           live((a || {}).speakers).forEach(function (x) { if (!here[x.id] && !document.getElementById(fid(field, "mode-" + x.id))) { fm.speakers.push(dict(x, { status: "for_chat" })); } });
-          var wh = val(fid(field, "where")).trim(); if (wh) { fm.where = wh; }
+          var wh = val(fid(field, "where")).trim(); if (wh || hadPart(a, "where")) { fm.where = wh; }
           if (!fm.speakers.length && !wh) { throw new Error("Tap how each person appears, or say where you'd film, or Skip."); }
         }
         put("filming", fm); break;
       }
       case "goal_platforms": {
         var g = pressed(fid(field, "goal"))[0];
-        var by = {};
+        var by = {}, had = (answer("platforms") || {}).by_speaker;
         document.querySelectorAll("[id^='" + fid(field, "plat-") + "'].choices").forEach(function (grp) {
-          var sid = grp.id.replace(fid(field, "plat-"), ""), v5 = pressed(grp.id); if (v5.length) { by[sid] = v5; }
+          var sid = grp.id.replace(fid(field, "plat-"), ""), v5 = pressed(grp.id); if (v5.length || hadPart(had, sid)) { by[sid] = v5; }
         });
         var other = val(fid(field, "plat-other")).trim(), mk = pressed(fid(field, "make"));
         if (C === "skipped") { put("goal", { status: "skipped", source: "typed", origin: "person" }); break; }
-        var plat = { by_speaker: by, status: C, source: "typed", origin: "person" }; if (other) { plat.other = other; }
+        var plat = { by_speaker: by, status: C, source: "typed", origin: "person" }; if (other || hadPart(answer("platforms"), "other")) { plat.other = other; }
         var make = { value: mk, status: C, source: "typed", origin: "person" };
         // Each part counts on its own (N6): only what was answered here is saved; an empty part is left as it was.
         var oldPl = answer("platforms") || {}, oldMk = answer("make") || {};
@@ -1277,11 +1319,16 @@
         var oldL = Array.isArray(a) ? a : [];
         if (C === "skipped") { put("identities", []); break; }
         rows.forEach(function (row) {
-          var k = row.getAttribute("data-kind"), nm2 = val(fid(field, k + "-name")).trim();
-          if (!nm2) { return; }
-          var old3 = oldL.filter(function (x) { return x.kind === k; })[0];
+          var k = row.getAttribute("data-kind"), at = row.getAttribute("data-key") || k, nm2 = val(fid(field, at + "-name")).trim();
+          if (list.some(function (x) { return x.id === at; })) { return; }      // saved twice by an earlier version
+          // Tapped and not named: said, never left out without a word.
+          if (!nm2) { throw new Error("Type a name for \u201c" + { person: "Me, a person", company: "The company", other: "Something else" }[k] + "\u201d, or tap that choice again to leave it out."); }
+          var old3 = oldL.filter(function (x) { return (x.id || x.kind) === at; })[0];
           var it = { kind: k, id: (old3 && old3.id) || k, name: nm2, spelled: spell(nm2).replace("Spelled: ", "") };
-          [["role", "-role"], ["handle", "-handle"], ["video_line", "-video"]].forEach(function (pr) { var v6 = val(fid(field, k + pr[1])).trim(); if (v6) { it[pr[0]] = v6; } });
+          [["role", "-role"], ["handle", "-handle"], ["video_line", "-video"]].forEach(function (pr) {
+            var box6 = $(fid(field, at + pr[1])), v6 = box6 ? box6.value.trim() : theirs(old3) ? old3[pr[0]] : "";      // no box for it: theirs stays as it was
+            if (v6 || (box6 && hadPart(old3, pr[0]))) { it[pr[0]] = v6; }
+          });
           stamp(it, old3, "confirmed", nm2, old3 && old3.name); it.tapped = true;
           list.push(it);
         });
@@ -1348,6 +1395,7 @@
         var id = (oldS && oldS.id) || "story-" + field.story_kind;
         var rest = (d.stories || []).filter(function (x) { return x.id !== id; });
         if (tx || C === "skipped") { rest.push(stamp({ id: id, kind: field.story_kind, text: tx || undefined }, oldS, tx ? C : "skipped", tx, oldS && oldS.text)); }
+        else if (oldS) { rest.push({ id: id, kind: field.story_kind, remove: true, status: "confirmed" }); }
         d.stories = rest; put("deep", d); break;
       }
     }
@@ -1437,6 +1485,9 @@
   }
   function setYes(b, on) { if (b) { b.setAttribute("aria-pressed", String(!!on)); b.textContent = on ? "Yes, my words \u2713" : "Yes, these are my words"; } }
   function restoreNow(field, snap) {
+    // A speaker's boxes are on the page only once that speaker is chosen, so the choice goes back before what was typed.
+    var who = fid(field, "kinds");
+    if ($(who) && (snap.pressed || {})[who]) { setPressed($(who), snap.pressed[who]); redrawIdentities(field, document); }
     Object.keys(snap.lists || {}).forEach(function (id) {
       var l = $(id), s = snap.lists[id]; if (!l || !s || !Array.isArray(s.rows)) { return; }
       var removed = String(s.removed || "").split(" ").filter(Boolean), keepIds = {};
@@ -1471,7 +1522,10 @@
       });
     });
     Object.keys(snap.inputs || {}).forEach(function (id) {
-      var el = $(id); if (!el) { return; }
+      var el = $(id), kind = !el && id.match(/^f-identities-(person|company|other)(-[a-z]+)$/);
+      // Typing kept by an earlier version is filed by kind, not by person.
+      if (kind) { var row = document.querySelector('.identity[data-kind="' + kind[1] + '"]'); el = row && $("f-identities-" + row.getAttribute("data-key") + kind[2]); }
+      if (!el) { return; }
       if (el.type === "checkbox") { el.checked = !!snap.inputs[id]; el.dispatchEvent(new Event("change")); } else { el.value = String(snap.inputs[id]); el.dispatchEvent(new Event("input")); }
     });
     Object.keys(snap.pressed || {}).forEach(function (id) { setPressed($(id), snap.pressed[id]); });
@@ -1494,7 +1548,7 @@
     var rev = (typingRev[field.id] = (typingRev[field.id] || 0) + 1), seen = editVer[field.id] || 0;
     var sent = snap ? clone(snap) : null;
     var run = typingQueue.then(function () {
-      return api("typing", { field: field.id, snap: sent, rev: rev }).then(function (r) {
+      return api("typing", { field: field.id, snap: sent, rev: rev, seen: stampOf(field.key) }).then(function (r) {
         if (r && r.stale) { return; }
         if (typingRev[field.id] === rev) { delete failedTyping[field.id]; }      // the newest copy is kept
         if (sent) { checkedTyping[field.id] = sent; } else { delete checkedTyping[field.id]; }
@@ -1570,9 +1624,27 @@
     var chain = Promise.resolve();
     jobs.forEach(function (j) {
       if (ownWords && j.answer && typeof j.answer === "object") { j.answer.own_words = true; }
-      chain = chain.then(function () { return api("answer", { key: j.key, answer: j.answer }); }).then(function (s) { S = s; });
+      j.seen = stampOf(j.key);              // the copy it was built from, not one that arrives while these are being sent
+      chain = chain.then(function () { return api("answer", { key: j.key, answer: j.answer, seen: j.seen }); }).then(function (s) { S = s; });
     });
     return chain;
+  }
+  // Another tab changed what this one was about to save over. When what this question shows is the same, it is saved again
+  // on top of the latest. When this very answer was changed, the saved one is shown and nothing is written over it.
+  function afterOtherTab(field, status, ownWords, tries) {
+    var showed = body(field), here = capture(field) || { inputs: {}, lists: {} };
+    return api("session").then(function (s) {
+      S = s;
+      if (S.state === "complete") { UI.finished(); poll(); return false; }
+      if (body(field) === showed && tries < 3) { return saveNow(field, status, ownWords, tries + 1); }
+      var mine = Object.keys(here.inputs).map(function (k) { return here.inputs[k]; });
+      Object.keys(here.lists).forEach(function (l) { here.lists[l].rows.forEach(function (r) { Object.keys(r.inputs).forEach(function (k) { mine.push(r.inputs[k]); }); }); });
+      mine = mine.filter(function (v) { return typeof v === "string" && v.trim() && showed.indexOf(esc(v)) < 0; });
+      clearTyped(field); UI.saved(field);
+      err(field, "You changed this answer in another tab, so nothing was saved from this one. The saved answer is shown now." +
+        (mine.length ? " What you typed here: " + mine.join(" / ") : ""));
+      return false;
+    }).catch(function (e) { err(field, e.message); return false; });
   }
   // Saves run one after another: each builds its whole answer from what the server last said, so two quick
   // saves on questions sharing an answer (the audience, the name) never overwrite each other.
@@ -1582,7 +1654,7 @@
     queue = run.catch(function () {});
     return run;
   }
-  function saveNow(field, status, ownWords) {
+  function saveNow(field, status, ownWords, tries) {
     err(field, "");
     var jobs;
     try { jobs = collect(field, status); } catch (e) { err(field, e.message); return Promise.resolve(false); }
@@ -1595,13 +1667,13 @@
     }
     field._sibOk = false;
     if (status === "skipped") { local.skip[field.id] = true; } else { delete local.skip[field.id]; }
-    delete local.chat[field.id]; saveLocal();
+    saveLocal();
     // Every wait shows something moving (design review, Oct 16: "I clicked something, and then I get something visual").
     var btn = document.querySelector('[data-field="' + field.id + '"] [data-act=' + (status === "skipped" ? "skip" : "confirm") + "]");
     if (btn) { btn.classList.add("busy"); btn.disabled = true; }
     var done = function () { if (btn) { btn.classList.remove("busy"); btn.disabled = false; } };
     var uc = status === "confirmed" ? usedCand[field.id] : null;
-    return send(field, jobs, ownWords).then(function () {
+    return send(field, jobs, ownWords).then(function () { if (inChat(field)) { return setChat(field, false); } }).then(function () {
       if (uc && uc.cid) { delete usedCand[field.id]; return api("candidate", { key: uc.key, part: uc.part, cid: uc.cid }).then(function (s) { S = s; }, function () {}); }
     }).then(function () {
       done();
@@ -1616,6 +1688,7 @@
       return true;
     }).catch(function (e) {
       done();
+      if (e.stale) { return afterOtherTab(field, status, ownWords, tries || 0); }
       if (e.status === 409 && /own words/.test(e.message)) {
         err(field, e.message);
         var box = $(fid(field, "error"));
@@ -1632,9 +1705,13 @@
       return save(field, "confirmed").then(function (ok) { if (ok && UI.flow) { UI.next(field); } return ok; });
     }
     if (what === "later") { stopRecording(true); if (field._dirty) { keep(field); } return UI.next(field); }
+    // Skipping past an answer they already gave (or one the brand has) only moves on: it never takes the answer away.
+    if (what === "skip" && holdsAnswer(field)) { stopRecording(true); if (field._dirty) { keep(field); } return UI.next(field); }
     if (what === "skip") { stopRecording(true); return save(field, "skipped").then(function (ok) { if (ok) { UI.next(field); } }); }
-    if (what === "chat") { local.chat[field.id] = true; delete local.skip[field.id]; saveLocal(); UI.saved(field); return; }
-    if (what === "unchat") { delete local.chat[field.id]; saveLocal(); UI.saved(field); return; }
+    if (what === "chat" || what === "unchat") {
+      if (field._dirty) { keep(field); }
+      return setChat(field, what === "chat").then(function () { delete local.skip[field.id]; saveLocal(); UI.saved(field); }, function (e) { err(field, e.message); });
+    }
     if (what === "example") {
       var ex = $(fid(field, "example")), on = ex.hidden; ex.hidden = !on; btn.setAttribute("aria-expanded", String(on));
       btn.textContent = on ? "Hide the example" : "What goes here? Show an example"; return;
@@ -1653,7 +1730,7 @@
   // Nothing typed, ticked or tapped in a written answer (an answer already confirmed may still be cleared).
   var WRITTEN = ["object", "name", "items", "pairs", "beliefs", "story", "foragainst"];
   function blank(field) {
-    if (WRITTEN.indexOf(field.kind) < 0 || stateOf(field) === "ok") { return false; }
+    if (WRITTEN.indexOf(field.kind) < 0 || stateOf(field) === "ok" || holdsAnswer(field)) { return false; }
     var box = document.querySelector('[data-field="' + field.id + '"] .body');
     if (!box) { return false; }
     var typedSomething = Array.prototype.some.call(box.querySelectorAll("input[type=text], input[type=number], textarea"), function (el) { return el.value.trim() !== ""; });
@@ -1664,12 +1741,10 @@
 
   // ------------------------------------------------------------------ "What you stand for": skip the strategy part
   function parkStrategy(on) {
-    var p = clone(answer("positioning")) || {};
-    p.parked = !!on;
     var stand = F.core.filter(function (f) { return f.group === "stand"; });
     stand.forEach(function (f) { if (on) { local.skip[f.id] = true; } else { delete local.skip[f.id]; } });
     saveLocal();
-    return api("answer", { key: "positioning", answer: p }).then(function (s) { S = s; stand.forEach(function (f) { redrawKeeping(f); }); });
+    return saveAnswer("positioning", function () { return dict(answer("positioning"), { parked: !!on }); }).then(function (s) { S = s; stand.forEach(function (f) { redrawKeeping(f); }); });
   }
 
   // ------------------------------------------------------------------ talking
@@ -2086,20 +2161,24 @@
   // The last screen, once the assistant has built and checked the brand: the result, the summary, and the person's last tap
   // (the assistant's second wait in the chat needs it). A failed build shows what to do instead, never the success buttons.
   // One finished thing first (look over a post that really waits, or write one); planning is second and quieter.
-  function sayHTML(words) {
-    return words ? '<p class="candidate" id="close-ask">' + esc(words) + '</p><div class="row"><button type="button" id="close-copy">Copy</button></div>' : "";
+  function sayHTML(words, main) {
+    return words ? '<p class="candidate" id="close-ask">' + esc(words) + '</p><div class="row"><button type="button"' + (main ? ' class="main"' : "") + ' id="close-copy">Copy</button></div>' : "";
   }
   function closingHTML() {
     var r = S && S.result, say = (r && r.say) || {};
+    if (S && S.handoff === "backstop" && !noneYet()) { return sayHTML(S.build, true); }
     if (!(S && S.handoff === "finished" && r)) { return ""; }
     if (!r.ok) { return '<p class="small">Go back to the chat to sort it out. Your answers are safe.</p>'; }
     if (S.closing === "first-post") { return '<p class="lead">Go back to the chat: your AI assistant is ready to write your first post with you.</p>' + sayHTML(say.first); }
     if (S.closing === "plan") { return '<p class="lead">Go back to the chat and paste this:</p>' + sayHTML(say.month); }
-    if (S.closing === "done") { return '<p class="lead">All done. You can close this page.</p>'; }
-    return (r.has_summary ? '<p><a href="summary" target="_blank" rel="noopener">See your brand summary</a></p>' : "") +
+    var open = r.open ? '<a class="button" href="/?client=' + encodeURIComponent(r.brand) + '#home">Open ' + esc(r.open) + "</a>" : "";
+    if (S.closing === "done") { return '<p class="lead">All done. You can close this page.</p>' + (open ? '<div class="row">' + open + "</div>" : ""); }
+    return (r.has_sample ? '<figure class="sampled"><img src="sample" alt="A sample picture in your look"><figcaption class="small">A sample layout in your look. ' +
+      "Its words are only there to fill it. Your first real post is next.</figcaption></figure>" : "") +
+      (r.has_summary ? '<p><a href="summary" target="_blank" rel="noopener">See your brand summary</a></p>' : "") +
       '<div class="row">' + (r.look_over ? '<a class="main" id="close-look" href="/b/' + esc(r.brand) + '/" target="_blank" rel="noopener">' + esc(r.look_over) + "</a>"
         : '<button type="button" class="main" id="close-first">Write my first post</button>') +
-      '<button type="button" id="close-plan">Plan my next 30 days</button>' +
+      open + '<button type="button" id="close-plan">Plan my next 30 days</button>' +
       '<button type="button" id="close-done">I\u2019m done</button></div><p class="error" id="close-error" role="alert" hidden></p>';
   }
   function wireClosing(redraw) {
@@ -2120,7 +2199,7 @@
   function noneYet() { return !!(S && S.nothing_confirmed && !(S.handoff === "finished" && S.result)); }
   function doneTitle() {
     if (S && S.handoff === "finished" && S.result) { return S.result.ok ? "Your brand is set up" : "Your brand isn\u2019t ready yet"; }
-    return noneYet() ? "You haven\u2019t confirmed any answers yet" : "Your answers are with your AI assistant";
+    return noneYet() ? "You haven\u2019t confirmed any answers yet" : S && S.handoff === "backstop" ? "One step left: your AI builds your brand" : "Your answers are with your AI assistant";
   }
   function handoffText() {
     var h = S && S.handoff;
@@ -2131,7 +2210,7 @@
     }
     if (h === "building") { return "Your AI assistant is building your brand from your answers. This takes a minute or two."; }
     if (h === "trouble") { return "This is taking longer than it should. Go back to the chat; your answers are safe."; }
-    if (h === "backstop") { return "Your answers are saved. Go back to the chat and say “I'm done with the page”."; }
+    if (h === "backstop") { return "Your answers are saved, and nothing is built until you do this: paste this sentence into the chat with your AI, the one that has your Social Media Factory folder open."; }
     return "Go back to the chat; your AI assistant picks your answers up from here.";
   }
 
@@ -2146,9 +2225,9 @@
     return Object.keys(a).some(function (k) { var v = a[k]; return drafted(v) || (Array.isArray(v) && v.some(drafted)); });
   }
   function firstScreenHTML() {
-    var b = answer("business_start") || {};
-    return '<div class="first"><p class="kicker">Social Media Factory</p><h1>Let\'s set up your brand</h1>' +
-      '<p class="lead">' + (inventory() && (inventory().sources || []).length ? "" : "You\u2019re starting from scratch: that\u2019s fine. ") +
+    var b = answer("business_start") || {}, back = b.status === "confirmed" && !(S && S.reopened);       // they have been past this screen
+    return '<div class="first"><p class="kicker">Social Media Factory</p>' + (back ? "<h1>Carry on with your brand</h1>" : '<h1>Let\'s set up your brand</h1>') +
+      '<p class="lead">' + (back ? "Your answers so far are kept. " : inventory() && (inventory().sources || []).length ? "" : "You\u2019re starting from scratch: that\u2019s fine. ") +
         'Five short steps. Five answers get you started; you can skip the rest. Your answers stay on this computer.</p>' +
       '<div class="startbox">' +
         '<label class="f" for="start-what">What\'s your business?</label><input type="text" id="start-what" placeholder="For example: auto repair" value="' + esc(b.what || "") + '">' +
@@ -2156,7 +2235,7 @@
         '<label class="f" for="start-web">Your website, if you have one</label><input type="text" id="start-web" placeholder="example.com" value="' + esc(b.website || "") + '" spellcheck="false">' +
       "</div>" +
       (viaChat() ? "" : '<p class="small">Without the chat you\'ll get suggestions for your type of business only. If you give your website, it\'s read in the chat when you finish; clear the box if you\'d rather not.</p>') +
-      '<div class="row"><button type="button" class="main big" id="start">Start</button></div>' +
+      '<div class="row"><button type="button" class="main big" id="start">' + (back ? "Carry on" : "Start") + '</button></div>' +
       settingsHTML() + "</div>";
   }
   function settingsHTML() {
@@ -2170,12 +2249,18 @@
   }
   // Saves the first screen as the owner's own answer. False when there is nothing on it.
   function saveStart() {
-    var what = val("start-what").trim(), where = val("start-where").trim(), web = val("start-web").trim(), old = answer("business_start") || {};
-    if (!what && !where && !web && !old.what) { return Promise.resolve(false); }
-    var bs = { status: "confirmed", source: old.source === "draft" && (old.what || "") === what && (old.where || "") === where && (old.website || "") === web ? "draft" : (old.source ? "draft-edited" : "typed"),
-               origin: old.origin || "person" };
-    if (what) { bs.what = what; } if (where) { bs.where = where; } if (web) { bs.website = web; }
-    return api("answer", { key: "business_start", answer: bs }).then(function (s) { S = s; return true; });
+    var boxes = [["what", "start-what"], ["where", "start-where"], ["website", "start-web"]];
+    if (!boxes.some(function (x) { return val(x[1]).trim(); }) && !(answer("business_start") || {}).what) { return Promise.resolve(false); }
+    return saveAnswer("business_start", function () {
+      var old = answer("business_start") || {}, bs = {}, same = true;
+      boxes.forEach(function (x) {
+        var el = $(x[1]), v = el.value.trim(), was = old[x[0]] || "";
+        if (v === String(el.defaultValue || "").trim()) { v = was; }      // a box they never touched: another tab may have filled it since
+        if (v !== was) { same = false; }
+        if (v || (x[0] !== "what" && hadPart(old, x[0]))) { bs[x[0]] = v; }
+      });
+      return dict(bs, { status: "confirmed", source: old.source === "draft" && same ? "draft" : (old.source ? "draft-edited" : "typed"), origin: old.origin || "person" });
+    }).then(function (s) { S = s; return true; });
   }
   function wireFirstScreen(onStart) {
     wireSettings();
@@ -2188,7 +2273,7 @@
         if (sp && sp.id && (sp.status === "confirmed" || sp.id === "custom")) { return; }      // the owner's or the assistant's choice stands
         var m = matchPack(what);
         return m ? choosePack(m.id, "matched") : null;
-      }).then(go).catch(function (e) { $("start").disabled = false; $("start").textContent = "Start"; alert(e.message); });
+      }).then(go).catch(function (e) { $("start").disabled = false; $("start").textContent = "Try again"; alert(e.message); });
     };
   }
 

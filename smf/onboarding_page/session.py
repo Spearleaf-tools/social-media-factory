@@ -16,6 +16,9 @@ The life of a session, as `onboard-page --status` reports it:
     finished      the agent handed the page its result
     stopped       the person can no longer reach the page: it was closed, or Mission Control is not open
 
+One setup is on the page at a time, and the session file says which. The others keep their answers files, and
+`setups` lists every one that is not a brand yet. A setup is known by its mark, the time in its answers file's name.
+
 The page is shown inside Mission Control (smf/board_all), which passes /setup/<code>/ through to the page
 server. So the address the person has is Mission Control's, and "is it open" is asked at that address.
 The other two layouts are not in Mission Control and keep the page server's own address.
@@ -23,6 +26,7 @@ The other two layouts are not in Mission Control and keep the page server's own 
 from __future__ import annotations
 
 import difflib
+import hashlib
 import http.client
 import json
 import os
@@ -30,6 +34,7 @@ import re
 import secrets
 import tempfile
 import time
+import unicodedata
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
@@ -179,6 +184,18 @@ def _schema():
         return json.load(f)
 
 
+# How many of each the page asks for. A row they removed stays in the file, marked, and doesn't count.
+MOST = {"for": (2, "things you want to be known for"), "against": (2, "things you're against"), "contrarian": (3, "other beliefs"),
+        "differentiation": (4, "things others do"), "non_negotiables": (5, "things every piece must show")}
+
+
+def _too_many(key, answer):
+    if key != "positioning" or not isinstance(answer, dict):
+        return []
+    return ["this question takes up to %d %s. Remove one first." % MOST[part] for part in MOST if isinstance(answer.get(part), list)
+            and len([x for x in answer[part] if not (isinstance(x, dict) and x.get("remove"))]) > MOST[part][0]]
+
+
 def validate_intake(data):
     """Problems with an answers file, in plain words. An empty list means it is sound."""
     out = []
@@ -191,7 +208,7 @@ def validate_intake(data):
                 out.append("answers.%s is not one of the onboarding answers" % key)
             else:
                 out += _never_drafted_problems(key, data["answers"][key])
-                out += _generated_problems(key, data["answers"][key])
+                out += _generated_problems(key, data["answers"][key]) + _too_many(key, data["answers"][key])
         out += inventory_problems(data["answers"])
     return out
 
@@ -238,9 +255,10 @@ def _generated_problems(key, answer):
     return out
 
 
-def quote_problems(v):
+def quote_problems(v, new=True):
     """Why a drafted belief, others/us row or non-negotiable isn't an acceptable quote of the owner's own writing
-    (rev 13, M6). An empty list: it's a quote, labelled, from their own document or website, said by them."""
+    (rev 13, M6). An empty list: it's a quote, labelled, from their own document or website, said by them.
+    `new=False`: one already on file, which an earlier version compared by its English letters only."""
     out = []
     if v.get("quoted") is not True:
         out.append("it isn't marked as a quote")
@@ -266,7 +284,7 @@ def quote_problems(v):
             out.append("it doesn't say which of its words are quoted")
         else:
             for part in quoted:
-                if not close_extract(v[part], v["excerpt"]):
+                if not close_extract(v[part], v["excerpt"], _quoted_words if new else lambda t: _plain(t).split()) and (new or _plain(v[part])):
                     out.append("its words aren't in the passage it says it came from")
                     break
     return out
@@ -280,12 +298,18 @@ def _unquoted_parts(v):
             and p not in (quoted if isinstance(quoted, list) else [])]
 
 
-def close_extract(text, excerpt):
+def _quoted_words(text):
+    """The words of any alphabet, accents and all. Writing without spaces is compared sign by sign."""
+    one = "[%s]" % brands.UNSPACED
+    return re.findall(r"%s|(?:(?!%s)[\w&])+" % (one, one), unicodedata.normalize("NFC", text or "").lower())
+
+
+def close_extract(text, excerpt, words_of=_quoted_words):
     """True when `text` is the owner's own words from `excerpt`: the same words in the same order, as one
     unbroken stretch of the passage. Only capitals and punctuation may differ, so no word can be added."""
-    words, source = _plain(text).split(), _plain(excerpt).split()
+    words, source = words_of(text), words_of(excerpt)
     if not words:
-        return True
+        return False
     n = len(words)
     return any(source[i:i + n] == words for i in range(len(source) - n + 1))
 
@@ -297,7 +321,7 @@ def _never_drafted_problems(key, answer):
         out = []
         for v in (answer.get("items") if isinstance(answer, dict) else None) or []:
             if isinstance(v, dict) and v.get("source") in ("draft", "draft-edited") and not v.get("remove"):
-                why = quote_problems(v)
+                why = quote_problems(v, new=False)
                 if why:
                     out.append("answers.%s only takes your own answers, or a quote from your own writing: %s"
                                % (key, "; ".join(why)))
@@ -311,7 +335,7 @@ def _never_drafted_problems(key, answer):
         items = value if isinstance(value, list) else [value]
         for v in items:
             if isinstance(v, dict) and v.get("source") in ("draft", "draft-edited") and not v.get("remove"):
-                why = quote_problems(v)
+                why = quote_problems(v, new=False)
                 if why:
                     out.append("answers.positioning.%s only takes your own words (%s), or a quote from your own "
                                "writing: %s" % (part, NEVER_DRAFTED_WORDS[part], "; ".join(why)))
@@ -390,6 +414,11 @@ def inventory_problems(answers, needs_refs=False):
     return out
 
 
+def answer_stamp(answer):
+    """A short mark of one stored answer, so a tab can say which version of it it is building on. "" for none."""
+    return "" if answer is None else hashlib.sha256(json.dumps(answer, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+
+
 def validate_answer(key, answer):
     """Problems with one answer, checked against the same schema as the whole file."""
     if key not in ANSWER_KEYS:
@@ -397,7 +426,7 @@ def validate_answer(key, answer):
     out = []
     sub = _schema()["properties"]["answers"]["properties"][key]
     brands._validate(answer, sub, "answers." + key, out)
-    return out + _never_drafted_problems(key, answer) + _generated_problems(key, answer)
+    return out + _never_drafted_problems(key, answer) + _generated_problems(key, answer) + _too_many(key, answer)
 
 
 QUESTIONS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "questions.json")
@@ -610,15 +639,162 @@ def nothing_confirmed(intake):
         and not has_confirmed((a.get("influences") or {}).get("items"))
 
 
+# ----------------------------------------------------------------------------- every setup that is not a brand yet
+INTAKE_NAME = re.compile(r"onboarding-intake-(\d{8}-\d{6}(?:-\d+)?)\.json")
+FOLDER_NAME = re.compile(r"onboarding-material(?:-\d+)?")
+
+
+def setup_mark(path):
+    found = INTAKE_NAME.fullmatch(os.path.basename(path or ""))
+    return found.group(1) if found else ""
+
+
+def _unbuilt(built=False):
+    """[(path, answers)] of every setup no brand was built from (`built`: those too), newest first. One damaged file hides
+    no other."""
+    out = []
+    for name in sorted(os.listdir(tmp_dir()) if os.path.isdir(tmp_dir()) else [], reverse=True):
+        if not setup_mark(name):
+            continue
+        path = os.path.join(tmp_dir(), name)
+        try:
+            intake = load_intake({"intake": path})
+        except SessionError:
+            continue
+        if not isinstance(intake, dict) or not isinstance(intake.get("answers"), dict) or (not built and (
+                intake.get("built") or (not intake.get("brand") and (intake.get("kept_as") or intake.get("material_moved_to"))))):
+            continue
+        out.append((path, intake))
+    return out
+
+
+def folder_name(intake):
+    """The folder this setup's material is in. One from before each had its own used the plain name."""
+    name = intake.get("material_folder")
+    return name if isinstance(name, str) and FOLDER_NAME.fullmatch(name) else MATERIAL_TMP
+
+
+def free_folder(new=False):
+    """A material folder no unfinished setup uses, for the next new brand. The chat makes it, and it may have been filled,
+    before the setup is there. `new`: one that is not there yet, so nobody else's files are in it."""
+    taken, n = {folder_name(i) for _path, i in _unbuilt() if not i.get("brand")}, 1
+    while True:
+        name = MATERIAL_TMP + ("-%d" % n if n > 1 else "")
+        if name not in taken and not (new and os.path.exists(os.path.join(tmp_dir(), name))):
+            return name
+        n += 1
+
+
+def is_blank(intake):
+    """A new brand's setup with nothing in it yet: nothing answered, typed, skipped or dropped in its folder."""
+    folder = os.path.join(tmp_dir(), folder_name(intake))
+    return not (intake.get("brand") or intake.get("answers") or intake.get("typing") or intake.get("skipped")
+                or (os.path.isdir(folder) and any(not n.startswith(".") for n in os.listdir(folder))))
+
+
+def confirmed_name(intake):
+    name = (intake.get("answers") or {}).get("name")
+    return str(name.get("value") or "").strip() if isinstance(name, dict) and name.get("status") == "confirmed" else ""
+
+
+def setup_name(intake):
+    """What to call a setup: the brand's name, else what they said the business is, else ""."""
+    if intake.get("brand"):
+        try:
+            return brands.load(intake["brand"], allow_invalid=True).name
+        except brands.BrandError:
+            return intake["brand"]
+    start = (intake.get("answers") or {}).get("business_start")
+    start = start if isinstance(start, dict) else {}
+    return confirmed_name(intake) or ", ".join(str(start[k]).strip() for k in ("what", "where") if start.get(k))
+
+
+def is_for(intake, brand):
+    """Could these answers be this brand's? A name they confirmed has to be the brand's; without one nobody can tell."""
+    said = intake.get("brand") or intake.get("kept_as")
+    if said:
+        return said == brand.id
+    same = lambda name: " ".join(name.split()).casefold()
+    return not confirmed_name(intake) or same(confirmed_name(intake)) == same(brand.name)
+
+
+def setups():
+    """[{"mark", "name", "brand", "state", "saved"}], newest first: every setup somebody began that is not a brand yet.
+    state: "answering", "ready" (finished; the AI builds it next) or "building" (the AI has it now). One that changes a
+    brand is listed once something in it was changed."""
+    try:
+        session = load_session() or {}
+    except SessionError:
+        session = {}
+    out = []
+    for path, intake in _unbuilt():
+        if not intake.get("touched") if intake.get("brand") else is_blank(intake):
+            continue
+        state = "ready" if intake.get("state") == "complete" else "answering"
+        if state == "ready" and session.get("intake") == path and session.get("picked_up") and not session.get("finished") \
+                and time.time() - session["picked_up"] < BUILD_TIMEOUT:
+            state = "building"
+        out.append({"mark": setup_mark(path), "name": setup_name(intake), "brand": intake.get("brand"), "state": state,
+                    "saved": datetime.fromtimestamp(os.path.getmtime(path), timezone.utc).isoformat(timespec="seconds")})
+    return out
+
+
+def pending_setup(brand):
+    """(path, answers) of the newest setup that changes this brand and was never built into it, or None. One from before the
+    brand's answers were last kept is old news."""
+    try:
+        kept = datetime.fromisoformat(read_json(brand_answers_path(brand))["kept_at"]).timestamp()
+    except (OSError, ValueError, KeyError, TypeError):
+        kept = 0
+    for path, intake in _unbuilt():
+        # An earlier version didn't write down whether anything was changed, so one of its setups counts.
+        if intake.get("brand") == brand.id and not intake.get("kept_as") and os.path.getmtime(path) >= kept \
+                and (intake.get("touched") or "opened_baseline" not in intake):
+            return path, intake
+    return None
+
+
+def find_setup(mark, built=False):
+    """(path, answers) of one unfinished setup. The mark is only compared, never made into a path."""
+    for path, intake in _unbuilt(built):
+        if setup_mark(path) == mark:
+            return path, intake
+    raise SessionError("That setup is not here any more, or its brand is already built.")
+
+
+def setup_of(brand):
+    """The page's finished answers this brand was built from: the setup on the page, or else the one with the brand's name.
+    The person may have opened another setup while this one was being built, and those answers are never this brand's."""
+    session = load_session()
+    if session is None:
+        raise SessionError("No onboarding page has been started here.")
+    intake = load_intake(session)
+    if intake.get("state") == "complete" and is_for(intake, brand):
+        return session["intake"], intake
+    found = [(p, i) for p, i in _unbuilt() if i.get("state") == "complete" and is_for(i, brand) and (i.get("brand") or confirmed_name(i))]
+    found = found or [(p, i) for p, i in _unbuilt(built=True) if i.get("kept_as") == brand.id][:1]      # a second try at keeping them
+    if len(found) == 1:
+        return found[0]
+    raise SessionError("The answers on the page are not %s's, so nothing was kept. See factory.py onboard-page --setups. If "
+                       "the brand was given another name in the chat, name its answers file with --answers-file." % brand.name)
+
+
 # ----------------------------------------------------------------------------- starting
-def new_session(port, intake, brand=None, layout=None):
+def new_session(port, intake, brand=None, layout=None, path=None, from_app=False):
     """Write a fresh answers file and session file, replacing any earlier session (an earlier page
-    server notices its code is gone and stops itself). `layout` picks a v2 design (LAYOUTS)."""
+    server notices its code is gone and stops itself). `layout` picks a v2 design (LAYOUTS). `path` carries on in
+    that setup's own answers file. `from_app`: the person opened it themselves, so no AI is waiting for it."""
     if layout is not None and layout not in LAYOUTS:
         raise SessionError("There's no page design called %s. Choose one-page or steps." % layout)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    intake_path = os.path.join(tmp_dir(), "onboarding-intake-%s.json" % stamp)
-    write_json(intake_path, intake)
+    intake_path = path
+    if not path:
+        if not brand:                               # its own folder, never one another new brand's files are in
+            intake["material_folder"] = free_folder(new=from_app)
+        stamp, n = datetime.now().strftime("%Y%m%d-%H%M%S"), 1
+        while not intake_path or os.path.exists(intake_path):       # two in one second never share a file
+            intake_path = os.path.join(tmp_dir(), "onboarding-intake-%s%s.json" % (stamp, "-%d" % n if n > 1 else ""))
+            n += 1
+        write_json(intake_path, intake)
     code = secrets.token_urlsafe(18)
     where = "%d/setup" % door.PORT if layout == APP_LAYOUT else "%d" % port
     session = {"version": 1, "code": code, "port": port,
@@ -627,6 +803,8 @@ def new_session(port, intake, brand=None, layout=None):
                "picked_up": None, "result": None, "finished": None, "stop": False}
     if layout:
         session["layout"] = layout
+    if from_app:
+        session["from_app"] = True
     save_session(session)
     return session
 
@@ -637,8 +815,8 @@ def unfinished_session():
     if session is None:
         raise SessionError("There's no earlier onboarding page here to resume.")
     if session.get("brand"):
-        raise SessionError("That page was for an existing brand, so open it with factory.py onboard-page --brand %s; what "
-                           "was confirmed on the stopped page is still in its answers file." % session["brand"])
+        raise SessionError("That page was for an existing brand, so open it with factory.py onboard-page --brand %s. It "
+                           "carries on with what was confirmed on the stopped page." % session["brand"])
     intake = load_intake(session)
     if intake.get("state") == "complete":
         raise SessionError("Those answers are already complete, so there's nothing to resume.")
@@ -693,14 +871,17 @@ def wait(limit=WAIT_LIMIT, poll=0.5, clock=time.monotonic, sleep=time.sleep):
     """Block until the person does the next thing. Before the result: ("complete", session) when they
     finish, or ("still answering", session) on the time limit. After the result: ("first-post" or
     "done", session) on their last tap, or ("still looking", session). Also ("stopped", session) or
-    ("no page", None).
+    ("no page", None), or ("another setup", session) when the person opened a different one meanwhile.
     On "complete" the session records that an agent has picked the answers up, which is what tells
     the page to show "Finishing your brand..." instead of the go-back-to-the-chat backstop."""
-    end = clock() + limit
+    end, waiting_for = clock() + limit, None
     while True:
         session = load_session()
         if session is None:
             return "no page", None
+        if waiting_for not in (None, session.get("intake")):
+            return "another setup", session
+        waiting_for = session.get("intake")
         intake = load_intake(session)
         if session.get("finished"):
             # The result is on the page; now wait for their last tap (write my first post / I'm done).
@@ -744,6 +925,21 @@ def set_result(result):
     # Only the words the page shows are checked: the paths are locked to the brand's folder by the server.
     if secrets_check.any_secret({k: result.get(k) for k in ("message", "brand", "steps")}):
         raise SessionError("The result holds something that looks like a key, so it was not handed to the page.")
+    if result.get("brand"):                         # a good result or a bad one: only ever this setup's own brand's
+        try:
+            brand = brands.load(result["brand"], allow_invalid=True)
+        except brands.BrandError:
+            brand = None
+        owner = intake.get("brand") or intake.get("kept_as")
+        if brand and not owner and not confirmed_name(intake):
+            raise SessionError("This setup has no confirmed name, so nobody can tell that it is %s's. Run factory.py onboard-page "
+                               "--keep-answers %s first, then hand the result over again." % (brand.name, brand.id))
+        if (owner and owner != result["brand"]) or (brand and not is_for(intake, brand)):
+            raise SessionError("The page shows another setup now (%s), so %s's result was not put there. The brand itself is "
+                               "in Mission Control." % (setup_name(intake) or "no name yet", brand.name if brand else result["brand"]))
+    if result["ok"] and result.get("brand"):
+        intake["built"] = True                      # it is a brand now, so it is no longer an unfinished setup
+        write_json(session["intake"], intake)
     keep = ("version", "ok", "brand", "demo_image", "summary", "steps", "message")
     session["result"] = {k: result[k] for k in keep if k in result}
     session["finished"] = time.time()
@@ -771,7 +967,6 @@ def brand_answers_path(brand):
 
 def brand_fingerprint(brand):
     """What the brand's settings look like now, so answers saved earlier know if it changed since."""
-    import hashlib
     try:
         with open(brand.path("brand-master.json"), "rb") as f:
             return hashlib.sha256(f.read()).hexdigest()[:16]
@@ -779,10 +974,12 @@ def brand_fingerprint(brand):
         return ""
 
 
-def material_dir(brand=None):
-    """Where the owner drops their material: the brand's own Inputs/Material, or .factory/tmp for a new brand.
+def material_dir(brand=None, intake=None):
+    """Where the owner drops their material: the brand's own Inputs/Material, or .factory/tmp for a new brand: that
+    setup's own folder, or, before there is a setup, one no other setup uses.
     Both are git-ignored, so nothing the owner brings goes to GitHub."""
-    path = brand.path("Inputs", "Material") if brand is not None else os.path.join(tmp_dir(), MATERIAL_TMP)
+    path = brand.path("Inputs", "Material") if brand is not None else \
+        os.path.join(tmp_dir(), folder_name(intake) if intake is not None else free_folder())
     os.makedirs(path, exist_ok=True)
     return path
 
@@ -793,9 +990,16 @@ def keep_answers(brand, intake, save=None):
     `save(intake)` writes the session's own answers file, so which files are this brand's, and whether they've all
     moved, survives a failed move and a retry. Returns (answers path, files moved)."""
     import shutil
-    if intake.get("brand") and intake["brand"] != brand.id:
-        raise SessionError("These answers belong to %s, not %s, so they weren't kept." % (intake["brand"], brand.id))
-    src = os.path.join(tmp_dir(), MATERIAL_TMP)
+    for theirs in (intake.get(k) for k in ("brand", "kept_as", "material_moved_to")):      # one setup is one brand's, for good
+        if theirs and theirs != brand.id:
+            raise SessionError("These answers belong to %s, not %s, so they weren't kept." % (theirs, brand.id))
+    if "opened_fingerprint" not in intake and not (intake.get("kept_as") or intake.get("material_moved_to")) \
+            and os.path.exists(brand_answers_path(brand)):          # a few answers from the chat, not all the brand's
+        raise SessionError("%s has kept answers already, and these don't start from them, so nothing was replaced. Run "
+                           "factory.py onboard-page --brand-answers again with this answers file and --brand %s, then keep them."
+                           % (brand.name, brand.id))
+    apply_dont_use(intake, brand)                   # never kept over a newer "don't use"
+    src = os.path.join(tmp_dir(), folder_name(intake))
     owns = not intake.get("brand") and not intake.get("material_moved_to")     # a new brand's first build
     if owns and intake.get("material_files") is None:
         intake["material_files"] = sorted(os.listdir(src)) if os.path.isdir(src) else []
@@ -831,7 +1035,8 @@ def keep_answers(brand, intake, save=None):
     kept["brand_baseline"] = answers_from_brand(brand)
     kept["brand_tracked"] = tracked_from_brand(brand)
     kept["kept_at"] = now_iso()
-    for k in ("new_keys", "brand_changed", "opened_fingerprint", "brand_samples_file"):
+    for k in ("new_keys", "brand_changed", "opened_fingerprint", "opened_baseline", "opened_answers", "brand_samples_file", "samples_removed", "touched", "for_chat",
+              "built", "material_folder"):
         kept.pop(k, None)
     path = brand_answers_path(brand)
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -839,8 +1044,9 @@ def keep_answers(brand, intake, save=None):
     inv = (kept.get("answers") or {}).get("inventory")
     if isinstance(inv, dict):
         write_json(brand.path("_state", "inventory.json"), inv)
-    if save and intake.get("kept_as") != brand.id:
+    if save:
         intake["kept_as"] = brand.id                # a retried build of this session knows its brand (proof once)
+        intake["built"] = True
         save(intake)
     return path, moved
 
@@ -975,10 +1181,7 @@ def typing_problems(fid, snap):
     shape = _typing_shape(fid, snap)
     if shape:
         return shape
-    # Page code, never ordinary writing: a real tag ("<b>", "</p>", "<!--") is refused; "price <$50" or "under <5 kids"
-    # or "a <b and c" isn't (Gemini review, Oct 22).
-    if re.search(r"<\s*(/\s*)?[a-zA-Z][a-zA-Z0-9-]*(\s[^<>]*)?\s*/?\s*>|<!--", raw):
-        return "That didn't arrive in the shape the onboarding page sends."
+    # "Hi <first name>," is ordinary writing. The page puts every kept word back as plain text, so nothing in it can run.
     if secrets_check.any_secret(_without_box_prefixes(fid, snap)):
         return secrets_check.MESSAGE
     return ""
@@ -986,7 +1189,6 @@ def typing_problems(fid, snap):
 
 def candidate_id(value):
     """A stable id for one alternative, from its content: the same words read twice are one alternative."""
-    import hashlib
     return "c-" + hashlib.sha1(json.dumps(_norm(value), sort_keys=True).encode("utf-8")).hexdigest()[:10]
 
 
@@ -1149,14 +1351,17 @@ def merge_inventory(old, new):
     return out
 
 
-def reopen_intake(brand, draft=None):
+def reopen_intake(brand, draft=None, pending=None):
     """The answers file for `--brand <id>`: the brand's kept answers (confirmed stay confirmed, waiting stay
     waiting), then anything new from `draft`. New reading never replaces what's there: where the owner already
     has an answer (confirmed, typed or a waiting draft), the new one is kept beside it as a candidate. If the
-    brand changed since the answers were kept (an edit in the chat), the page says so."""
+    brand changed since the answers were kept (an edit in the chat), the page says so. `pending`: the answers of a
+    setup of this brand that was never built (`pending_setup`), to carry on from instead."""
     path = brand_answers_path(brand)
-    intake = None
-    if os.path.exists(path):
+    intake = json.loads(json.dumps(pending)) if pending else None
+    if pending:
+        apply_dont_use(intake, brand)               # first, so nothing from such a file is offered beside an answer
+    if intake is None and os.path.exists(path):
         try:
             intake = _drop_unknown_suggestions(read_json(path))
         except (OSError, ValueError):
@@ -1166,6 +1371,7 @@ def reopen_intake(brand, draft=None):
         if not isinstance(intake, dict) or (intake.get("brand") and intake["brand"] != brand.id):
             raise SessionError("This brand's saved answers (%s) belong to another brand, so the page didn't open. "
                                "Nothing was changed." % os.path.relpath(path, ROOT))
+    if intake is not None:
         problems = validate_intake(dict(intake, state="in_progress"))
         if problems:
             raise SessionError("This brand's saved answers (%s) aren't in the shape the page writes (%s), so the page "
@@ -1175,7 +1381,12 @@ def reopen_intake(brand, draft=None):
         intake = blank_intake(brand.id)
         intake["answers"] = from_brand
     else:
-        if intake.get("brand_fingerprint") and intake["brand_fingerprint"] != brand_fingerprint(brand):
+        if pending and brand_changed_since(intake, brand):
+            changed = reconcile_with_brand(intake, brand, unbuilt=True)
+            intake["brand_changed"] = bool(changed)
+            for key in changed:                     # asked about again, so whatever they say now is new
+                (intake.get("opened_answers") or {}).pop(key.split(".")[0], None)
+        elif not pending and intake.get("brand_fingerprint") and intake["brand_fingerprint"] != brand_fingerprint(brand):
             intake["brand_changed"] = bool(reconcile_with_brand(intake, brand))
         for key, value in from_brand.items():            # anything the kept answers don't have, from the brand
             if key not in intake.setdefault("answers", {}):
@@ -1194,14 +1405,17 @@ def reopen_intake(brand, draft=None):
                     if old.get(k) is not None:
                         x[k] = json.loads(json.dumps(old[k]))
             samples.append(x)
-        samples += waiting
+        samples = _samples_together(kept_vs, intake.get("brand_samples_file"), samples) if pending else samples + waiting
         if samples:
             intake["answers"]["voice_samples"] = samples
         else:
             intake["answers"].pop("voice_samples", None)     # deleted in the chat: never brought back
-        for k in ("brand_fingerprint", "kept_at", "completed", "finished_via", "closing"):
+        for k in ("brand_fingerprint", "kept_at", "completed", "completed_at", "finished_via", "closing"):
             intake.pop(k, None)
     intake["opened_fingerprint"] = brand_fingerprint(brand)
+    intake["opened_baseline"] = {"answers": from_brand, "tracked": tracked_from_brand(brand)}
+    if not pending:                                 # what was confirmed before this page: built already, so never sent again
+        intake["opened_answers"] = json.loads(json.dumps(intake["answers"]))
     try:                                            # the brand's own samples, word for word, to add new ones after
         with open(brand.path("Brand", "voice-samples.md"), "r", encoding="utf-8-sig") as f:
             intake["brand_samples_file"] = f.read()
@@ -1264,6 +1478,62 @@ def reopen_intake(brand, draft=None):
     return intake
 
 
+def onto_kept(brand, chat):
+    """The answers just given in the chat, on top of everything the brand has kept: nothing it has is dropped because the
+    chat asked only a question or two."""
+    intake = reopen_intake(brand)
+    answers, cands = intake["answers"], intake["candidates"]
+
+    def put(holder, key, new, cands, where):
+        old = holder.get(key)
+        if isinstance(new, list) and isinstance(old, list):
+            old, by = list(old), "text" if key == "voice_samples" else "rung" if key == "ladder" else "id"
+            words = lambda o: _norm({k: v for k, v in o.items() if k != "id"})          # noqa: E731
+            for x in new:
+                if any(isinstance(o, dict) and words(o) == words(x) and o.get("status") == "confirmed" for o in old):
+                    continue                        # said before
+                at = next((i for i, o in enumerate(old) if isinstance(o, dict) and x.get(by) and o.get(by) == x[by]), None)
+                if at is None:
+                    old.append(x)
+                elif key in ("identities", "ladder"):
+                    was, same = old[at], str(x.get("name") or old[at].get("name") or "").strip().casefold()
+                    if key == "identities" and x.get("kind", was.get("kind")) == was.get("kind") == "company":
+                        same = str(was.get("name") or "").strip().casefold()        # a company under a new name is still the same one
+                    if not (was.get("none_yet") or x.get("none_yet")) and same == str(was.get("name") or "").strip().casefold() \
+                            and (was.get("status") == "confirmed" or was.get("restored")):
+                        x = dict({k: v for k, v in was.items() if k not in SETTLED_KEYS}, **x)
+                    elif _waiting(was) and not was.get("restored"):     # a suggestion for this place: beside it, never inside it
+                        add_candidate_split(cands, where, [was], {}) if where in _shared_fields() else add_candidate(cands, where, was)
+                    old[at] = x
+                elif x.get("remove") or _norm(x) == _norm(old[at]):
+                    old[at] = dict({k: v for k, v in old[at].items() if k not in SETTLED_KEYS}, **x)
+                else:                               # another one that was given the same id
+                    ids = {o.get("id") for o in old}
+                    old.append(dict(x, id=next("%s-%d" % (x["id"], n) for n in range(2, 1000) if "%s-%d" % (x["id"], n) not in ids)))
+            new = old
+        elif isinstance(new, dict) and isinstance(old, dict) and new.get("status") == "confirmed":
+            if old.get("status") == "confirmed" or old.get("restored"):
+                new = dict({k: v for k, v in old.items() if k not in SETTLED_KEYS}, **new)
+            elif _waiting(old):                     # a draft nobody said yes to is not confirmed along with the new words
+                add_candidate_split(cands, where, old, {where: new}) if where in _shared_fields() else add_candidate(cands, where, old)
+        holder[key] = new
+    for key, value in (chat.get("answers") or {}).items():
+        if key == "inventory":
+            answers[key] = merge_inventory(answers.get(key), value)
+        elif key == "provenance":
+            answers[key] = dict(answers.get(key) or {}, **value)
+        elif key in GROUP_KEYS and isinstance(value, dict):
+            for part, v in value.items():
+                box = cands.setdefault(key, {})
+                put(answers.setdefault(key, {}), part, v, box, part)
+                if not box:
+                    del cands[key]
+        else:
+            put(answers, key, value, cands, key)
+    intake["state"] = chat.get("state") or "in_progress"
+    return intake
+
+
 # ----------------------------------------------------------------------------- the brand, back as answers (#43)
 def _restored(d):
     """A setting read back from the brand: the owner said it before, but it's shown to check again
@@ -1274,11 +1544,11 @@ def _restored(d):
 
 
 def _text(v):
-    return v.strip() if isinstance(v, str) and v.strip() and "TODO" not in v else ""
+    return v.strip() if brands.answered(v) else ""
 
 
 def _strings(v):
-    return [x.strip() for x in v if isinstance(x, str) and x.strip() and "TODO" not in x] if isinstance(v, list) else []
+    return [x.strip() for x in v if brands.answered(x)] if isinstance(v, list) else []
 
 
 def _brand_items(v, names):
@@ -1319,6 +1589,25 @@ def brand_influences(v):
     return out
 
 
+def sample_parts(text):
+    """[(start, end, words)] of every sample in a voice samples file: the ones under "## Sample 1" headings, and anything
+    somebody wrote there without them, split at lines of dashes. What the template itself says is not a sample."""
+    numbered = [(m.start(), m.end(), m.group(1).strip()) for m in
+                re.finditer(r"^## Sample \d+[^\n]*\n\n(.*?)(?=^## Sample \d+[^\n]*\n\n|\Z)", text, re.M | re.S)]
+    with open(os.path.join(brands.TEMPLATE_DIR, "Brand", "voice-samples.md"), "r", encoding="utf-8") as f:
+        template = {line.strip() for line in f if line.strip()}
+    head = text[:numbered[0][0]] if numbered else text
+    title = re.match(r"\s*# [^\n]*(?:\n|\Z)", head)
+    at, out = title.end() if title else 0, []
+    for i, block in enumerate(re.split(r"^(---[ \t]*(?:\n|\Z))", head[at:], flags=re.M)):
+        start, at = at, at + len(block)
+        words = "".join(x for x in block.splitlines(keepends=True) if x.strip() not in template).strip()
+        if i % 2 == 0 and words and not (numbered and i == 0):      # with numbered samples, what comes first introduces them
+            begin = start + max(0, block.find(words))
+            out.append((begin, begin + len(words) if words in block else at, words))
+    return out + [x for x in numbered if x[2]]
+
+
 def brand_samples(brand):
     """The brand's voice samples, word for word, from Brand/voice-samples.md."""
     path = brand.path("Brand", "voice-samples.md")
@@ -1327,13 +1616,17 @@ def brand_samples(brand):
             text = f.read()
     except OSError:
         return []
-    out = []
-    for i, m in enumerate(re.finditer(r"^## Sample \d+[^\n]*\n\n(.*?)(?=^## Sample \d+[^\n]*\n\n|\Z)", text, re.M | re.S), 1):
-        body = m.group(1).strip()
-        if body and not secrets_check.any_secret(body):
-            out.append({"id": "vs-%d" % i, "text": body, "verbatim": True, "status": "confirmed",
-                        "source": "pasted", "origin": "brand", "restored": True})
-    return out
+    return [{"id": "vs-%d" % i, "text": words, "verbatim": True, "status": "confirmed", "source": "pasted", "origin": "brand",
+             "restored": True} for i, (_s, _e, words) in enumerate(sample_parts(text), 1) if not secrets_check.any_secret(words)]
+
+
+def _samples_together(mine, opened_file, now):
+    """An unbuilt setup's samples and the brand's: theirs as they left them, without what the chat took out of the brand's
+    file since the page opened, and with what it added there."""
+    was = {_norm(words) for _s, _e, words in sample_parts(opened_file or "")}
+    current, theirs = {_norm(x["text"]) for x in now}, {_norm(x.get("text")) for x in mine}
+    return [x for x in mine if not x.get("restored") or _norm(x.get("text")) in current] + \
+        [x for x in now if _norm(x["text"]) not in theirs and _norm(x["text"]) not in was]
 
 
 def answers_from_brand(brand):
@@ -1482,7 +1775,7 @@ def answers_from_brand(brand):
 
 
 SETTLED_KEYS = ("status", "source", "origin", "restored", "tapped", "spelled", "own_words", "generator", "refs",
-                "quoted", "said_by", "excerpt", "verbatim")
+                "quoted", "said_by", "excerpt", "verbatim", "changed_in_chat")
 
 
 def _norm(v):
@@ -1514,13 +1807,21 @@ def _changed_item(x):
     return x
 
 
-def _reconcile_value(answers, key, base, now, cands, where):
+def _reconcile_value(answers, key, base, now, cands, where, unbuilt=False):
     """One answer (or one part of a group): the brand's current value wins where it changed since; a waiting
     answer there is kept beside it as an alternative. Lists go item by item (by id), so an unchanged item keeps
-    its confirmation."""
+    its confirmation. `unbuilt`: the answers never reached the brand, so one they confirmed is kept beside it too."""
     if _norm(base) == _norm(now):
         return False
     have = answers.get(key)
+    if unbuilt and have is not None and _norm(have) == _norm(now):
+        return False                                        # both say the same already
+
+    def theirs(x, was):
+        if isinstance(x, dict) and x.get("restored") and _norm(x) == _norm(was):
+            return False                                    # only what the brand said before
+        return _waiting(x) or (unbuilt and isinstance(x, dict) and not x.get("remove") and x.get("status") == "confirmed"
+                               and _norm(x) != _norm(was))
     if isinstance(base, list) or isinstance(now, list):
         old = {x.get("id"): x for x in (base or []) if isinstance(x, dict)}
         new = {x.get("id"): x for x in (now or []) if isinstance(x, dict)}
@@ -1530,10 +1831,10 @@ def _reconcile_value(answers, key, base, now, cands, where):
             i = x.get("id")
             if i in old or i in new:
                 done.add(i)
-                if _norm(old.get(i)) == _norm(new.get(i)):
+                if _norm(old.get(i)) == _norm(new.get(i)) or (unbuilt and _norm(x) == _norm(new.get(i))):
                     out.append(x)                           # unchanged in the brand: keeps its own state
                     continue
-                if _waiting(x):
+                if theirs(x, old.get(i)):
                     add_candidate_split(cands, where, [x], {}) if where in _shared_fields() else add_candidate(cands, where, x)
                 if i in new:
                     out.append(_changed_item(new[i]))       # changed in the chat: the brand's value, to check
@@ -1544,7 +1845,7 @@ def _reconcile_value(answers, key, base, now, cands, where):
                 out.append(_changed_item(x))                # added in the chat
         answers[key] = out
         return True
-    if _waiting(have):
+    if theirs(have, base):
         add_candidate_split(cands, where, have, {where: now}) if where in _shared_fields() else add_candidate(cands, where, have)
     if now is None:
         answers.pop(key, None)
@@ -1553,38 +1854,58 @@ def _reconcile_value(answers, key, base, now, cands, where):
     return True
 
 
-def reconcile_with_brand(intake, brand):
+def reconcile_with_brand(intake, brand, unbuilt=False):
     """The brand changed in the chat since its answers were kept (#43, gap 10). Only what changed is touched,
     part by part and item by item: the brand's current value wins there, shown "Changed in the chat since.
     Please check."; a waiting answer is kept beside it as an alternative; everything unchanged keeps its state.
     A goal or deeper answer changed in the chat drops the stale confirmed one, so it can't be sent back.
-    Returns the places that changed."""
-    base = intake.get("brand_baseline") or {}
+    Returns the places that changed. `unbuilt`: a setup that never reached the brand. It is measured from what the brand
+    said when its page opened, and what they confirmed there and the chat changed too is asked again, never dropped."""
+    opened = intake.get("opened_baseline") if unbuilt else None
+    if opened is None and not (unbuilt and intake.get("brand_changed")):    # an earlier version's page: what was kept before it
+        opened = {"answers": intake.get("brand_baseline"), "tracked": intake.get("brand_tracked")}
+    base = (opened or {}).get("answers") or {}
     now = answers_from_brand(brand)
     answers = intake.setdefault("answers", {})
     cands = intake.setdefault("candidates", {})
     changed = []
+
+    def ask_again(where, key):
+        """Theirs, confirmed on the page but not in the brand: it waits for their yes instead of going."""
+        have = where.get(key)
+        if not (unbuilt and isinstance(have, dict) and have.get("status") == "confirmed"):
+            return False
+        have["status"] = "unconfirmed"
+        return True
     for key in sorted(set(base) | set(now)):
         if key in ("voice_samples", "starter_pack"):
+            continue
+        # The page shows nothing beside these two, so theirs stays in the box, to say yes to again.
+        if key in ("make", "platforms") and _norm(base.get(key)) != _norm(now.get(key)) and _norm(answers.get(key)) not in (
+                _norm(base.get(key)), _norm(now.get(key))) and ask_again(answers, key):
+            changed.append(key)
             continue
         if key in GROUP_KEYS:
             group = answers.setdefault(key, {})
             b, n = base.get(key) or {}, now.get(key) or {}
             for part in sorted(set(b) | set(n)):
-                if _reconcile_value(group, part, b.get(part), n.get(part), cands.setdefault(key, {}), part):
+                if _reconcile_value(group, part, b.get(part), n.get(part), cands.setdefault(key, {}), part, unbuilt):
                     changed.append("%s.%s" % (key, part))
             if not cands.get(key):
                 cands.pop(key, None)
             continue
-        if _reconcile_value(answers, key, base.get(key), now.get(key), cands, key):
+        if _reconcile_value(answers, key, base.get(key), now.get(key), cands, key, unbuilt):
             changed.append(key)
-    tb, tn = intake.get("brand_tracked") or {}, tracked_from_brand(brand)
-    if _norm(tb.get("goal")) != _norm(tn.get("goal")):
-        answers.pop("goal", None)
+    tb, tn = (opened or {}).get("tracked") or {}, tracked_from_brand(brand)
+    goal = (answers.get("goal") or {}).get("value")
+    if (tb.get("goal") or "") != tn["goal"] and not (unbuilt and goal == tn["goal"]):
+        if goal == tb.get("goal") or not ask_again(answers, "goal"):
+            answers.pop("goal", None)
         changed.append("goal")
     for part in sorted(set(tb.get("deep") or {}) | set(tn.get("deep") or {})):
         if _norm((tb.get("deep") or {}).get(part)) != _norm((tn.get("deep") or {}).get(part)):
-            (answers.get("deep") or {}).pop(part, None)
+            if not ask_again(answers.get("deep") or {}, part):
+                (answers.get("deep") or {}).pop(part, None)
             changed.append("deep." + part)
     return changed
 
@@ -1649,6 +1970,107 @@ def _question_answers(answers, f):
     return out
 
 
+# A box on the page whose name is not the name of the part it holds.
+BOX_PART = {"core": "value", "core-exp": "experience", "cta": "call_to_action", "video": "video_line"}
+
+
+def _typing_without(f, snap, gone, cids, src):
+    """One question's waiting typing without what came from source `src`, or None when nothing of the owner's is left. `gone`:
+    its stored answers from that source, `cids`: the alternatives from it. A box or a row goes only when the page filled it
+    from one of those (edited since or not); what they typed in the others stays."""
+    snap = json.loads(json.dumps(snap))
+    used = snap.get("usedCand") or {}
+    if used.get("cid") in cids or _from_source(used, src):
+        snap.pop("usedCand", None)
+        if not snap.get("lists"):                       # the box holds the proposal: back to what was there before it
+            snap = dict(used.get("snap") or {}, dirty=True)
+        used = {}
+    elif used.get("snap"):                              # Cancel puts this back
+        used["snap"] = _typing_without(f, used["snap"], gone, cids, src) or {"inputs": {}, "pressed": {}, "lists": {}}
+        snap["usedCand"] = used
+    own = len("f-%s-" % f["id"])
+
+    def filled_from(x):
+        """The parts of this answer that came from the source: only the quoted ones when it says which those are."""
+        return {k for k, v in x.items() if k not in SETTLED_KEYS and k not in ("id", "kind", "rung") and v not in (None, "", [], {})
+                and (not x.get("quoted_parts") or k in x["quoted_parts"])}
+    for x in gone:
+        if (x.get("id") and f.get("kind") in ("beliefs", "story")) or (used and not snap.get("lists")):
+            continue                                    # one of its rows, below; or the boxes hold another file's proposal
+        parts = filled_from(x)
+        for boxes in (snap.get("inputs") or {}, snap.get("pressed") or {}):
+            for box in list(boxes):
+                name = box[own:]
+                if f.get("kind") == "identities":
+                    who = "%s-" % (x.get("id") or x.get("kind"))
+                    name = name[len(who):] if name.startswith(who) else ""
+                name = name[:-5] if name.endswith("-pick") else name
+                if BOX_PART.get(name, name) in parts or f.get("kind") == "home":
+                    del boxes[box]
+    by_id = {x["id"]: x for x in gone if x.get("id")}
+    for rows in (snap.get("lists") or {}).values():
+        left = []
+        for r in rows.get("rows") or []:
+            try:
+                cand = json.loads((r.get("marks") or {}).get("cand") or "{}")
+            except ValueError:
+                cand = {}
+            x, typed = by_id.get(r.get("id")), r.get("inputs") or {}
+            if f.get("kind") == "samples":              # these rows carry no id, only their words
+                said = str(typed.get("text") or "")
+                x = next((s for s in gone if difflib.SequenceMatcher(None, said, str(s.get("text") or "")).ratio() >= 0.8), None)
+            if _from_source(cand, src):
+                continue
+            if x:
+                typed = {k: v for k, v in typed.items() if k not in filled_from(x)}
+                if not any(isinstance(v, str) and v.strip() for v in typed.values()):
+                    continue
+                r = {"id": "", "hidden": False, "inputs": typed, "pressed": r.get("pressed") or {}, "marks": {}}
+            left.append(r)
+        rows["rows"] = left
+    words = list((snap.get("inputs") or {}).values()) + [v for rows in (snap.get("lists") or {}).values() for r in rows["rows"]
+                                                          for v in (r.get("inputs") or {}).values()]
+    return snap if any(v is True or (isinstance(v, str) and v.strip()) for v in words) or any((snap.get("pressed") or {}).values()) \
+        or any(rows.get("removed") for rows in (snap.get("lists") or {}).values()) else None
+
+
+def _withdraw_typing(intake, src):
+    """Before anything from `src` is taken out: the waiting typing that was made from it goes, word for word into the private
+    record. Which that is can only be told while the answers and the alternatives it was made from are still there."""
+    answers, typing = intake.get("answers") or {}, intake.get("typing") or {}
+    every = {f["id"]: f for f in fields()["core"] + fields()["deep"] + (fields().get("extra") or [])}
+    cids = set()
+
+    def walk(box):
+        for a in (box.get("alternatives") or []) if isinstance(box, dict) else []:
+            got = a.get("answer") if isinstance(a, dict) else None
+            if any(_from_source(x, src) for x in (got if isinstance(got, list) else [got])):
+                cids.add(a.get("cid"))
+        for inner in box.values() if isinstance(box, dict) and "alternatives" not in box else []:
+            walk(inner)
+    walk(intake.get("candidates") or {})
+    for fid in list(typing):
+        f, snap = every.get(fid), typing[fid]
+        if not f or not isinstance(snap, dict):
+            continue
+        if f.get("key"):
+            stored = _question_answers(answers, f)
+            stored += [p for x in stored for p in x.get("proof") or [] if isinstance(p, dict)] if f.get("kind") == "story" else []
+            left = _typing_without(f, snap, [x for x in stored if _from_source(x, src)], cids, src)
+        else:                                           # what to make, where to post, the goal: a tap for each
+            left, theirs = json.loads(json.dumps(snap)), [k for k in ("make", "platforms", "goal") if _from_source(answers.get(k), src)]
+            for boxes in (left.get("inputs") or {}, left.get("pressed") or {}):
+                for box in [b for b in boxes if (b.split("-")[2] if b.count("-") > 1 else "").replace("plat", "platforms") in theirs]:
+                    del boxes[box]
+            left = left if not theirs or any((left.get("pressed") or {}).values()) or any((left.get("inputs") or {}).values()) else None
+        if left != snap:
+            intake.setdefault("restricted", {}).setdefault(src, []).append(json.dumps(snap, ensure_ascii=False))
+            if left is None:
+                del typing[fid]
+            else:
+                typing[fid] = left
+
+
 def withdraw_source(intake, src):
     """Take everything that came from source `src` out of the answers file: waiting drafts, quotes, candidates,
     proposals, provenance and waiting typing go; a confirmed value is cleared (the question is empty again, never
@@ -1656,6 +2078,10 @@ def withdraw_source(intake, src):
     Returns {"removals": brand update answers, "manual": [plain notes], "places": [answer paths], "texts": [the
     withdrawn words, only for checking the brand files afterwards; never shown]}."""
     answers = intake.setdefault("answers", {})
+    if intake.get("opened_answers"):                # a second copy of the same words
+        copy = {"answers": intake["opened_answers"]}
+        withdraw_source(copy, src)
+        intake["opened_answers"] = copy["answers"]
     restricted = intake.setdefault("restricted", {}).setdefault(src, [])
     out = {"removals": {}, "manual": [], "places": [], "texts": []}
 
@@ -1678,6 +2104,7 @@ def withdraw_source(intake, src):
             for x in _question_answers(answers, f):
                 if isinstance(x, dict) and not x.get("refs") and x.get("source") in ("draft", "draft-edited", "quoted"):
                     x["refs"] = list(p.get("refs") or [])
+    _withdraw_typing(intake, src)
     replaced = set()
 
     def withdraw_list(path, holder, name, v):
@@ -1781,10 +2208,6 @@ def withdraw_source(intake, src):
                 del cands[key]
         elif not drop_alts(box):
             del cands[key]
-    typing = intake.get("typing") or {}
-    for fid in list(typing):
-        if src in json.dumps(typing[fid]):         # a proposal or an added row from that file: the waiting copy goes
-            del typing[fid]
     ideas = answers.get("topic_ideas")
     if isinstance(ideas, list):
         answers["topic_ideas"] = [i for i in ideas if not _from_source(i, src)]
@@ -1793,6 +2216,25 @@ def withdraw_source(intake, src):
         holder = answers.get(path[0]) if isinstance(answers.get(path[0]), dict) else {}
         _set_path(out["removals"], REPLACE_LISTS[path], to_brand.surviving_rows(holder.get(path[1]) or []))
     return out
+
+
+def apply_dont_use(intake, brand):
+    """What the brand's kept answers say is "don't use" is taken out of a setup that was opened before it was marked. True
+    when that changed anything."""
+    try:
+        kept = read_json(brand_answers_path(brand))
+    except (OSError, ValueError):
+        return False
+    before = json.dumps(intake, sort_keys=True)
+    for k in ("withdrawals", "restricted_plans", "restricted"):
+        if kept.get(k):
+            intake[k] = dict(intake.get(k) or {}, **json.loads(json.dumps(kept[k])))
+    for src in ((kept.get("answers") or {}).get("inventory") or {}).get("sources") or []:
+        if isinstance(src, dict) and src.get("dont_use") and src.get("id"):
+            answers = intake.setdefault("answers", {})
+            answers["inventory"] = merge_inventory(answers.get("inventory"), {"sources": [src]})
+            withdraw_source(intake, src["id"])
+    return json.dumps(intake, sort_keys=True) != before
 
 
 def proof_from_source(brand, src):

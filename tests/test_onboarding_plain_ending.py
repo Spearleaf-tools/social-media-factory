@@ -194,6 +194,14 @@ class TestFinishingWithNothingConfirmed(unittest.TestCase):
         title, words = self.ending({}, handoff="finished", result={"ok": True, "message": "Your brand is ready."})
         self.assertEqual((title, words), ("Your brand is set up", "Your brand is ready."))
 
+    def test_a_setup_they_come_back_to_does_not_start_from_scratch(self):
+        for start, reopened, heading in (({}, False, "Let's set up your brand"), (dict(YES, what="Physio"), False, "Carry on with your brand"),
+                                         (dict(YES, what="Physio"), True, "Let's set up your brand")):
+            page = run_page(self, dict(S.blank_intake(), answers={"business_start": start} if start else {}),
+                            "window.V2.session().reopened = %s; done(window.V2.firstScreenHTML());" % json.dumps(reopened))
+            self.assertIn("<h1>%s</h1>" % heading, page)
+            self.assertEqual("starting from scratch" in page, heading.startswith("Let"))
+
     def still_with_the_assistant(self, handoff, says):
         title, words = self.ending({"name": FULL["name"]}, handoff=handoff)
         self.assertEqual(title, "Your answers are with your AI assistant")
@@ -206,7 +214,9 @@ class TestFinishingWithNothingConfirmed(unittest.TestCase):
         self.still_with_the_assistant("trouble", "This is taking longer than it should.")
 
     def test_when_nobody_picked_them_up_the_answers_are_still_with_the_assistant(self):
-        self.still_with_the_assistant("backstop", "Your answers are saved.")
+        title, words = self.ending({"name": FULL["name"]}, handoff="backstop")
+        self.assertEqual(title, "One step left: your AI builds your brand")
+        self.assertIn("nothing is built until you do this: paste this sentence into the chat", words)
 
     def test_a_built_brand_is_headed_set_up(self):
         for message, says in (("Your brand is ready.", "Your brand is ready."), ("", "Your brand is built. Go back to the chat to see it.")):
@@ -347,7 +357,7 @@ class TestTheTownIsKept(BrandCase):
         sent = run_page(self, S.blank_intake(), boxes({}, what="Zzz", where="Quillport") + """
           el("start"); window.V2.wireFirstScreen(() => done(posts)); EL.start.onclick();""")
         self.assertEqual(sent, [["answer", {"key": "business_start", "answer": {
-            "status": "confirmed", "source": "typed", "origin": "person", "what": "Zzz", "where": "Quillport"}}]])
+            "status": "confirmed", "source": "typed", "origin": "person", "what": "Zzz", "where": "Quillport"}, "seen": ""}]])
 
 
 if __name__ == "__main__":

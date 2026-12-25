@@ -26,10 +26,10 @@ import re
 import tempfile
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field
-from datetime import date as _date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from smf.studio.lint import Finding, Rules, lint_caption, straight_quotes
+from smf.studio.lint import Finding, Rules, lint_caption, says, straight_quotes
 from smf.studio.links import untagged
 from smf.brands import replace_patiently
 
@@ -37,6 +37,7 @@ ALLOWED_STATUSES = frozenset({"draft", "lint_pass", "approved", "rejected", "reg
                               "scheduled", "posted", "exported"})
 DECIDED = frozenset({"approved", "rejected", "regen_queued", "blocked", "scheduled", "posted", "exported"})
 MEDIA_REQUIRED = frozenset({"instagram", "tiktok", "youtube", "pinterest"})
+X_MAX_MEDIA = 4
 SLOT_STAGGER_MIN = 4
 SLOT_MAX_SPAN_MIN = 49
 FUTURE_SLOT_BUFFER_MIN = 30
@@ -57,6 +58,7 @@ class Post:
     proof_ids: list = field(default_factory=list)
     pillar: str = ""
     topic_id: str = ""
+    source_ref: str = ""        # where in the brand's own material its topic comes from, as the topic says it
     shape: str = ""
     lane: str = "evergreen"     # evergreen (dripped) | news (same or next day) | opinion
     drip_day: int = -1
@@ -69,6 +71,7 @@ class Post:
     feedback: str = ""
     approved_at: str = ""
     approved_text_sha: str = ""         # what exactly was approved; an edit after approval voids it
+    approved_for: str = ""              # whose account, which network and format the yes was for (see goes_out_as)
     rev: int = 0
     # per-network extras
     thread: list = field(default_factory=list)   # X: the tweets after `text`
@@ -101,7 +104,19 @@ class Post:
             for f in lint_caption(untagged(words), self.platform, rules):
                 if f.rule != "char-limit":
                     findings.append(Finding(f.severity, f.rule, "[%s] %s" % (label, f.detail), f.excerpt))
+        comment = self.first_comment or ""
+        problem = first_comment_problem(self.platform, comment, self.media_type) if comment.strip() else ""
+        if problem and self.platform not in FIRST_COMMENT_MAX and rules.by_hand:
+            findings.append(Finding("WARN", SERVICE_ONLY, "Nothing adds this first comment for you: put it up yourself, right after "
+                                    "the post."))
+        elif problem:
+            findings.append(Finding("ERROR", "first-comment" if self.platform in FIRST_COMMENT_MAX else SERVICE_ONLY,
+                                    "%s. Change the first comment or take it out." % (problem[:1].upper() + problem[1:])))
         findings += claim_findings(self, rules)
+        if rules.to_read:
+            findings.append(Finding("WARN", "read-yourself", "Not checked: the Factory cannot tell whether a post keeps to %s. Read "
+                                    "it with that in mind: %s" % ("this rule" if len(rules.to_read) == 1 else "these rules",
+                                                                  " ".join('"%s"' % r for r in rules.to_read))))
         findings += youtube_findings(self)
         self.lint_errors = [str(f) for f in findings if f.severity == "ERROR"]
         self.lint_warnings = [str(f) for f in findings if f.severity == "WARN"]
@@ -121,6 +136,8 @@ _POST_FIELDS = frozenset(f.name for f in dataclasses.fields(Post))
 # Where the scheduling service can add a first comment, and the longest one it takes there (its public help pages, read
 # Dec 23, 2026). Never on a story. It has none for the other networks.
 FIRST_COMMENT_MAX = {"facebook": 8000, "instagram": 2200, "linkedin": 1250, "tiktok": 150, "youtube": 10000}
+# The check's name for a first comment the service cannot add but a person can. Export, for posting by hand, lets it by.
+SERVICE_ONLY = "first-comment-service"
 # New versions of posts that are already booked wait here for a yes, one file for each batch (posting/first_comment.py).
 # A folder of its own, so nothing that reads the brand's batches counts, exports or sends them as posts.
 NEW_VERSIONS = "first-comments"
@@ -193,6 +210,13 @@ def load_batch(path, brand_id):
 # ----------------------------------------------------------------------------- checks before review
 def media_findings(post):
     if post.media_paths:
+        from smf.studio.review.store import MEDIA_KINDS     # late: the store builds on this module
+        kinds = [MEDIA_KINDS.get(os.path.splitext(str(m))[1].lower()) for m in post.media_paths]
+        if post.platform == "youtube" and "video" not in kinds:
+            return ["[ERROR] media-kind: YouTube takes a video, and this post has none."]
+        if post.platform == "twitter" and len(kinds) > X_MAX_MEDIA:
+            return ["[ERROR] media-count: X takes at most %d pictures or videos on one post, and this one has %d."
+                    % (X_MAX_MEDIA, len(kinds))]
         return []
     if post.platform in MEDIA_REQUIRED:
         return ["[ERROR] media-required: %s needs an image or a video; text alone is not a valid post there."
@@ -201,6 +225,12 @@ def media_findings(post):
         return [] if post.thread else ["[WARN] media-recommended: a single post on X does better with a visual. "
                                        "Only a thread should be text alone."]
     return ["[WARN] media-recommended: no image or video attached. A carousel usually beats a single image."]
+
+
+def outside_findings(brand, post):
+    """The files on a post that are not the brand's own to use, as the review page says it."""
+    from smf.studio.review.store import media_problem, resolve_media        # late: the store builds on this module
+    return [media_problem(brand, raw, "outside") for raw in post.media_paths if resolve_media(brand, raw)[1] == "outside"]
 
 
 # ----------------------------------------------------------------------------- what was checked
@@ -284,7 +314,7 @@ def claim_findings(post, rules):
     from smf.video import gate                      # late: gate builds on lint
     text = straight_quotes(publishable_text(post))
     low = " ".join(text.lower().split())             # a line break hides no line that needs the disclaimer
-    out, needs = [], [t for t in rules.hold_terms if t and t in low]
+    out, needs = [], [t for t in rules.hold_terms if t and says(t, low)]
     for status, why, pattern in gate.pack_patterns(rules.claim_pack, rules.doses_with_disclaimer):
         m = re.search(pattern, text, re.IGNORECASE)
         if m and status == gate.DROP:
@@ -321,7 +351,7 @@ def settle_sourcing(post):
         notes.append(WORDS_CHANGED_NOTE)
         words = "blocked" if words == "blocked" else "unverified"
     pictures = check.get("pictures") or "passed"
-    if check.get("media") is not None and list(check["media"]) != list(post.media_paths):
+    if check.get("media") is not None and not set(post.media_paths) <= set(check["media"]):    # order and fewer are fine
         notes.append(PICTURES_CHANGED_NOTE)
         pictures = "unverified"
     notes.extend("[WARN] picture-facts: " + n for n in check.get("picture_notes") or [])
@@ -340,7 +370,7 @@ def check_batch(posts, brand):
         if p.status in DECIDED:
             continue
         p.lint(rules)
-        for finding in list(media_findings(p)) + settle_sourcing(p):
+        for finding in list(media_findings(p)) + outside_findings(brand, p) + settle_sourcing(p):
             (p.lint_errors if finding.startswith("[ERROR]") else p.lint_warnings).append(finding)
         p.status = "draft" if p.lint_errors else "lint_pass"
         dirty += 1 if p.lint_errors else 0
@@ -369,11 +399,20 @@ def _local_to_utc_iso(date_str, hhmm, tz):
     return dt.astimezone(ZoneInfo("UTC")).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _assign_one_day(posts, date_str, windows, tz):
+def _minute_that_exists(date_str, m, tz):
+    """The minute of the day the brand's clock shows then: 02:30 is 03:30 on the night the clocks go forward."""
+    iso = _local_to_utc_iso(date_str, "%02d:%02d" % (m // 60, m % 60), tz)
+    real = datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).astimezone(ZoneInfo(tz))
+    return real.hour * 60 + real.minute
+
+
+def _assign_one_day(posts, date_str, windows, tz, busy):
     """Spread one day's posts over the brand's posting windows. One account never lands twice in
     the same window while windows are free, each account's first post starts in a different
-    window so the whole day is used, and posts sharing a window are staggered by a few minutes."""
-    mins = sorted(int(w[:2]) * 60 + int(w[3:]) for w in windows)
+    window so the whole day is used, and posts sharing a window are staggered by a few minutes.
+    `busy` is the (identity, platform, minute of the day) already held that day: a post that would land on one takes
+    the nearest free window, or a few minutes later when they are all held."""
+    mins = sorted(_minute_that_exists(date_str, int(w[:2]) * 60 + int(w[3:]), tz) for w in windows)
     if not mins or not posts:
         return
     groups = defaultdict(list)
@@ -387,27 +426,40 @@ def _assign_one_day(posts, date_str, windows, tz):
         step = SLOT_STAGGER_MIN
         if len(bucket) > 1 and (len(bucket) - 1) * step > SLOT_MAX_SPAN_MIN:
             step = max(1, SLOT_MAX_SPAN_MIN // (len(bucket) - 1))
+        first = min(mins[wi], 24 * 60 - 1 - (len(bucket) - 1) * step)       # a late window never runs past midnight
         for j, p in enumerate(bucket):
-            m = mins[wi] + j * step
+            m = _minute_that_exists(date_str, first + j * step, tz)
+            if (p.identity, p.platform, m) in busy:
+                spare = [_minute_that_exists(date_str, t, tz) for t in range(m % SLOT_STAGGER_MIN, 24 * 60, SLOT_STAGGER_MIN)]
+                m = min((t for t in mins + spare if (p.identity, p.platform, t) not in busy),
+                        key=lambda t: (t not in mins, abs(t - m), -t))
+            busy.add((p.identity, p.platform, m))
             hhmm = "%02d:%02d" % (m // 60, m % 60)
             p.scheduled_time_local = "%s %s" % (date_str, hhmm)
             p.scheduled_time_iso = _local_to_utc_iso(date_str, hhmm, tz)
 
 
 # ----------------------------------------------------------------------------- the drip
-def assign_drip_slots(posts, brand, start_date=None, days=None, topic_order=None):
+def today_for(brand):
+    """Today's date where the brand is, which may not be this computer's."""
+    return datetime.now(ZoneInfo(brand.timezone)).date()
+
+
+def assign_drip_slots(posts, brand, start_date=None, days=None, topic_order=None, taken=(), busy=()):
     """Give every post a day and a time. Mutates posts. Deterministic.
 
     For a topic at offset o (its position among that identity's topics) on platform j of that
     identity's rotation, the ideal day is (j - o) mod n: a Latin square, so two topics never
     share a (platform, day) and a topic never appears on two platforms the same day.
     A collision (more topics than platforms, or a partial platform set) moves to the next free day.
-    lane="news" skips the drip and goes out on day 0. start_date defaults to TOMORROW.
+    lane="news" skips the drip and goes out on day 0. start_date defaults to TOMORROW for the brand.
+    `taken` is posts that hold their account's whole day, as (identity, platform, topic id or "", "YYYY-MM-DD HH:MM"):
+    the drip goes around them. `busy` is times nothing else may land on, as (identity, platform, "YYYY-MM-DD HH:MM").
     """
     if not posts:
         return {"calendar": {}, "span_days": 0, "overflow": []}
     if start_date is None:
-        start_date = (_date.today() + timedelta(days=1)).strftime("%Y-%m-%d")
+        start_date = (today_for(brand) + timedelta(days=1)).strftime("%Y-%m-%d")
     start = datetime.strptime(start_date, "%Y-%m-%d")
 
     for p in posts:
@@ -454,13 +506,28 @@ def assign_drip_slots(posts, brand, start_date=None, days=None, topic_order=None
         for p in dripped:
             p.drip_day -= shift
 
+    held_days, held_minutes = set(), defaultdict(set)
+    for identity, platform, when in list(busy) + [(i, pf, when) for i, pf, _topic, when in taken]:
+        held_minutes[when[:10]].add((identity, platform, int(when[11:13]) * 60 + int(when[14:16])))
+    for identity, platform, topic, when in taken:
+        day = (datetime.strptime(when[:10], "%Y-%m-%d") - start).days
+        held_days.update({("account", identity, platform, day)} | ({("topic", topic, day)} if topic else set()))
+
+    def wants(p):
+        return {("account", p.identity, p.platform, p.drip_day), ("topic", p.topic_id, p.drip_day)}
+
+    for p in sorted(dripped, key=lambda p: p.drip_day):
+        while wants(p) & held_days:
+            p.drip_day += 1
+        held_days |= wants(p)
+
     by_day = defaultdict(list)
     for p in posts:
         by_day[max(0, p.drip_day)].append(p)
     calendar, overflow = {}, []
     for d, dposts in sorted(by_day.items()):
         date_str = (start + timedelta(days=d)).strftime("%Y-%m-%d")
-        _assign_one_day(dposts, date_str, brand.posting_windows, brand.timezone)
+        _assign_one_day(dposts, date_str, brand.posting_windows, brand.timezone, held_minutes[date_str])
         calendar[date_str] = [{"id": p.id, "identity": p.identity, "platform": p.platform,
                                "topic_id": p.topic_id, "lane": p.lane, "time": p.scheduled_time_local[-5:]}
                               for p in sorted(dposts, key=lambda p: p.scheduled_time_local)]
@@ -590,15 +657,21 @@ def approval_sha(post, digests=None):
     return shown + "." + hashlib.sha256(json.dumps(digests).encode("utf-8")).hexdigest()
 
 
+def goes_out_as(post):
+    """Whose account, which network and which format. Approving stores it in `approved_for`, beside the fingerprint
+    and not in it, so an approval from before it was kept still counts."""
+    return "|".join((post.identity, post.platform, post.media_type or ""))
+
+
 def approval_state(post, digests=None):
     """Where a post's approval stands: "current", "none" (never approved), or why it stopped
-    counting: "changed" (the words, or which files), "media-changed" (what is inside a file), or
-    "media-unchecked" (approved before file contents were part of the fingerprint)."""
+    counting: "changed" (the words, which files, or where it goes), "media-changed" (what is inside a
+    file), or "media-unchecked" (approved before file contents were part of the fingerprint)."""
     stamped = post.approved_text_sha
     if not (post.approved_at and stamped):
         return "none"
     shown, _dot, contents = stamped.partition(".")
-    if shown != _shown_sha(post):
+    if shown != _shown_sha(post) or (post.approved_for and post.approved_for != goes_out_as(post)):
         return "changed"
     if not post.media_paths:
         return "current" if not contents else "changed"

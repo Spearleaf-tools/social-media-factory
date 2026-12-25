@@ -105,7 +105,7 @@ def _library(brand, a):
             print("%s has no pictures in its photos folder yet." % brand.name)
         for row in rows:
             shows = {True: ", shows a person", False: ""}.get(row["shows_person"], "")
-            print("  %-10s brand:%s%s" % (row["source"], row["image"], shows))
+            print("  %-10s %s%s" % (row["source"], library.in_a_design(row["image"]), shows))
         count, total = imagegen.spent(brand)
         if count:
             print("Generated so far: %d image%s, $%.2f in all." % (count, "" if count == 1 else "s", total))
@@ -164,6 +164,7 @@ def cli_visuals(args):
 
     from smf.studio import render
 
+    made = None                                     # the folder a list of specs shares, taken before anything is drawn
     try:
         brand = brands.load(a.brand)
         if a.looks or a.save_look or a.images or a.add_image or a.generate:
@@ -192,7 +193,7 @@ def cli_visuals(args):
 
         out_root = a.out
         if not out_root and len(specs) > 1:
-            out_root = str(render.default_out_dir(brand, {"name": "demo" if a.demo else "set"}))
+            out_root = made = str(render.default_out_dir(brand, {"name": "demo" if a.demo else "set"}))
         if len(specs) == 1 and not out_root:
             results = [render.render_with_report(brand, specs[0])]
         elif len(specs) == 1:
@@ -201,6 +202,11 @@ def cli_visuals(args):
             results = render.render_many(brand, specs, out_root)
     except (BrandError, ValueError, render.SpecError, render.RenderError, render.PdfError) as e:
         print(str(e))
+        try:
+            if made:
+                Path(made).rmdir()                  # only when it is empty
+        except OSError:
+            pass
         return 1
 
     pictures = sum(len([f for f in files if f.suffix == ".png"]) for files, _ in results)

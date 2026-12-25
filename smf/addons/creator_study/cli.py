@@ -28,6 +28,8 @@ from smf.studio.files import StudioError
 def do_start(brand, a):
     out = study.start(brand, a.page, a.platform, a.limit, a.confirm, a.again)
     if not out["ran"]:
+        print("This is for the %s page called \"%s\". Say that name with the price, so they can tell if it is the wrong one."
+              % study.parse_page(a.page, a.platform))
         print("Nothing was run and nothing was spent. If the person agrees to that cost, run this again with --confirm.")
         if not keys.has("APIFY_API_TOKEN"):
             print("No Apify key is set up yet, so nothing can be pulled until one is added (set up Apify; the free plan "

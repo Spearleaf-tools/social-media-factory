@@ -27,9 +27,11 @@ LINE_WORDS = 10
 
 _LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 _BRACKETED = re.compile(r"\[[^\]]*\]")                  # [pause], [hold up the loaf]: directions, not speech
-_TAG = re.compile(r"<[^>]+>")
-_EMPHASIS = re.compile(r"(\*\*|__|\*|_|`|~~)")
-_LEADING_MARK = re.compile(r"^\s*(?:>+|#{1,6}|[-*+]|\d+[.)])\s+")
+_TAG = re.compile(r"</?[A-Za-z][^<>]*>")                 # a tag, never "under < 5 g and over > 3 g"
+_EMPHASIS = re.compile(r"\*|`|~~")
+# An underscore is a mark only at the edge of a word. Inside one, or in an account name or an address, it is a letter.
+_UNDERSCORES = re.compile(r"([@#]\w+|\w+://\S+)|(?<!\w)_+|_+(?!\w)")
+_LEADING_MARK = re.compile(r"^\s*(?:>+|#{1,6}|[-*+])\s+")     # never a number: "18. That is how long it rests." is said aloud
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")             # splits on the space only, so no character is ever dropped
 _SOFT_BREAK = re.compile(r"(?<=[,;:])\s+")
 _JOINERS = {"and", "but", "so", "because", "which", "when", "while", "then", "or", "if", "until", "before", "after"}
@@ -41,7 +43,7 @@ def strip_markings(text):
     s = _BRACKETED.sub("", s)
     s = _TAG.sub("", s)
     s = _LEADING_MARK.sub("", s)
-    s = _EMPHASIS.sub("", s)
+    s = _UNDERSCORES.sub(lambda m: m.group(1) or "", _EMPHASIS.sub("", s))
     s = s.replace("“", '"').replace("”", '"').replace("‘", "'").replace("’", "'")
     s = s.strip().strip('"').strip()
     return re.sub(r"\s+", " ", s)

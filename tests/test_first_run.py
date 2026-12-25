@@ -16,6 +16,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from smf.board_all import path as PA
 from smf.onboarding_page import session as S, to_brand
 from tests.test_onboarding import FULL, BrandCase, PageCase, needs_flask
 from tests.test_onboarding_plain_ending import run_page
@@ -59,14 +60,14 @@ class TestABrandThatFinishedSetUp(BrandCase):
         snap = self.snapshot()
         [brand] = snap["clients"]
         self.assertEqual((brand["path"][0]["state"], brand["path"][0]["detail"]), ("done", "2 optional answers " + OFFER))
-        self.assertEqual((brand["next"]["step"], brand["next"]["say"]), (1, "Plan my next 30 days of content."))
+        self.assertEqual((brand["next"]["step"], brand["next"]["say"]), (1, PA.ask("plan", brand["name"])))
         home = self.drawn(snap, "home()")
         self.assertIn("2 optional answers " + OFFER, home)
         self.assertIn("Your brand is set up. Next, you choose what to talk about.", home)
         for screen, run in dict(EMPTY, home="home()").items():
             words = self.drawn(snap, run)
-            self.assertIn("Plan my next 30 days of content.", words, screen)
-            self.assertNotIn("Set up my brand.", words, screen)
+            self.assertIn(PA.ask("plan", brand["name"]), words, screen)
+            self.assertNotIn(PA.ASKS["setup"], words, screen)
             self.assertNotRegex(words, r"still to fill in|not fully set up", screen)
 
     def test_a_brand_with_a_needed_answer_missing_still_is_not(self):
@@ -74,7 +75,7 @@ class TestABrandThatFinishedSetUp(BrandCase):
             b, _ = self.build_brand({k: v for k, v in REQUIRED.items() if k != key})
             [brand] = self.snapshot()["clients"]
             self.assertEqual((brand["path"][0]["state"], brand["path"][0]["detail"]), ("not yet", "1 answer still to fill in"))
-            self.assertEqual(brand["next"]["say"], "Set up my brand.")
+            self.assertEqual(brand["next"]["say"], PA.ask("finish_setup", brand["name"]))
             shutil.rmtree(b.home)
 
     def test_nothing_is_offered_when_every_answer_is_in(self):
@@ -127,6 +128,39 @@ class TestWhatIsTypedIsKept(PageCase):
         self.assertEqual(post("typing", {"field": "voice_samples", "snap": None, "rev": 2}).status_code, 200)
         self.assertEqual(S.load_intake(session)["answers"]["voice_samples"][0]["text"], words)
 
+    def test_who_speaks_comes_back_with_each_name_in_its_box(self):
+        from smf.onboarding_page import server
+        session = S.new_session(8652, S.blank_intake(), layout="steps")
+        client = server.create_app(session["code"]).test_client()
+        post = lambda path, sent: self.assertEqual(client.post("/%s/api/%s" % (session["code"], path), json=sent).status_code, 200)     # noqa: E731
+        # `come` is what both layouts do on showing a question; `left` is what the person sees there.
+        page = lambda body: run_page(self, S.load_intake(session), DRAW + """
+          document.querySelectorAll = (s) => doc.querySelectorAll(s);
+          El.prototype.dispatchEvent = function (e) { if (e.type === "input" && this.oninput) { this.oninput(); } };
+          const f = V2.fieldById("identities"), come = () => { draw(f); V2.wire(f); V2.bringBack(f); };
+          const tap = (k) => doc.querySelector('[data-val="' + k + '"]').onclick();
+          const type = (k, v) => { document.getElementById("f-identities-" + k).value = v; f._dirty = true; };
+          const left = () => ({chosen: doc.querySelectorAll("[aria-pressed=true]").map((b) => b.getAttribute("data-val")),
+            typed: Object.fromEntries(boxes().filter((b) => b.value).map((b) => [b.id.slice(13), b.value])),
+            spelled: doc.querySelectorAll(".spelled").map((p) => p.textContent)});
+          come();""" + body)                                                                    # noqa: E731
+        both = {"chosen": ["person", "company"], "typed": {"person-name": "Mara Voss", "person-role": "Head physio", "company-name": "Stride"},
+                "spelled": ["Spelled: M-A-R-A  V-O-S-S", "Spelled: S-T-R-I-D-E"]}
+        back, sent = page("""
+          tap("person"); tap("company"); type("person-name", "Mara Voss"); type("person-role", "Head physio"); type("company-name", "Stride");
+          V2.keep(f); come(); const back = left();                                              // another step, and back
+          V2.save(f, "confirmed").then(() => done([back, posts]));""")
+        self.assertEqual(back, both)
+        self.assertEqual([path for path, _ in sent[:2]], ["typing", "answer"])                  # and Confirm takes the names
+        self.assertEqual([p["name"] for p in sent[1][1]["answer"]], ["Mara Voss", "Stride"])
+        post("typing", sent[0][1])
+        self.assertEqual(page("done(left());"), both)                                           # the page reloaded, not confirmed yet
+        post("answer", sent[1][1])
+        post("typing", {"field": "identities", "snap": None, "rev": 2})
+        self.assertEqual(page("done(left());"), both)                                           # and once it was saved
+        self.assertEqual(page("""tap("company"); f._dirty = true; V2.keep(f); come(); done(left());"""),        # one taken off again
+                         {"chosen": ["person"], "typed": {"person-name": "Mara Voss", "person-role": "Head physio"}, "spelled": both["spelled"][:1]})
+
     def test_typing_on_any_question_fits_the_check(self):
         sent = run_page(self, S.blank_intake(), DRAW + """
           const all = [...V2.fields().core, ...V2.fields().deep, ...V2.fields().extra];
@@ -153,7 +187,6 @@ const set = (name, how) => Object.defineProperty(El.prototype, name, how);
 set("type", {get() { return this.at.type || ""; }});
 set("onclick", {get() { return this.press; }, set(f) { this.press = f; }});
 Object.assign(El.prototype, {removeAttribute(k) { delete this.at[k]; }, dispatchEvent() {}, appendChild(e) { this.append(e); }, scrollIntoView() {}});
-Object.defineProperty(El.prototype, "classList", {get() { return {add() {}, remove() {}, toggle() {}, contains: () => false}; }});
 set("style", {get() { return {setProperty() {}, removeProperty() {}}; }, set() {}});
 const doc = new El("#document"), ticks = [], posts = [];
 parse(given.html, doc);
@@ -163,7 +196,7 @@ doc.createElement = (tag) => new El(tag);
 let now = given.sessions.shift();
 const answers = {session: () => now, fields: () => given.fields, questions: () => given.questions, packs: () => ({packs: []}), voice: () => ({})};
 const page = {console, document: doc, setTimeout, clearTimeout, setInterval: (f) => ticks.push(f), clearInterval: (n) => { ticks[n - 1] = null; },
-  location: {pathname: "/code/", hash: "", search: ""}, navigator: {}, addEventListener() {}, scrollTo() {}, matchMedia: () => ({matches: false, addEventListener() {}}),
+  Event, location: {pathname: "/code/", hash: "", search: ""}, navigator: {}, addEventListener() {}, scrollTo() {}, matchMedia: () => ({matches: false, addEventListener() {}}),
   localStorage: {getItem: () => null, setItem() {}, removeItem() {}}, history: {replaceState() {}},
   fetch: async (url, o) => { const p = url.split("/api/")[1];
     if (o && o.method === "POST") { posts.push([p, JSON.parse(o.body)]); now = Object.assign({}, now, given.after || {}); }
@@ -175,7 +208,8 @@ const words = () => doc.querySelector("body").kids.filter((k) => k.tag !== "scri
 (async () => {
   given.scripts.forEach((s) => vm.runInContext(s, page));
   await settle();
-  const look = () => ({words: words(), asking: ticks.some(Boolean), ids: doc.all().map((e) => e.id).filter(Boolean)}), seen = [look()];
+  const look = () => ({words: words(), asking: ticks.some(Boolean), ids: doc.all().map((e) => e.id).filter(Boolean),
+    values: Object.fromEntries(doc.all().filter((e) => e.id && e.tag === "input").map((e) => [e.id, e.value]))}), seen = [look()];
   while (given.sessions.length) { now = given.sessions.shift(); ticks.filter(Boolean).forEach((f) => f()); await settle(); seen.push(look()); }
   if (given.press) { doc.getElementById(given.press).onclick(); await settle(); seen.push(look()); }
   process.stdout.write(JSON.stringify({seen, posts}), () => process.exit(0));
@@ -211,6 +245,17 @@ class TestTheEndingFollows(PageCase):
                                    ({"state": "in_progress", "reopened": True}, []), ({"handoff": "building"}, [])):
                 with self.subTest((layout, session)), mock.patch.dict(os.environ, {"TZ": "America/Denver"}):
                     self.assertEqual(self.reopened(layout, [session])["posts"], posts)
+
+    def test_a_reload_puts_the_speakers_name_back_in_its_box_in_both_layouts(self):
+        who = {"inputs": {"f-identities-company-name": "Stride", "f-identities-company-handle": ""},
+               "pressed": {"f-identities-kinds": ["company"]}, "lists": {}, "dirty": True}
+        self.assertEqual(S.typing_problems("identities", who), "")
+        before = dict({k: v for k, v in FULL.items() if k != "identities"}, ladder=[{"rung": "main", "status": "skipped"}])
+        for layout in ("steps", "one-page"):
+            with self.subTest(layout):
+                page = self.reopened(layout, [{"state": "in_progress", "reopened": True, "answers": before,
+                                               "typing": {"identities": who}}], press="start")["seen"][-1]
+                self.assertEqual(page["values"].get("f-identities-company-name"), "Stride")
 
     def result(self, ok, message, **more):
         return dict({"handoff": "finished", "result": {"ok": ok, "message": message, "brand": "stride-physio", "say": self.SAY}}, **more)

@@ -13,12 +13,15 @@ are cut from the same file that was transcribed, which is the normal case.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import math
 import os
 import re
 import subprocess
 import tempfile
 import unicodedata
+from fractions import Fraction
 
 from smf.studio.files import as_brand          # noqa: F401  (re-exported: every tool starts with it)
 from smf.brands import replace_patiently
@@ -84,7 +87,8 @@ def locate(brand, path):
 
 def resolve(brand, recording, written):
     """Turn a location written in a report or a cut list back into a real file, or None.
-    Tried in order: as written (if absolute), inside the recording folder, inside the brand folder."""
+    Tried in order: as written (if absolute), inside the recording folder, inside the brand folder.
+    A file in another brand's folder is refused in words, however it was named."""
     if not isinstance(written, str) or not written.strip():
         return None
     written = written.strip().strip('"').strip("'")
@@ -99,8 +103,19 @@ def resolve(brand, recording, written):
         candidates.append(brand.path(*parts))
     for c in candidates:
         if os.path.isfile(c):
-            return c
+            return own_or_outside(brand, c)
     return None
+
+
+def own_or_outside(brand, path):
+    """The same path, or a refusal when it leads into ANOTHER brand's folder. A file from anywhere else on the computer
+    is the person's to bring in."""
+    from smf.research.store import another_brands
+    other = another_brands(brand, path)
+    if other:
+        raise VideoError("'%s' is in the folder of another brand (%s), so it cannot be used for %s. Nothing was changed."
+                         % (os.path.basename(path), other, brand.name))
+    return path
 
 
 def slug(text, limit=48):
@@ -391,14 +406,31 @@ def run(cmd, what, binary=False):
     return r
 
 
+_measured = {}
+
+
 def probe_duration(path):
     _ff, fp = programs()
-    r = run([fp, "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1",
-             path], "measure '%s'" % os.path.basename(path))
+    what = "measure '%s'" % os.path.basename(path)
+    r = run([fp, "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", path], what)
     try:
         return float(r.stdout.strip())
     except ValueError:
+        pass
+    # A recording made in a web browser does not say how long it is. Then it is as long as its last picture or sound.
+    stamp = (os.path.abspath(path), file_stamp(path))
+    if stamp not in _measured:
+        r = run([fp, "-v", "error", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", path], what)
+        ends = [0.0]
+        for line in r.stdout.splitlines():
+            try:
+                ends.append(sum(float(n) for n in line.strip().strip(",").split(",") if n != "N/A"))
+            except ValueError:
+                continue
+        _measured[stamp] = max(ends)
+    if _measured[stamp] < 0.1:                                      # one picture, or nothing that plays
         raise VideoError("'%s' does not look like a video or audio file." % os.path.basename(path))
+    return _measured[stamp]
 
 
 def has_audio(path):
@@ -414,7 +446,7 @@ def probe_shape(path):
     Phones very often store a sideways frame plus a 'rotate me' flag. Comparing the stored width
     and height would call every upright phone video horizontal, so the flag is applied first."""
     _ff, fp = programs()
-    r = run([fp, "-v", "error", "-select_streams", "v:0", "-show_entries",
+    r = run([fp, "-v", "error", "-select_streams", "V:0", "-show_entries",      # V: a picture on a podcast's cover is no video
              "stream=width,height:stream_side_data=rotation", "-of", "default=noprint_wrappers=1", path],
             "look inside '%s'" % os.path.basename(path))
     w = h = rot = 0
@@ -436,6 +468,69 @@ def probe_shape(path):
     return {"orientation": "vertical" if h > w else "horizontal" if w > h else "square", "width": w, "height": h}
 
 
+# Camcorders store narrow pixels that a player widens, and a screen recording can be an odd number of pixels wide, which no
+# app takes. Both are put right once, here.
+SQUARE_PIXELS = "scale=trunc(iw*sar/2)*2:trunc(ih/2)*2,setsar=1"
+# A sound track can begin later than its picture. The silence before it is kept, so every time measured in the sound is a
+# time in the video.
+SOUND_FROM_ZERO = "aresample=async=1:first_pts=0"
+FPS_USED = (24000 / 1001.0, 24.0, 25.0, 30000 / 1001.0, 30.0, 50.0, 60000 / 1001.0, 60.0)
+
+
+def probe_fps(path):
+    """The rate to make a video at: the recording's own, exactly. Slow motion filmed at 120 or 240 is halved until every
+    app takes it. A recording with uneven frames (screen and call recorders, some phones) has no rate of its own; its
+    average says nothing about how smooth it is where it moves, so it gets 30, or 60 when even the average is higher.
+    A slow one (slides, a time lapse) keeps its pictures and shows each a whole number of times, so a cut can still land
+    within a frame of where it was asked for."""
+    _ff, fp = programs()
+    r = run([fp, "-v", "error", "-select_streams", "V:0", "-show_entries", "stream=avg_frame_rate,r_frame_rate",
+             "-of", "default=noprint_wrappers=1", path], "read the frame rate")
+    said = {}
+    for line in r.stdout.splitlines():
+        key, _, value = line.partition("=")
+        num, _, den = value.partition("/")
+        try:
+            said[key] = float(num) / float(den or 1)
+        except (ValueError, ZeroDivisionError):
+            pass
+    fps = said.get("avg_frame_rate", 0.0)
+    if not 1.0 <= fps <= 240.0:
+        return 30.0
+    while fps > 60.5:
+        fps /= 2.0
+    near = min(FPS_USED, key=lambda f: abs(f - fps))
+    if abs(near - fps) <= 0.004 * near:
+        return near
+    even = said.get("r_frame_rate", 0.0)
+    if abs(even - fps) <= 0.01 * fps:
+        return fps * max(1, math.ceil(23.9 / fps))
+    return 60.0 if fps > 31.0 else 30.0
+
+
+def to_ordinary_colour(path):
+    """The filters, each ending in a comma, that turn HDR video (what recent iPhones film by default) into the ordinary
+    colours every app and all text drawn later expect, or "" for ordinary video. 203 is how bright HDR puts plain white,
+    so skin and cloth keep their place and only what is brighter than white is rolled off."""
+    ff, fp = programs()
+    kind = run([fp, "-v", "error", "-select_streams", "V:0", "-show_entries", "stream=color_transfer", "-of",
+                "default=noprint_wrappers=1:nokey=1", path], "read the colours of the video").stdout.strip()
+    if kind not in ("arib-std-b67", "smpte2084"):
+        return ""
+    if "filters" not in _programs:
+        _programs["filters"] = run([ff, "-hide_banner", "-filters"], "ask the video program what it can do").stdout
+    if " zscale " not in _programs["filters"]:                      # left as it is, as it always was
+        return ""
+    return ("zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=mobius:param=0.5:desat=0,"
+            "zscale=t=bt709:m=bt709:r=tv,format=yuv420p,")
+
+
+def fps_text(fps):
+    """A frame rate as the video program takes it without rounding: 29.97 is really 30000/1001."""
+    exact = Fraction(fps).limit_denominator(1001)
+    return "%d/%d" % (exact.numerator, exact.denominator)
+
+
 def decodes_cleanly(path):
     """Play the whole file to nowhere. A render that was interrupted can keep its name, a sensible
     size and a readable header while the pictures inside are broken; only a full decode shows it."""
@@ -454,8 +549,9 @@ def concat_line(path):
     return "file '%s'\n" % os.path.abspath(path).replace(os.sep, "/").replace("'", "'\\''")
 
 
-def join_parts(parts, out_path, what):
-    """Join identically-encoded parts without re-encoding them."""
+def join_parts(parts, out_path, what, sound=("-c:a", "copy")):
+    """Join identically-encoded parts without re-encoding them. `sound` packs the sound once, over the whole length,
+    for parts that hold it unpacked: packed sound comes in blocks, so every join of it adds a few hundredths."""
     ff, _fp = programs()
     fd, listing = tempfile.mkstemp(prefix=".join-", suffix=".txt", dir=os.path.dirname(out_path))
     working = os.path.splitext(out_path)[0] + ".working" + os.path.splitext(out_path)[1]
@@ -464,7 +560,7 @@ def join_parts(parts, out_path, what):
             for p in parts:
                 f.write(concat_line(p))
         run([ff, "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", listing,
-             "-c", "copy", "-movflags", "+faststart", working], what)
+             "-c", "copy"] + list(sound) + ["-movflags", "+faststart", working], what)
         replace_patiently(working, out_path)                       # only a finished file ever gets the real name
     finally:
         for leftover in (listing, working):
@@ -472,6 +568,37 @@ def join_parts(parts, out_path, what):
                 os.remove(leftover)
             except OSError:
                 pass
+
+
+def cut_mark(clip):
+    """Changes whenever a rough cut is made differently: its stretches, or the footage they came from. The rough cut
+    writes it, and the fine cut keeps the one it was made from."""
+    made = json.dumps([[s.get("cut"), s.get("part")] for s in clip.get("segments") or []], sort_keys=True)
+    return hashlib.sha1(made.encode("utf-8")).hexdigest()[:16]
+
+
+def outrun(brand, recording, fine):
+    """The ids of the fine cuts in this report whose rough cut was made again afterwards, from one camera or two. They
+    show the old footage or the old cut, so nothing may be made from them."""
+    path = output_dir(brand, recording, "rough", "rough-cut-report.json")
+    if fine.get("made_with") or not os.path.isfile(path):
+        return set()
+    rough = read_json(path, "The rough-cut report for '%s'" % recording)
+    if rough.get("made_with"):                      # two cameras: the fine cut works from one file and cannot follow
+        return {c["id"] for c in fine.get("clips", [])}
+    now, old = {c["id"]: c for c in rough.get("clips", []) if c.get("status") == "ok"}, set()
+    for clip in fine.get("clips", []):
+        cut = now.get(clip["id"])
+        if not cut:
+            continue
+        if cut.get("mark"):
+            newer = clip.get("rough_mark") != cut["mark"]
+        else:                                       # both made before the marks: compare what those reports do say
+            length = sum(float(s["cut"][1]) - float(s["cut"][0]) for s in cut.get("segments") or [])
+            newer = rough.get("source") != fine.get("source") or abs(length - float(clip.get("rough_duration") or length)) > 0.02
+        if newer:
+            old.add(clip["id"])
+    return old
 
 
 def merge_report(path, report, partial):
@@ -489,6 +616,13 @@ def merge_report(path, report, partial):
     fresh = {c["id"]: c for c in report["clips"]}
     kept = [fresh.pop(c["id"], c) for c in old.get("clips", [])]
     return dict(report, clips=kept + list(fresh.values()))       # a new dict: the run's own report is untouched
+
+
+def file_stamp(path):
+    """Changes whenever a file is replaced, even by one with the same name and length. Part of a saved part's
+    name, so footage from the old file is never used for the new one."""
+    seen = os.stat(path)
+    return "%s|%d|%d" % (os.path.basename(path), seen.st_size, seen.st_mtime_ns)
 
 
 def usable_part(path, want_seconds, tolerance=0.30):

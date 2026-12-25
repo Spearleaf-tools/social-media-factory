@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import os
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
 from smf.brands import mix
@@ -207,6 +208,17 @@ class Faces(object):
         return self._cache[key]
 
 
+    def draws(self, role, char):
+        """Is this letter or sign in the font? One that is missing comes out as the font's empty box."""
+        key = (role, char)
+        if key not in self._cache:
+            font = self.get(role, 48)
+            shape, box = font.getmask(char), font.getmask("\U0010fffe")
+            self._cache[key] = not (shape.size == box.size and bytes(shape) == bytes(box)) and (
+                0 not in shape.size or unicodedata.category(char)[0] not in "LNS")
+        return self._cache[key]
+
+
 @dataclass
 class Look(object):
     """How ONE brand's text looks on video. Made from the brand; there is no default look."""
@@ -245,6 +257,39 @@ def look_for(brand):
     return Look(brand_id=brand.id, brand_name=brand.name, card_bg=bold["bg"], card_fg=bold["head"],
                 tag_bg=bold["pill_bg"], tag_fg=bold["pill_fg"], canvas_bg=bold["bg"], canvas_fg=bold["head"],
                 accent_on_plate=readable, faces=faces, notes=notes)
+
+
+def _missing(look, role, text):
+    return [c for c in unicodedata.normalize("NFC", text) if not c.isspace() and not look.faces.draws(role, c)]
+
+
+def drawable(look, role, text, what, whole=False):
+    """The text as it will be drawn: without emoji the font does not have, which would come out as empty boxes. A missing
+    letter, or a sign such as "at most", is never left out, because that changes what it says: it is an error that says
+    what is needed. `whole` is for a disclaimer, where nothing that shows may be left out."""
+    if any(unicodedata.bidirectional(c) in ("R", "AL") for c in text):
+        raise OverlayError("%s is written from right to left, and that cannot be drawn on a video correctly here: \"%s\"."
+                           % (what, text[:60]))
+    gone = set(_missing(look, role, text))
+    unseen = ("Cf", "Mn", "Me") if whole else ("Cf", "Mn", "Me", "So", "Sk", "Co", "Cn")
+    letters = sorted(c for c in gone if unicodedata.category(c) not in unseen)
+    if letters:
+        raise OverlayError("%s has letters or signs that %s's font does not have (%s), so they would be empty boxes. Add a font that has "
+                           "them, a TTF or OTF file, in the brand's design settings, then try again."
+                           % (what, look.brand_name, " ".join(letters[:8])))
+    return " ".join("".join(c for c in unicodedata.normalize("NFC", text) if c not in gone).split()) if gone else text
+
+
+def headline_role(look, text):
+    """The poster font, or the captions' font for writing the poster font does not have."""
+    return "display" if [c for c in _missing(look, "poster", text) if not _missing(look, "display", c)] else "poster"
+
+
+def check_letters(look, card="", credit="", captions=""):
+    """Stops when any of a clip's words cannot be drawn. Asked before a version is planned."""
+    drawable(look, headline_role(look, card.upper()), card.upper(), "The on-screen text")
+    drawable(look, "body", credit, "The lower-third line")
+    drawable(look, "display", captions, "The captions")
 
 
 # ----------------------------------------------------------------------------- measuring and fitting
@@ -372,8 +417,12 @@ def hook_card(look, text, largest=None):
     left, right = text_column()
     pad_x, pad_y = 44, 30
     sizes = (max(HOOK_SIZES[1], min(HOOK_SIZES[0], largest or HOOK_SIZES[0])), HOOK_SIZES[1])
-    font, lines = fit_lines(look.faces, "poster", 400, text.upper(), right - left - 2 * pad_x, sizes, 2,
-                            hard_floor=44, what="The on-screen text")
+    role = headline_role(look, text.upper())
+    text = drawable(look, role, text.upper(), "The on-screen text")
+    if not text:
+        return None
+    font, lines = fit_lines(look.faces, role, 400 if role == "poster" else 800, text,
+                            right - left - 2 * pad_x, sizes, 2, hard_floor=44, what="The on-screen text")
     return _on_plate(_text_image(lines, font, _rgba(look.card_fg), 0.34, capitals=True), pad_x, pad_y, 26,
                      _rgba(look.card_bg, 245))
 
@@ -382,8 +431,12 @@ def heading(look, text):
     """The same words as a heading above the picture, in a square version. No plate: the canvas
     behind it is already the brand's colour."""
     left, right = text_column()
-    font, lines = fit_lines(look.faces, "poster", 400, text.upper(), right - left, HEADING_SIZES, 2,
-                            hard_floor=40, what="The on-screen text")
+    role = headline_role(look, text.upper())
+    text = drawable(look, role, text.upper(), "The on-screen text")
+    if not text:
+        return None
+    font, lines = fit_lines(look.faces, role, 400 if role == "poster" else 800, text,
+                            right - left, HEADING_SIZES, 2, hard_floor=40, what="The on-screen text")
     return _text_image(lines, font, _rgba(look.canvas_fg), 0.34, capitals=True)
 
 
@@ -391,6 +444,9 @@ def third_tag(look, text):
     """The credit line, exactly as the clip report has it."""
     left, right = text_column()
     pad_x, pad_y = 26, 14
+    text = drawable(look, "body", text, "The lower-third line")
+    if not text:                                                    # nothing but emoji: nothing to show
+        return None
     font, lines = fit_lines(look.faces, "body", 650, text, right - left - 2 * pad_x, THIRD_SIZES, 1,
                             hard_floor=26, what="The lower-third line")
     return _on_plate(_text_image(lines, font, _rgba(look.tag_fg)), pad_x, pad_y, 14, _rgba(look.tag_bg))
@@ -407,10 +463,10 @@ def disclaimer_band(look, text):
     left, right = text_column()
     pad_x, pad_y = 28, 22
     start, floor = DISCLAIMER_SIZES
-    chosen = None
+    chosen, shown = None, drawable(look, "body", text, "The disclaimer", whole=True)
     for size in range(start, floor - 1, -2):
         font = look.faces.get("body", size, 600)
-        lines = _wrap(text, font, right - left - 2 * pad_x)
+        lines = _wrap(shown, font, right - left - 2 * pad_x)
         if all(_width(ln, font) <= right - left - 2 * pad_x for ln in lines) and \
                 len(lines) <= (DISCLAIMER_MAX_LINES - 1 if size > floor else DISCLAIMER_MAX_LINES):
             chosen = (font, lines, size)
@@ -446,6 +502,8 @@ def preview_stamp(look, waiting_for=""):
     """PREVIEW across the picture, at an angle so it cannot be cropped off an edge."""
     from PIL import Image
     big = _text_image(["PREVIEW"], look.faces.get("poster", 210, 400), (255, 255, 255, 150))
+    if _missing(look, "body", waiting_for.upper()):                   # a name the font cannot write is left off the stamp
+        waiting_for = ""
     small_text = "NOT FOR POSTING" + ((" \u00b7 WAITING FOR " + waiting_for.upper()) if waiting_for.strip() else "")
     small_font, small_lines = fit_lines(look.faces, "body", 800, small_text, big.width, (44, 24), 1,
                                         hard_floor=18, what="The preview note")
@@ -599,6 +657,9 @@ def caption_strip(look, texts, active):
     left, right = text_column()
     pad_x = 30
     room = right - left - 2 * pad_x
+    texts = [drawable(look, "display", t, "The captions") for t in texts]
+    if not any(texts):                                              # nothing but emoji: nothing to show
+        return Image.new("RGBA", (CANVAS_W, CAPTION_STRIP_H), (0, 0, 0, 0))
     size = CAPTION_SIZES[0]
     while True:
         font = look.faces.get("display", size, 800)

@@ -35,12 +35,15 @@ identity does not post on is an error, never a silent skip.
 """
 from __future__ import annotations
 
+import copy
+import math
 import os
 
 from smf import brands
 from smf.studio import cta as cta_mod
+from smf.studio import grounding, journal
 from smf.studio import topics as topics_mod
-from smf.studio.files import StudioError, as_brand, read_json, write_json
+from smf.studio.files import StudioError, as_brand, locked, own_sections, read_json, read_text, write_json
 
 JOBS = {
     "reach": {"name": "Reach", "purpose": "Be seen by more of the right people. Useful enough to save or pass on.",
@@ -56,6 +59,7 @@ JOBS = {
 MIX = {"reach": 4, "lead_gen": 3, "trust": 3}
 WARMED_MIX = {"reach": 3, "lead_gen": 4, "trust": 3}
 MAX_LEAD_GEN_IN_A_ROW = 2
+RUNS_LOOKED_BACK = 4                    # a month: a week carries on from the weeks before it instead of starting afresh
 
 # Openings, grouped by the job they serve. Within a job, the first is the one to reach for first.
 HOOK_FAMILIES = [
@@ -192,19 +196,26 @@ def shape_by_id(shape_id):
 
 
 # ----------------------------------------------------------------------------- jobs
-def job_sequence(count, warmed=False):
+def job_sequence(count, warmed=False, already=None):
     """The jobs for `count` slots, in posting order: the mix applied proportionally, then woven so
-    lead-gen never runs more than two in a row."""
+    lead-gen never runs more than two in a row. `already` is {job: how many} from the runs just before, so four
+    weeks of five posts come out as the mix, not as four times the rounding of one week."""
     if not isinstance(count, int) or isinstance(count, bool) or count < 1 or count > 200:
         raise PlanError("Plan between 1 and 200 posts at a time.")
     ratio = WARMED_MIX if warmed else MIX
     per = float(sum(ratio.values()))
-    exact = {j: count * n / per for j, n in ratio.items()}
+    already = already or {}
+    whole = count + sum(already.values())
+    exact = {j: max(0.0, whole * n / per - already.get(j, 0)) for j, n in ratio.items()}
+    exact = {j: v * count / sum(exact.values()) for j, v in exact.items()}
     share = {j: int(v) for j, v in exact.items()}
     # Hand the leftover slots to the largest remainders; ties go in a fixed order.
     order = sorted(ratio, key=lambda j: (-(exact[j] - share[j]), j))
     for i in range(count - sum(share.values())):
         share[order[i % len(order)]] += 1
+    too_many = max(0, share["lead_gen"] - math.ceil(count * ratio["lead_gen"] / per))      # catching up never means a sales week
+    share["lead_gen"] -= too_many
+    share["reach"] += too_many
 
     pool, sequence, run = dict(share), [], 0
     for _ in range(count):
@@ -324,8 +335,25 @@ def platforms_for(brand, identity, platforms=None):
     return asked
 
 
-def assign_shapes(platforms, kind, preferred=(), pinned=None, batch_use=None, avoid=()):
-    """A different shape for every platform.
+def shapes_without_material(brand):
+    """The shapes this brand has nothing to fill with yet. "Three objections" with none on file, or "five lessons" with
+    nothing that happened behind them, can only be written by making something up."""
+    out, path = set(), brand.path("Brand", "audience.md")
+    written = [line for heading, lines in (own_sections(brand, "Brand/audience.md", read_text(path)[0])
+                                           if os.path.isfile(path) else []) if "objection" in heading.lower() for line in lines]
+    if len(topics_mod.objections(brand)) + len(written) < 2:
+        out.add("three-objections")
+    happened = [s for s in (brand.data.get("person") or {}).get("stories") or [] if isinstance(s, dict) and s.get("text")]
+    happened += [x for x in grounding.list_proof(brand) if x["may_publish"] in ("anonymised", "yes")]
+    if not happened:
+        out.add("before-after-story")
+    if len(happened) + len([e for e in journal.public_entries(brand) if e["kind"] == "owner"]) < 5:
+        out.add("five-lessons")
+    return out
+
+
+def assign_shapes(platforms, kind, preferred=(), pinned=None, batch_use=None, avoid=(), without=()):
+    """A different shape for every platform. Shapes in `without` are never picked, because there is nothing to fill them.
 
     `pinned` are shapes a person already chose ({platform: shape_id}); they are kept. The rest are
     filled most-constrained platform first, preferring a shape that suits the platform, then one
@@ -334,6 +362,7 @@ def assign_shapes(platforms, kind, preferred=(), pinned=None, batch_use=None, av
     A shape repeats only when there are more platforms than usable shapes; the repeats are listed."""
     shapes, _src = load_shapes()
     usable = [s for s in shapes if s["identity"] in ("any", kind)] or shapes
+    usable = [s for s in usable if s["id"] not in without] or usable
     known = {s["id"] for s in shapes}
     batch_use = batch_use if batch_use is not None else {}
     result, taken = {}, set()
@@ -372,19 +401,45 @@ def assign_shapes(platforms, kind, preferred=(), pinned=None, batch_use=None, av
 
 
 # ----------------------------------------------------------------------------- plan a week
-def plan_week(brand, identity, count=None, platforms=None, topics=None, warmed=False):
+def used_before(brand, run, identity):
+    """{"jobs": {job: how many}, "ctas": {platform: {ending: how many}}} from the plans of the runs just before this one,
+    for one identity. A run named as a week looks back at earlier weeks only."""
+    names = [n for n in topics_mod.list_runs(brand) if n != run]
+    if topics_mod.WEEK.fullmatch(run):
+        names = [n for n in names if topics_mod.WEEK.fullmatch(n) and n < run]
+    jobs, ctas = {}, {}
+    for name in names[-RUNS_LOOKED_BACK:]:
+        try:
+            rows = topics_mod.load_run(brand, name)
+        except StudioError:
+            continue                                        # a damaged old run is no reason to stop this one
+        for planned in [(t.get("plans") or {}).get(identity) for t in rows if t.get("status") == "approved"]:
+            if not planned or planned.get("job") not in JOBS:
+                continue
+            jobs[planned["job"]] = jobs.get(planned["job"], 0) + 1
+            for platform, chosen in (planned.get("platform_shapes") or {}).items():
+                ending = cta_mod.ROTATION_KEY.get(planned["job"]) or chosen.get("cta_id")
+                if ending:
+                    tally = ctas.setdefault(platform, {})
+                    tally[ending] = tally.get(ending, 0) + 1
+    return {"jobs": jobs, "ctas": ctas}
+
+
+def plan_week(brand, identity, count=None, platforms=None, topics=None, warmed=False, before=None):
     """`count` planned slots. With `topics`, each slot is bound to one topic in the order given
-    (and `count` defaults to how many there are); slots beyond the topics are left to fill."""
+    (and `count` defaults to how many there are); slots beyond the topics are left to fill. `before` is what
+    used_before() found, so the openings and endings carry on from there."""
     brand = as_brand(brand)
     brand.identity(identity)
     topics = list(topics or [])
     count = count if count is not None else (len(topics) or 10)
-    jobs = job_sequence(count, warmed=warmed)
+    before = before or {"jobs": {}, "ctas": {}}
+    jobs = job_sequence(count, warmed=warmed, already=before["jobs"])
     visuals = visual_rotation(brand, jobs)
     plats = platforms_for(brand, identity, platforms)
     library = cta_mod.load_library(brand)
-    turn = {"reach": 0, "lead_gen": 0, "trust": 0}
-    cta_counts, slots = {}, []
+    turn = {j: before["jobs"].get(j, 0) for j in JOBS}
+    cta_counts, slots = dict(before["ctas"].get(plats[0]) or {}), []
     for i, job in enumerate(jobs):
         k = turn[job]
         turn[job] += 1
@@ -423,7 +478,7 @@ def check_plan(slots):
 
 
 # ----------------------------------------------------------------------------- plan one topic
-def plan_topic(topic, brand, identity, job, platforms=None, batch_use=None, visual=None):
+def plan_topic(topic, brand, identity, job, platforms=None, batch_use=None, visual=None, slot=None, tallies=None):
     """Add this identity's plan to a topic record and return the record.
 
     Everything already on the record is kept. The plan goes under `plans[identity]`:
@@ -431,7 +486,11 @@ def plan_topic(topic, brand, identity, job, platforms=None, batch_use=None, visu
        platform_shapes: {platform: {shape, hook_family, template, cta_id, cta_kind}}}
     Shapes a person pinned in the record's own `platform_shapes` are honoured. When another
     identity of the same brand has already planned this topic, its shapes are avoided where
-    possible, so the founder and the company page do not publish the same structure."""
+    possible, so the founder and the company page do not publish the same structure.
+
+    `slot` is this topic's row in the plan the person sees. Its opening, its template and its ending are then what the
+    writer is told on every platform; an ending that cannot be used on one platform turns by that platform's own
+    tally in `tallies` ({platform: {ending: how many}}, shared by the whole run)."""
     brand = as_brand(brand)
     kind = brand.identity(identity)["kind"]
     if job not in JOBS:
@@ -451,17 +510,26 @@ def plan_topic(topic, brand, identity, job, platforms=None, batch_use=None, visu
     hooks, templates = hooks_for_job(job), templates_for_job(job)
     preferred = [s for t in templates for s in t["shapes"]]
     plans = dict(record.get("plans") or {})
+    without = shapes_without_material(brand) - ({"before-after-story"} if any(
+        x["may_publish"] in ("anonymised", "yes") for x in grounding.load_proof(brand, record["proof_ids"])[0]) else set())
     avoid = {v["shape"] for other, p in plans.items() if other != identity
              for v in (p.get("platform_shapes") or {}).values() if isinstance(v, dict) and v.get("shape")}
     shapes, repeats = assign_shapes(plats, kind, preferred=preferred, pinned=record["platform_shapes"],
-                                    batch_use=batch_use, avoid=avoid)
+                                    batch_use=batch_use, avoid=avoid, without=without)
     library = cta_mod.load_library(brand)
     cta_counts, per_platform = {}, {}
+    if slot:
+        hooks = [h for h in hooks if h["id"] == slot["hook_family"]["id"]]
+        templates.sort(key=lambda t: t["id"] != slot["template"]["id"])
     for k, p in enumerate(plats):
-        choice = cta_mod.select_cta(brand, job, p, cta_counts, library=library)
+        tally = tallies.setdefault(p, {}) if tallies is not None else cta_counts
+        choice = cta_mod.select_cta(brand, job, p, tally, library=library)
         # Prefer a template that carries this platform's shape; otherwise rotate.
         fitting = [t for t in templates if shapes[p] in t["shapes"]]
-        template = fitting[k % len(fitting)] if fitting else templates[k % len(templates)]
+        if slot:
+            template = (fitting or templates)[0]
+        else:
+            template = fitting[k % len(fitting)] if fitting else templates[k % len(templates)]
         per_platform[p] = {"shape": shapes[p], "hook_family": hooks[k % len(hooks)]["id"], "template": template["id"],
                            "cta_id": choice["cta_id"], "cta_kind": choice["kind"]}
     visual = visual or formats_for(brand, job)[0]
@@ -480,17 +548,20 @@ def plan_run(brand, run, identity, platforms=None, warmed=False):
     topics file, and write the slot list beside it as plan-<identity>.json. Returns {"slots", "topics", ...}."""
     brand = as_brand(brand)
     brand.identity(identity)
-    approved = topics_mod.approved_topics(brand, run)
-    if not approved:
+    if not topics_mod.approved_topics(brand, run):
         raise PlanError("The run '%s' has no approved topics yet. Approve at least one topic, then plan again." % run)
-    slots = plan_week(brand, identity, count=len(approved), platforms=platforms, topics=approved, warmed=warmed)
-    batch_use, planned = {}, {}
-    for slot, topic in zip(slots, approved):
-        visual = next(f for f in VISUAL_FORMATS if f["id"] == slot["visual_format"]["id"])
-        planned[topic["topic_id"]] = plan_topic(topic, brand, identity, slot["job"], platforms=platforms,
-                                                batch_use=batch_use, visual=visual)
-    everything = [planned.get(t.get("topic_id"), t) for t in topics_mod.load_run(brand, run)]
-    warnings = topics_mod.save_run(brand, run, everything)
+    with locked(topics_mod.run_path(brand, run)):
+        approved = topics_mod.approved_topics(brand, run)
+        before = used_before(brand, run, identity)
+        slots = plan_week(brand, identity, count=len(approved), platforms=platforms, topics=approved, warmed=warmed,
+                          before=before)
+        batch_use, planned, tallies = {}, {}, copy.deepcopy(before["ctas"])
+        for slot, topic in zip(slots, approved):
+            visual = next(f for f in VISUAL_FORMATS if f["id"] == slot["visual_format"]["id"])
+            planned[topic["topic_id"]] = plan_topic(topic, brand, identity, slot["job"], platforms=platforms,
+                                                    batch_use=batch_use, visual=visual, slot=slot, tallies=tallies)
+        everything = [planned.get(t.get("topic_id"), t) for t in topics_mod.load_run(brand, run)]
+        warnings = topics_mod.save_run(brand, run, everything)
     _shapes, shapes_from = load_shapes()
     summary = {"brand": brand.id, "run": run, "identity": identity, "warmed": bool(warmed),
                "shapes_from": shapes_from, "slots": slots}

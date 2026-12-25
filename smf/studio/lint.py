@@ -16,13 +16,49 @@ Brand (from the brand's settings, all adjustable in onboarding):
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
+
+from smf.studio.grounding import UNSPACED
 
 # Hard per-platform character caps. Over the limit is an ERROR: the platform will refuse it.
 PLATFORM_CHAR_LIMITS = {
     "twitter": 280, "instagram": 2200, "linkedin": 3000, "facebook": 63206,
     "threads": 500, "bluesky": 300, "tiktok": 2200, "youtube": 5000, "pinterest": 500, "gmb": 1500,
 }
+
+# X counts these characters as 1 and everything else as 2 (docs.x.com, "counting characters"). A link is always 23.
+_X_LINK_LENGTH = 23
+_X_ONE = ((0, 0x10FF), (0x2000, 0x200D), (0x2010, 0x201F), (0x2032, 0x2037))
+# The parts of one emoji that add nothing: joined emoji, skin tones, variation marks, the second flag letter.
+_X_EMOJI_TAIL = re.compile("\u200d.|[\ufe0f\U0001F3FB-\U0001F3FF\U000E0020-\U000E007F]|(?<=[\U0001F1E6-\U0001F1FF])"
+                           "[\U0001F1E6-\U0001F1FF]")
+_X_LINK = re.compile(r"https?://\S+|(?<![@\w.-])(?:[\w-]+\.)+[A-Za-z]{2,}(?![\w-])(?:/\S*)?")
+# Names people write that read like an address and are none ("bread.pdf"): no website can have these endings.
+_NOT_A_SITE = re.compile(r"\.(?:js|jsx|ts|tsx|css|html?|json|xml|csv|txt|rtf|pdf|epub|docx?|xlsx?|pptx?|jpe?g|png|gif|svg|webp|heic|psd|"
+                         r"mp3|mp4|m4a|m4v|wav|webm|exe|dmg)$", re.IGNORECASE)
+
+
+def _is_x_link(found):
+    return found.startswith("http") or not _NOT_A_SITE.search(found.split("/")[0])
+
+
+def x_links(text):
+    """Every part of a text that X turns into a link."""
+    return [found for found in _X_LINK.findall(text) if _is_x_link(found)]
+
+
+def x_length(text):
+    """The length as X counts it."""
+    text = unicodedata.normalize("NFC", text)
+    links = x_links(text)
+    text = _X_EMOJI_TAIL.sub("", _X_LINK.sub(lambda m: "" if _is_x_link(m.group(0)) else m.group(0), text))
+    return len(links) * _X_LINK_LENGTH + sum(1 if any(a <= ord(c) <= b for a, b in _X_ONE) else 2 for c in text)
+
+
+def length_on(platform, text):
+    """How long a text is where it will be posted, to hold against PLATFORM_CHAR_LIMITS."""
+    return x_length(text) if platform == "twitter" else len(text)
 
 # The plain-language pack: words and phrases that read as filler or machine-written. On by
 # default for every brand; a brand can switch the pack off or add its own.
@@ -101,6 +137,26 @@ class Finding:
 # How a person starts a claim when they list it ("That every piano can be saved"). A single word left over is
 # not taken as the claim: "We guarantee" must not stop "There is no guarantee".
 _LEAD_IN = re.compile(r"^(?:(?:that|we|i)\s+)+(?=\S+\s+\S)")
+# A "claim you never make" is often typed as an instruction: "Never say ...", "Don't promise that ...". Then the claim
+# is what follows, not the whole line.
+# shortcut: English only; in another language the line is looked for as it was typed, and `rules_to_read` misses it.
+_NEVER = r"(?:never|not|cannot|don'?t|do not|can'?t|won'?t|must not|should not|avoid|stop)"
+_SAYING = r"(?:say|claim|promis|guarantee|stat|suggest|imply|writ|post)(?:e?s|e|ing)?"
+_WHO = r"(?:(?:please|we|you|i|they)\s+)?(?:(?:must|should|can|will|may)\s+)?"
+_TO_THEM = r"(?:\s+to\s+(?:anyone|people|customers|clients|patients))?"
+_INSTRUCTION = re.compile(r"^%s%s(?:\s+ever)?\s+(?:%s\s+(?:or|and)\s+)*(?P<verb>%s)%s(?P<that>\s+that)?\s+(?P<claim>.+)$"
+                          % (_WHO, _NEVER, _SAYING, _SAYING, _TO_THEM))
+# What follows is described and not said ("a medical result", "to cure ..."), so the words alone never show every breach.
+_CLAUSE = re.compile(r"\b(?:is|are|will|can(?!')|has|have|does|do|always|never)\b")
+_DESCRIBED = re.compile(r"^(?:to|any|anything|things|something|bad|how|what|whether|about)\b")
+_ORDER = re.compile(r"^(?:please\s+)?(?:never|don'?t|do not|must not|should not|avoid)\s+(?:ever\s+)?(?!\w+s\b)\w+\s+\w|^(?:follow|keep|describe|respect|check|make sure|be|stick to)\s+\w|"
+                    r"^only\s+(?:show|use|post|share|say|talk|mention|name|quote)\b|^no\b.*\b(?:claims?|promises?|without)\b")
+# Right before a listed claim: the brand says it does NOT say it. Nothing may stand between, so a "never" anywhere else
+# in the sentence excuses nothing.
+_DENIED = re.compile(r"(?:\bnever|(?<!why )\bnot|\w+n't|\bcannot|\bno)(?:\s+ever)?\s+(?:%s%s(?:\s+you)?(?:\s+(?:that|to))?"
+                     r"(?:\s+(?:a|an|the|any|your|our|we|it))?\s+)?$" % (_SAYING, _TO_THEM))
+_BUT = re.compile(r"\b(?:unless|without|until|except|but|lightly)\b")
+_AFTER_ALL = re.compile(r"\b(?:guarantee|promise|swear)\s+(?:it|that|this)\b|\bguaranteed\b")
 _STRAIGHT = str.maketrans("\u2018\u2019\u201c\u201d", "''\"\"")
 
 
@@ -108,14 +164,76 @@ def straight_quotes(text):
     return text.translate(_STRAIGHT)
 
 
+def _promises_a_thing(told):
+    """"Never promise free parking" forbids the promise, not the words "free parking"."""
+    return bool(re.match("promis|guarantee", told["verb"]) and not told["that"] and not _CLAUSE.search(told["claim"]))
+
+
 def claim_words(term):
     """The part of a listed claim to look for: lower case, straight quotes, without its lead-in, the quotes around it
-    or the punctuation that ends it. The settings keep it as typed."""
+    or the punctuation that ends it. A line typed as an instruction ("Never say X") is looked for as X. The settings
+    keep it as typed. Never "" for a line that has words: a rule nobody can match is still a rule."""
     words = " ".join(straight_quotes(term).lower().split())
     bare = words.lstrip("\"' ").rstrip(" .,;:!?\u2026\"'")
     if len(bare) < 4:                                       # "Dr." without its stop would also be in "hundred"
         bare = words
-    return _LEAD_IN.sub("", bare)
+    told = _INSTRUCTION.match(bare)
+    if not told:
+        return _LEAD_IN.sub("", bare)
+    claim = told["claim"].lstrip("\"' ")
+    if _promises_a_thing(told):
+        return bare[told.start("verb"):]
+    claim = re.sub(r"^to\s+(?:be able to\s+)?", "", claim)
+    claim = re.sub(r"^(?:(?:a|an|the|any|your|our|can|will)\s+)+", "", _LEAD_IN.sub("", claim))
+    return claim if len(claim) >= 4 else bare
+
+
+def rules_to_read(terms):
+    """The listed lines that tell a person how to behave, or describe a claim without giving its words ("Don't diagnose
+    in posts", "Never promise a medical result"). Their exact words are looked for like any other, and finding none
+    proves nothing, so they are never reported as passed: a person has to read for them."""
+    out = []
+    for term in terms or []:
+        bare = " ".join(straight_quotes(term).lower().split()).strip("\"' .,;:!?\u2026")
+        told = _INSTRUCTION.match(bare)
+        if _DESCRIBED.match(told["claim"]) or _promises_a_thing(told) if told else _ORDER.match(bare):
+            out.append(" ".join(term.split()))
+    return out
+
+
+def _where(term, words):
+    """Each place where lower-case `words` hold a listed claim, from the start of a word: "cure" finds "cures", not
+    "secure". Alphabets after Cyrillic and Armenian join words or write no spaces, so there it may stand anywhere."""
+    edge = r"(?<![^\W\u0590-\U0010ffff])" if term[0].isalnum() and term[0] < "\u0590" else ""
+    return re.finditer(edge + re.escape(term), words)
+
+
+def says(term, words):
+    """Whether lower-case `words` hold a listed line at all, made as a claim or not."""
+    return any(True for _m in _where(term, words))
+
+
+def makes_claim(term, words):
+    """Whether lower-case `words` really make a listed claim. "We never promise a crossing will sail" does not make the
+    claim "crossing will sail"; "We promise a crossing will sail" does, and so does "Never fear, a crossing will sail"."""
+    for m in _where(term, words):
+        rest = words[m.end():]
+        denied = _DENIED.search(words[:m.start()])
+        if denied and not re.search(_SAYING, denied.group(0)) and not re.match(_SAYING + r"\b", term):
+            denied = None                                   # "never" straight before the claim itself only turns it round
+        end = re.search(r"[.!?]", rest)                          # "Who says we don't promise X? We do." denies nothing
+        if not denied or end and end.group() == "?" or _BUT.search(re.split(r"[.!?]", rest)[0]) or _AFTER_ALL.search(rest):
+            return True
+    return False
+
+
+def _own_words(value):
+    """Every word a brand uses in one part of its settings, lower case."""
+    if isinstance(value, dict):
+        return {w for v in value.values() for w in _own_words(v)}
+    if isinstance(value, (list, tuple)):
+        return {w for v in value for w in _own_words(v)}
+    return set(re.findall(r"\w+", value.lower())) if isinstance(value, str) else set()
 
 
 @dataclass
@@ -131,8 +249,11 @@ class Rules:
     banned_phrases: list = field(default_factory=list)
     never_mention: list = field(default_factory=list)
     own_brands: list = field(default_factory=list)
+    own_words: set = field(default_factory=set)         # what the brand calls its own trade, never banned as one word
     drop_terms: list = field(default_factory=list)      # regulated: must never publish
     hold_terms: list = field(default_factory=list)      # regulated: needs disclaimer + sign-off
+    by_hand: bool = False                               # no scheduling service: the person posts, replies included
+    to_read: list = field(default_factory=list)         # listed rules that words alone cannot check (rules_to_read)
     disclaimer: str = ""
     claim_pack: str = "generic"                         # the field's own claim patterns (video/gate.py PACKS)
     doses_with_disclaimer: bool = False                 # an exact dose is held for the disclaimer, not refused
@@ -151,8 +272,11 @@ class Rules:
                 banned_phrases=[p.lower() for p in s["banned_phrases"]],
                 never_mention=list(brand.data.get("never_mention", [])),
                 own_brands=list(brand.data.get("own_brands", [])) + [brand.name],
+                own_words=_own_words([brand.data.get(k) for k in ("business", "pillars", "offers", "audience")]),
                 drop_terms=[claim_words(t) for t in comp.get("drop_terms", [])],
                 hold_terms=[claim_words(t) for t in comp.get("hold_terms", [])],
+                to_read=rules_to_read(comp.get("drop_terms")),
+                by_hand=((brand.data.get("accounts") or {}).get("provider") or "none") == "none",
                 disclaimer=(comp.get("disclaimer") or "").strip(),
                 claim_pack="health" if (brand.data.get("business") or {}).get("regulated") == "health"
                 else comp.get("pack") or "generic",
@@ -162,25 +286,31 @@ class Rules:
 
     def compile(self):
         """Name patterns: the full name, plus a distinctive first word so 'Harbour Street' alone
-        is still caught. Never a pattern under 5 letters, never a generic word, never an own brand.
+        is still caught. Never a pattern under 5 letters, never a generic word, never an own brand, never a
+        word the brand uses about itself ("coffee" for a coffee shop), and only with a capital, as a name has.
+        A name in a script without spaces (Japanese, Chinese, Thai) has no edges to look for, so it counts anywhere;
+        one letter alone would be in half the language.
         The patterns hold straight quotes, so the text they are tried on goes through straight_quotes first."""
         own = {o.lower() for o in self.own_brands}
         seen, out = set(), []
 
-        def add(raw, label):
+        def add(raw, label, flags=re.IGNORECASE):
             if raw not in seen:
                 seen.add(raw)
-                out.append((re.compile(raw, re.IGNORECASE), label))
+                out.append((re.compile(raw, flags), label))
 
         for name in sorted(self.never_mention):
             if not name.strip() or name.lower() in own:
                 continue
-            add(r"(?<!\w)" + re.escape(straight_quotes(name.strip())) + r"(?!\w)", name)
+            before, after = ("", "") if UNSPACED.search(name) and len(name.strip()) > 1 else (r"(?<!\w)", r"(?!\w)")
+            add(before + re.escape(straight_quotes(name.strip())) + after, name)
             parts = name.split()
             if len(parts) >= 2:
                 lead = parts[0]
-                if len(lead) >= 5 and lead.lower() not in _GENERIC_LEAD_WORDS and lead.lower() not in own:
-                    add(r"(?<!\w)" + re.escape(straight_quotes(lead)) + r"(?!\w)", name)
+                if len(lead) >= 5 and lead.lower() not in _GENERIC_LEAD_WORDS and lead.lower() not in own \
+                        and lead.lower() not in self.own_words:
+                    lead = straight_quotes(lead)
+                    add("%s%s(?i:%s)%s" % (before, re.escape(lead[0].upper()), re.escape(lead[1:]), after), name, 0)
         self._never_patterns = out
         return self
 
@@ -206,8 +336,8 @@ def lint_caption(text, platform, rules):
     plat = (platform or "").lower()
 
     limit = PLATFORM_CHAR_LIMITS.get(plat)
-    if limit is not None and len(text) > limit:
-        findings.append(Finding("ERROR", "char-limit", "%d characters; %s allows %d." % (len(text), plat, limit),
+    if limit is not None and length_on(plat, text) > limit:
+        findings.append(Finding("ERROR", "char-limit", "%d characters; %s allows %d." % (length_on(plat, text), plat, limit),
                                 text[max(0, limit - 15):limit + 15].strip()[:60]))
 
     if plat in rules.no_tags_on:
@@ -272,19 +402,23 @@ def lint_caption(text, platform, rules):
 
     plain = " ".join(straight_quotes(low).split())            # a curly quote or a line break hides no claim
     for term in rules.drop_terms:
-        if term and term in plain:
+        if term and makes_claim(term, plain):
             findings.append(Finding("ERROR", "never-publish", "This brand's rules say '%s' must never publish." % term, term))
     for term in rules.hold_terms:
-        if term and term in plain:
+        if term and says(term, plain):
             findings.append(Finding("WARN", "needs-sign-off",
                                     "'%s' needs the brand's disclaimer and a named sign-off before it ships." % term, term))
 
+    named = set()                                             # the full name is tried before its first word: say it once
     for pattern, canonical in rules._never_patterns:
-        m = pattern.search(straight_quotes(text))
+        m = canonical not in named and pattern.search(straight_quotes(text))
         if m:
+            named.add(canonical)
+            found = text[m.start():m.end()]
+            part = "" if len(found) >= len(canonical.strip()) else " '%s' alone counts as that name." % found
             findings.append(Finding("ERROR", "never-mention",
-                                    "'%s' is on this brand's never-mention list. Describe them by industry instead."
-                                    % canonical, text[m.start():m.end()]))
+                                    "'%s' is on this brand's never-mention list.%s Describe them by industry instead."
+                                    % (canonical, part), found))
     return findings
 
 

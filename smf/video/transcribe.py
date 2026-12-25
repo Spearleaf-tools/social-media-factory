@@ -37,8 +37,8 @@ import time
 
 from smf import keys
 from smf.video import gate
-from smf.video.common import (ON_CAMERA_FILE, PLAIN_FILE, READABLE_FILE, TRANSCRIPT_FILE, Transcript, VideoError,
-                              as_brand, fmt_ts, has_audio, locate, minutes_words, probe_duration, programs, read_json,
+from smf.video.common import (ON_CAMERA_FILE, PLAIN_FILE, READABLE_FILE, SOUND_FROM_ZERO, TRANSCRIPT_FILE, Transcript, VideoError,
+                              as_brand, fmt_ts, has_audio, locate, minutes_words, own_or_outside, probe_duration, programs, read_json,
                               recording_dir, resolve, run, sentences_from_words, transcriptions_dir, turns_from_words,
                               write_json_atomic, write_text_atomic)
 
@@ -73,8 +73,8 @@ def cost_words(usd):
 def extract_audio(media, dst):
     """Sound only, one channel, 16 kHz: a small upload that loses nothing a speech model uses."""
     ff, _fp = programs()
-    run([ff, "-y", "-hide_banner", "-loglevel", "error", "-i", media, "-vn", "-ac", "1", "-ar", "16000",
-         "-c:a", "aac", "-b:a", "64k", dst], "pull the sound out of the recording")
+    run([ff, "-y", "-hide_banner", "-loglevel", "error", "-i", media, "-vn", "-af", SOUND_FROM_ZERO, "-ac", "1",
+         "-ar", "16000", "-c:a", "aac", "-b:a", "64k", dst], "pull the sound out of the recording")
     return dst
 
 
@@ -172,7 +172,7 @@ def plan(brand, recording, media):
     """Measure the recording and say what sending it would cost. Touches no network."""
     brand = as_brand(brand)
     recording_dir(brand, recording)                          # validates the name
-    media = media if media and os.path.isfile(media) else resolve(brand, recording, media)     # "Face.mp4" is enough
+    media = own_or_outside(brand, media) if media and os.path.isfile(media) else resolve(brand, recording, media)     # "Face.mp4" is enough
     if not media:
         raise VideoError("That recording could not be found. Give the video or audio file itself.")
     if not has_audio(media):
@@ -265,20 +265,56 @@ def rename_speakers(brand, recording, mapping):
 
 # ----------------------------------------------------------------------------- subtitles
 _SRT_TIME = re.compile(r"(\d+:\d{2}:\d{2}[,.]\d{1,3}|\d+:\d{2}[,.]\d{1,3})\s*-->\s*(\d+:\d{2}:\d{2}[,.]\d{1,3}|\d+:\d{2}[,.]\d{1,3})")
-_SRT_TAG = re.compile(r"<[^>]+>|\{\\[^}]*\}")
+# Only the styling subtitle files really use: "less than 5 g, more than 30%" written with signs is what somebody said.
+_SRT_TAG = re.compile(r"</?(?:b|i|u|s|c|v|font|lang|ruby|rt)(?:[ .][^<>]*)?>|<\d+:\d{2}[\d:.,]*>|\{\\[^}]*\}", re.IGNORECASE)
+
+
+def _cues(text):
+    """[(the line with the times, the lines under it)]. An .srt cue runs to the next line with times, because some
+    programs leave out the blank line between two and others put one inside. In a .vtt file a blank line does end it."""
+    text = (text or "").strip()
+    if text.startswith("WEBVTT"):
+        for block in re.split(r"\r?\n\s*\r?\n", text):
+            lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
+            at = next((i for i, ln in enumerate(lines) if _SRT_TIME.search(ln)), None)
+            if at is not None:
+                yield lines[at], lines[at + 1:]
+        return
+    lines = [ln.strip() for ln in text.splitlines()]
+    at = [i for i, ln in enumerate(lines) if _SRT_TIME.search(ln)]
+    count = int(lines[at[0] - 1]) if at and at[0] and lines[at[0] - 1].isdecimal() else None
+    for i, following in zip(at, at[1:] + [len(lines)]):
+        body, number = lines[i + 1:following], lines[following - 1]
+        # The number of the next cue stands right above its times: after a blank line, or counting on from this one.
+        # Any other number is something that was said.
+        if following < len(lines) and body and number.isdecimal() and (
+                len(body) > 1 and not body[-2] or count is not None and int(number) == count + 1):
+            body, count = body[:-1], int(number)
+        else:
+            count = None
+        yield lines[i], [ln for ln in body if ln]
+
+
+def read_subtitles(path):
+    """(text, True when the letters had to be guessed). Subtitle programs save in UTF-8, in UTF-16 with its mark, or in the
+    old Windows way, and the file does not always say which."""
+    with open(path, "rb") as f:
+        data = f.read()
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return data.decode("utf-16", "replace"), False
+    try:
+        return data.decode("utf-8-sig"), False
+    except UnicodeDecodeError:
+        return data.decode("cp1252", "replace"), True
 
 
 def parse_srt(text):
     """Subtitle text -> [{"start", "end", "text", "speaker": ""}]. Cue numbers are optional and
     styling tags are dropped."""
     segments = []
-    for block in re.split(r"\r?\n\s*\r?\n", (text or "").strip()):
-        lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
-        at = next((i for i, ln in enumerate(lines) if _SRT_TIME.search(ln)), None)
-        if at is None:
-            continue
-        m = _SRT_TIME.search(lines[at])
-        body = _SRT_TAG.sub("", " ".join(lines[at + 1:])).strip()
+    for times, lines in _cues(text):
+        m = _SRT_TIME.search(times)
+        body = _SRT_TAG.sub("", " ".join(lines)).strip()
         if not body:
             continue
 
@@ -295,25 +331,33 @@ def parse_srt(text):
     return segments
 
 
-def ingest_srt(brand, recording, srt_path, media=None):
+def ingest_srt(brand, recording, srt_path, media=None, again=False):
     """File an editor's subtitle file as this recording's transcript. Its times match the edited
-    video it was made for, which is the point: the cut list will refer to a file the editor has."""
+    video it was made for, which is the point: the cut list will refer to a file the editor has.
+    A transcript that knows every word is only replaced when asked for by name (`again`)."""
     brand = as_brand(brand)
     asked = bool(media)
     # A bare file name means the one in the recording's folder, the same as for --media elsewhere.
-    srt_path = srt_path and (srt_path if os.path.isfile(srt_path) else resolve(brand, recording, srt_path))
+    srt_path = srt_path and (own_or_outside(brand, srt_path) if os.path.isfile(srt_path) else resolve(brand, recording, srt_path))
     if not srt_path:
         raise VideoError("That subtitle file could not be found.")
-    with open(srt_path, "r", encoding="utf-8-sig", errors="replace") as f:
-        segments = parse_srt(f.read())
+    text, guessed = read_subtitles(srt_path)
+    segments = parse_srt(text)
     if not segments:
         raise VideoError("No subtitles could be read from '%s'. It should be an .srt file." % os.path.basename(srt_path))
     if media:
-        media = media if os.path.isfile(media) else resolve(brand, recording, media)
+        media = own_or_outside(brand, media) if os.path.isfile(media) else resolve(brand, recording, media)
     if media is None and asked:
         raise VideoError("The video these subtitles belong to could not be found.")
+    if not again and os.path.isfile(os.path.join(transcriptions_dir(brand, recording), TRANSCRIPT_FILE)) \
+            and Transcript.load(brand, recording).word_level:       # a damaged one stops here too, and is kept
+        raise VideoError("'%s' already has a transcript with the time of every word. Subtitles would wipe it and its voice "
+                         "names, and getting it back can mean paying again. Nothing was changed. If you really want the "
+                         "subtitles instead, add --again." % recording)
     source = {"media": locate(brand, media) if media else "", "media_name": os.path.basename(media) if media else "",
               "made_by": "an editor's subtitle file (%s)" % os.path.basename(srt_path),
               "transcribed_at": time.strftime("%Y-%m-%d %H:%M:%S"),
               "note": "Sentence times only. No word times and no voice labels."}
+    if guessed:
+        source["letters_guessed"] = True
     return write_transcript(brand, recording, words=[], segments=segments, source=source)

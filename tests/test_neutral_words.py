@@ -73,7 +73,6 @@ EXCEPTIONS = {
     ],
     "README.md": [
         ("Claude, ChatGPT (Codex), Google Antigravity (Gemini), Grok Build and others.", "which AI tools can run it"),
-        ("That PDF is written for Claude.", "true of the PDF until it is made again"),
         ("Claude app, that's in the **Code** tab", "where one tool keeps its Open folder button"),
     ],
     "HELP.md": [

@@ -114,6 +114,10 @@ def do_titles(brand, a):
         warnings = V.add_title(brand, brief, text, pattern)
         V.save(brand, brief)
         _say(["Added: %s" % text] + ["  advice: " + w for w in warnings])
+    if a.drop is not None:
+        gone = V.drop_title(brief, a.drop)
+        V.save(brand, brief)
+        _say("Dropped: %s" % gone["text"])
     if a.choose:
         picked = V.choose_title(brief, a.choose)
         V.save(brand, brief)
@@ -163,8 +167,9 @@ def _set(brand, a):
                 brief["description"][key] = [str(x).strip() for x in (desc[key] or []) if str(x).strip()]
         done.append("the description")
     if a.chapters:
-        brief["chapters"] = D.parse_chapters(read_text(a.chapters, "The chapters file"))
+        brief["chapters"], left = D.read_chapters(read_text(a.chapters, "The chapters file"))
         done.append("%d real chapters" % len(brief["chapters"]))
+        _say(["Not read as a chapter: \"%s\". A chapter is a time and a name, like 04:30 The poke test." % ln[:80] for ln in left])
     if a.tags is not None:
         brief["tags"] = [t.strip() for t in a.tags.split(",") if t.strip()]
         done.append("the tags")
@@ -208,7 +213,7 @@ def _tag_links(brand, brief, a):
             group[key], too_long = tag_words(brand, group[key], "youtube", "youtube-" + brief["video_id"])
             if too_long:
                 _say("A link to the website was left without its tag, because the words would be too long for YouTube.")
-    if a.stage:
+    if a.stage or a.offer:
         tag(brief["call_to_action"], "link")
     if a.description:
         for key in ("opening", "answer", "text"):
@@ -336,11 +341,14 @@ def do_thumbnail(brand, a):
         _say(["These thumbnails cannot be drawn yet:"] + ["  - " + p for p in problems])
         return 1
     if a.check:
-        V.save(brand, brief)
-        _say("These %d concepts can be drawn." % len(specs))
+        _say("These %d concepts can be drawn. Nothing was drawn or saved." % len(specs))
         return 0
     out = os.path.join(V.video_dir(brand, a.video), "thumbnails")
     _files, report = TH.render(brand, specs, out, proof_ids=brief.get("proof_ids"), title=brief.get("chosen_title") or "")
+    failed = [str(row["name"]) for row in report["thumbnails"] if not TH._passed(row)]
+    unpicked = brief.get("chosen_thumbnail") if str(brief.get("chosen_thumbnail")) in failed else ""
+    if unpicked:
+        brief["chosen_thumbnail"] = ""
     V.save(brand, brief)
     _say("Drew %d thumbnails into %s, in the thumbnails folder." % (len(report["thumbnails"]), _where(brand, a.video)))
     for row in report["thumbnails"]:
@@ -354,6 +362,8 @@ def do_thumbnail(brand, a):
         _say(["    FIX THIS: %s." % p for p in row["word_problems"]])
         if row["please_look"]:
             _say("    LOOK: %s." % row["please_look"])
+    if unpicked:
+        _say("'%s' was the chosen one. As it is now it does not pass, so no thumbnail is chosen until one does." % unpicked)
     if any(row["layout"] in TH.PRESENTER for row in report["thumbnails"]):
         _say("To mark the face and the prop, open the copies ending -grid.png: the lines are 80 apart.")
     if report["side_by_side"]:
@@ -440,6 +450,10 @@ def do_questions(brand, a):
             raise YouTubeError("Give at least one keyword export with --file (a CSV saved from any keyword tool).")
         corpus = Q.build(brand, a.file)
         _say(_slate_lines(brand, corpus["summary"]) +
+             ["  '%s' has no column of monthly searches the Factory could find, so its phrases count as having none."
+              % f["file"] for f in corpus["files"] if not f.get("volume_known", True)] +
+             (["  %d of the phrases are not in these files. They stay because of what was already decided about them."
+               % corpus["kept_from_before"]] if corpus["kept_from_before"] else []) +
              ["The review sheet is in %s's Strategy folder, under youtube-questions (review.html). Open it in a "
               "browser, make the decisions, save the file it gives you, then hand that file back." % brand.name])
         return 0
@@ -492,7 +506,8 @@ def _what_they_would_approve(brand, brief, step):
         return []
     from smf.youtube import publish as PB
     post = AP.as_post(brand, brief)
-    return PB.what_goes_out(brand, brief, post) if len(post.media_paths) == 2 else []
+    return PB.what_goes_out(brand, brief, post) + ["Open the thumbnail picture and look at it with them: it goes up as it is."] \
+        if len(post.media_paths) == 2 else []
 
 
 def do_approve(brand, a):
@@ -608,6 +623,7 @@ def _parser():
     p.add_argument("--pattern")
     p.add_argument("--from-keyword", dest="from_keyword", action="store_true")
     p.add_argument("--tail")
+    p.add_argument("--drop", type=int, metavar="NUMBER", help="take one option off the list")
     p.add_argument("--choose")
 
     p = step("set", "fill in the opening, structure, ask, description, tags")

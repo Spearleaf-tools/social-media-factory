@@ -23,7 +23,7 @@ from __future__ import annotations
 import re
 from urllib.parse import unquote_plus, urlsplit
 
-from smf.studio.lint import PLATFORM_CHAR_LIMITS
+from smf.studio.lint import PLATFORM_CHAR_LIMITS, length_on
 
 # Not Instagram or TikTok (a link in a caption or comment is plain text), nor Pinterest and Google Business
 # (their link is a separate field). YouTube only for long videos: links under Shorts cannot be tapped.
@@ -94,7 +94,7 @@ def tag_words(brand, words, platform, content_id, tappable=True):
         return bare, False
     content = re.sub(r"[^a-z0-9]+", "-", str(content_id).lower()).strip("-")
     out = _tagged(bare, website(brand), SOURCE.get(platform, platform), content)
-    if out != bare and len(out) > PLATFORM_CHAR_LIMITS.get(platform, len(out)):
+    if out != bare and length_on(platform, out) > PLATFORM_CHAR_LIMITS.get(platform, float("inf")):
         return bare, True
     return out, False
 

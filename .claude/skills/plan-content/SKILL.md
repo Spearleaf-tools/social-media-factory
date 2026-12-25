@@ -19,8 +19,9 @@ it from them. That is the fastest way to better topics.
 ## 1. Read the brand
 
 `factory.py topics inputs --brand <id>` prints one page: the business, pillars, audience
-problems and real questions, offers, verified facts, proof, and research already gathered. Read
-it yourself. It labels every line with the pointer to use as `source_ref`.
+problems and real questions, what they teach, offers, verified facts, proof, and every topic they already
+had, week by week. Read it yourself. It labels every line with the pointer to use as `source_ref`. Never
+propose a topic from that last list again, unless they ask for it.
 
 If they bring their own topic ("write about our new class"), skip to step 3 with that topic.
 You still look in the inputs for the facts and proof that back it up.
@@ -53,14 +54,16 @@ exactly that form, so the weeks stay in order. For each topic they like:
 Add `--lane news` for anything timely (it skips the drip and goes out at once) or `--lane opinion`
 for a stance that needs no receipt. Add `--proof PRF-0003` to tie it to proof items.
 
-Then record their decision, one of:
+`topics list --brand <id> --run <run>` shows each topic with its id. Then record their decision, one of:
 - `factory.py topics approve --brand <id> --run <run> --id <topic id>`
 - `factory.py topics cut --brand <id> --run <run> --id <topic id>`
 - `factory.py topics revise --brand <id> --run <run> --id <topic id> --note "<what to change>"`
 
-After a `revise`, rework only that topic and show it again. Finish with
+After a `revise`, rework only that topic and show it again. Save the new version in its place, never as
+a second topic: `factory.py topics add --brand <id> --run <run> --replaces <topic id> --title "<new title>"`
+(add `--source-ref` or `--pillar` only when they change too). Then record their decision on it. Finish with
 `factory.py topics check --brand <id> --run <run>`: it refuses any approved topic with no
-source, or whose pointer leads nowhere.
+source, and names each pointer that leads nowhere. Fix those before you plan.
 
 Three approved topics is a good week for one person. More is fine.
 

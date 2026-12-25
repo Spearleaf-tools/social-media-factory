@@ -33,7 +33,9 @@ import shutil
 import tempfile
 import time
 from pathlib import Path
+from urllib.parse import quote, unquote
 
+from smf import brands
 from smf.brands import BrandError, replace_patiently
 from smf.studio.render.kit import IMAGE_EXTENSIONS, _inside
 
@@ -80,14 +82,21 @@ def brand_image(brand, rel):
     if "://" in text or text.lower().startswith(("data:", "//")):
         raise BrandError("'%s' is a web address. Save the picture into %s's brand kit photos folder first; "
                          "pictures are never fetched while drawing" % (text[:60], brand.name))
-    wanted = Path(text)
-    path = wanted if wanted.is_absolute() else Path(brand.home) / wanted
+    path = Path(brand.home) / text                          # an absolute path stays as it is
+    if "%" in text and not path.is_file():                  # a name with a space or a bracket in it, as in_a_design writes it
+        path = Path(brand.home) / unquote(text)
     if not (_inside(path, photos_dir(brand)) or _inside(path, Path(brand.kit_dir) / "logos")):
         raise BrandError("the picture '%s' is not in %s's own photos folder (Brand/brand-kit/photos) or its logos "
                          "folder. Only a brand's own folder is used for its pictures" % (text, brand.name))
     if not path.is_file() or path.suffix.lower() not in IMAGE_EXTENSIONS:
         raise BrandError("the picture '%s' was not found, or is not a PNG, JPG or WebP file" % text)
     return path
+
+
+def in_a_design(rel):
+    """How a free design names this picture: spaces, quotes and brackets would end the name early, so they are
+    written the way a web address writes them (%20)."""
+    return "brand:" + re.sub(r"[\s'\"()<>%&]", lambda m: quote(m.group(), safe=""), rel)
 
 
 def read_record(path):
@@ -113,6 +122,10 @@ def file_image(brand, source_file, source, where_from="", licence="", shows_pers
     src = Path(source_file)
     if not src.is_file() or src.suffix.lower() not in IMAGE_EXTENSIONS:
         raise BrandError("'%s' was not found, or is not a PNG, JPG or WebP file" % src.name)
+    others = [Path(brands.CLIENT_DIR) / other for other in brands.list_brands() if other != brand.id]
+    if any(folder.samefile(other) for folder in src.resolve().parents for other in others):     # whatever its capitals or links
+        raise BrandError("'%s' is inside another brand's folder, so it was not filed for %s. One brand's pictures are never "
+                         "used for another" % (src.name, brand.name))
     if src.stat().st_size > MAX_IMAGE_BYTES:
         raise BrandError("'%s' is very large (over 40 MB). Save a smaller copy and file that" % src.name)
     if source != "own" and not str(where_from or "").strip():

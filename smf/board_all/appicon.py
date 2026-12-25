@@ -104,7 +104,8 @@ def add(confirm=False, system=None, folder=None, python=None, runner=None, state
     record_path, record = _record(state_dir or bootstrap.STATE_DIR)
     if os.path.lexists(path) and record.get("path") != path:
         raise AppError("There is already something called '%s' there that this copy of the Factory did not make, so "
-                       "nothing was changed: %s" % (NAME, path))
+                       "nothing was changed: %s. If it is from the Factory's earlier folder, delete it yourself and ask "
+                       "again." % (NAME, path))
     if not python:
         raise AppError("The Social Media Factory is not set up on this computer yet, so there is nothing to open.")
     lines = ["%s %s that opens the page of all your brands:" % (
@@ -137,10 +138,16 @@ def add(confirm=False, system=None, folder=None, python=None, runner=None, state
     return lines
 
 
-def remove(confirm=False, state_dir=None):
+def remove(confirm=False, state_dir=None, system=None, folder=None):
     record_path, record = _record(state_dir or bootstrap.STATE_DIR)
     path, made = record.get("path"), record.get("made") or {}
     if not path:
+        system = system or platform.system()
+        there = _place(system, folder) if system in ("Darwin", "Windows") else ""
+        if there and os.path.lexists(there):
+            return ["There is one called '%s', but this copy of the Factory did not make it, so it was left alone: %s. If it "
+                    "is from the Factory's earlier folder, delete it yourself: it opens that folder, not this one."
+                    % (NAME, there)]
         return ["This copy of the Factory has not made anything to double-click, so there is nothing to remove."]
     files = {os.path.join(path, *n.split("/")) if n else path: n for n in made}
     changed = [f for f, n in files.items() if os.path.lexists(f)

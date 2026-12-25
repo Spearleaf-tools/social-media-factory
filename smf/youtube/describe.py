@@ -29,6 +29,7 @@ lays them out and checks them.
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from smf.studio import grounding
 from smf.studio.links import untagged
@@ -52,11 +53,12 @@ CATEGORIES = ("FILM_ANIMATION", "AUTOS_VEHICLES", "MUSIC", "PETS_ANIMALS", "SPOR
               "SCIENCE_TECHNOLOGY", "NONPROFITS_ACTIVISM")
 ROUND_TO = 5                     # planned chapter times are rounded to five seconds
 
-_STAMP = re.compile(r"^\s*(?:(\d{1,2}):)?(\d{1,2}):(\d{2})(?!\d)[\s\-:|]*(.*)$")
+_STAMP = re.compile(r"^\s*(?:(\d{1,2}):)?(\d{1,2}):(\d{2})(?!\d)[\s\-\u2013\u2014:|]*(.*)$")
+_BRACKETED = re.compile(r"^\s*[\[(]([\d:]+)[\])]")          # [00:40] or (00:40), as some editors write their markers
 _POSITION_NAME = re.compile(r"^(?:part|section|chapter|segment|step)\s*\d+\s*$|^(?:intro|introduction|outro|"
                             r"conclusion|the end)\s*$", re.IGNORECASE)
 _URL = re.compile(r"https?://\S+")
-_HASHTAG = re.compile(r"(?<!\w)#[A-Za-z]\w*")
+_HASHTAG = re.compile(r"(?<!\w)#[^\W\d_]\w*")
 _PLACEHOLDER = re.compile(r"\bTODO\b")
 
 
@@ -89,6 +91,16 @@ def parse_chapters(text):
         at = int(m.group(1) or 0) * 3600 + int(m.group(2)) * 60 + int(m.group(3))
         out.append({"at": at, "title": m.group(4).strip()})
     return out
+
+
+def read_chapters(text):
+    """(chapters, lines that were not understood) from a list of times somebody made, in the shapes editors write them."""
+    good, left = [], []
+    for line in [ln.strip() for ln in str(text or "").splitlines() if ln.strip()]:
+        found = parse_chapters(_BRACKETED.sub(r"\1 ", line))
+        good += found
+        left += [] if found else [line]
+    return good, left
 
 
 def format_chapters(chapters):
@@ -187,6 +199,11 @@ def needs_disclaimer(brand):
     return text if (text and regulated not in ("", "none")) else ""
 
 
+def _tag_word(tag):
+    """A hashtag without its sign, spaces and punctuation, in any alphabet (the vowel signs of Hindi are marks)."""
+    return "".join(ch for ch in unicodedata.normalize("NFC", str(tag)) if ch.isalnum() or unicodedata.category(ch) in ("Mn", "Mc"))
+
+
 def build(brand, brief):
     """The description for one video, laid out in the fixed order. Words come from the brief:
     nothing is composed here. Whatever is still missing is left as a visible TODO so the check
@@ -219,7 +236,7 @@ def build(brand, brief):
         lines += [standing]
     if who or standing:
         lines.append("")
-    tags = ["#" + re.sub(r"[^A-Za-z0-9]", "", str(t)) for t in (desc.get("hashtags") or []) if str(t).strip()]
+    tags = ["#" + _tag_word(t) for t in (desc.get("hashtags") or []) if str(t).strip()]
     tags = [t for t in tags if len(t) > 1]
     if tags:
         lines.append(" ".join(tags[:HASHTAGS_AIM]))

@@ -49,6 +49,7 @@ import json
 import os
 import re
 import time
+import unicodedata
 
 from smf import brands as B
 from smf.studio import contract as post_contract
@@ -111,7 +112,9 @@ class DescribeError(VideoError):
 
 # ----------------------------------------------------------------------------- small text tools
 def _squash(text):
-    return re.sub(r"[^a-z0-9]+", " ", (text or "").lower().replace("\u2019", "'").replace("'", "")).strip()
+    """Lower-case words with single spaces, in any alphabet: letters, their marks and digits are kept, all else is a space."""
+    plain = unicodedata.normalize("NFC", text or "").lower().replace("\u2019", "'").replace("'", "")
+    return " ".join("".join(c if unicodedata.category(c)[0] in "LNM" and c not in "\ufe0e\ufe0f" else " " for c in plain).split())
 
 
 def _posts_to(brand):
@@ -646,7 +649,7 @@ def check_text(text, brand, platform, ctx, rules=None, gate_rules=None, passages
 
     # 2. what the brand's gate says about these words
     verdict = gate.check(text, gate_rules)
-    carries = bool(ctx.disclaimer) and _squash(ctx.disclaimer) in _squash(text)
+    carries = bool(_squash(ctx.disclaimer)) and _squash(ctx.disclaimer) in _squash(text)
     if verdict.status == gate.DROP:
         problems.append("It makes a claim %s never publishes: %s." % (brand.name, "; ".join(verdict.reasons)))
     elif verdict.status == gate.HOLD and not (ctx.gate == gate.HOLD and carries):

@@ -260,7 +260,13 @@ def keyword_ends_at(title, keyword):
 
 # ----------------------------------------------------------------------------- promises in a title
 _YEAR = re.compile(r"(?<!\d)(20\d\d)(?!\d)")
-_MINUTES = re.compile(r"\b(?:in|under|in under|in just)?\s*(\d{1,3})\s*[- ]?\s*min(?:ute)?s?\b", re.IGNORECASE)
+# A running time in a TITLE: "in 6 minutes", "in under 8 minutes", "a 5-minute guide", "(6 min)". Any other number of
+# minutes ("wait 5 minutes") is a fact like "18 hours".
+# What sets a time aside from the fact check is always read as a promise too: _THIS_VIDEO is part of _MINUTES.
+_OWN_TIME = r"\bin (?:just )?the next (\d{1,3})[- ]?min(?:ute)?s?\b|\b(\d{1,3})[- ]?min(?:ute)?s? video\b"
+_THIS_VIDEO = re.compile(_OWN_TIME, re.IGNORECASE)
+_MINUTES = re.compile(_OWN_TIME + r"|\b(?:in|under|within)\s+(?:(?:just|only|about|under|less than)\s+)*(\d{1,3})[- ]?min(?:ute)?s?\b"
+                      r"|\b(?!1 )(\d{1,3})(?:[- ]?minute|-min)\b(?=\s+[^\W\d])|\(\s*(\d{1,3})[- ]?min(?:ute)?s?\s*\)", re.IGNORECASE)
 _NUMBER_WORDS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
                  "ten": 10, "eleven": 11, "twelve": 12}
 _PARTS = re.compile(r"(?<![\w.])(\d{1,2}|%s)\s+(?:\w+\s+){0,2}?(%s)\b"
@@ -274,8 +280,8 @@ def year_stamps(title, today=None):
 
 
 def promised_minutes(title):
-    m = _MINUTES.search(str(title or ""))
-    return int(m.group(1)) if m else None
+    """The running time a title promises, the shortest when it names two, or None."""
+    return min((int(n) for m in _MINUTES.finditer(str(title or "")) for n in m.groups() if n), default=None)
 
 
 def promised_parts(title):
@@ -293,8 +299,10 @@ _GLUED_UNIT = re.compile(r"(\d)(?![KkMm](?!\w))(?=[A-Za-z])")
 def claims_only(title, today=None):
     """Text made ready for the fact check. Two things happen to a COPY of it.
 
-    Promises about the video itself are taken out: a year used as a label and a running time are
-    not facts about the world, and are checked separately, against the calendar and the plan.
+    Promises about the video itself are taken out: a year used as a label and "in the next 6
+    minutes" are not facts about the world. Any other time is ("rest it for 45 minutes"). A title
+    promises its running time in more ways, so `check_title` takes those out first and checks them
+    against the plan.
 
     A number glued to its unit is pulled apart ("72h" becomes "72 h", "5kg" becomes "5 kg"),
     because the fact check reads a number only when it stands alone, and a figure on a thumbnail
@@ -303,7 +311,7 @@ def claims_only(title, today=None):
     text = str(title or "")
     for y in year_stamps(text, today):
         text = re.sub(r"(?<!\d)%d(?!\d)" % y, "this year", text)
-    return _GLUED_UNIT.sub(r"\1 ", _MINUTES.sub(" a few minutes", text))
+    return _GLUED_UNIT.sub(r"\1 ", _THIS_VIDEO.sub("a few minutes", text))
 
 
 # ----------------------------------------------------------------------------- signals and score
@@ -368,7 +376,7 @@ def signals(title, keyword=None, own_names=()):
                   "why": "; ".join(gap_bits) if gap_bits else "nothing in it makes a viewer want the next sentence"})
 
     specific = []
-    digits = [d for d in re.findall(r"\d+(?:\.\d+)?", claims_only(text)) if d]
+    digits = [d for d in re.findall(r"\d+(?:\.\d+)?", claims_only(_MINUTES.sub(" a few minutes", text))) if d]
     if digits or promised_parts(text):
         specific.append("a number")
         if any(float(d) % 5 for d in digits):
@@ -473,7 +481,7 @@ def check_title(brand, title, keyword=None, proof_ids=(), length_minutes=None, p
                 warnings.append("The search phrase finishes at character %d. Move it to the front so it is seen "
                                 "before a phone cuts the title off." % end)
 
-    report = grounding.ground_draft(claims_only(text, today), brand, proof_ids=proof_ids)
+    report = grounding.ground_draft(claims_only(_MINUTES.sub(" a few minutes ", text), today), brand, proof_ids=proof_ids)
     if report["ungrounded"]:
         problems.append("The title states %s, which does not trace to anything in %s's facts, research or linked "
                         "proof. If it is true, record it as a fact with its source first; if it cannot be backed "

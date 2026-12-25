@@ -24,6 +24,11 @@ already be in this folder, and the check that protected them in the other app ma
 one. After an update, Mission Control has to be closed and opened once so the new version is the one running:
 `factory.py boards --stop`, or, when they keep it always on, off and on again (the **review** skill's
 all-brands.md, "Keep it always on").
+An update is a new folder, and jobs that run by themselves and the app icon still belong to the old one. If they
+had any, run `--daily show` or `--always show` here: it says when a job still starts the earlier folder, and adding it
+again (after their yes) moves it. The app icon is removed from the old folder (`factory.py boards --app off`) before
+that folder is deleted. Two files are worth copying from the old folder's `.factory` when they are there:
+`live-tests.jsonl` (what they have tested) and `mission-control.json` (their logo and hidden brands).
 
 ## Step 1. Is there any Python on this computer?
 
@@ -73,7 +78,8 @@ path is long (a Windows limit). Run `PY factory.py where` and use the path it pr
 
 Run `factory.py doctor`. It draws a test card and checks the pieces by actually using them.
 Tell them the result in one sentence. If something shows PROBLEM, fix it before moving on
-(re-run setup with `--force`, then doctor again).
+(re-run setup with `--force`, and with `--tier video` too when the problem is the video packages, the video
+program or the title renderer; then doctor again).
 
 ## Step 4. What do they want to make? Then, and only then, keys.
 
@@ -102,7 +108,8 @@ that service from `smf/services.json` and go **one step at a time**, waiting for
    accounts can connect.
 4. Each of the `steps`, in order. Say what they should see after it. Screens change: if what they
    see doesn't match, ask for a screenshot with nothing private showing.
-5. Adding the key (below), then checking it.
+5. Adding the key (below), then checking it. For Metricool, the key alone does not switch scheduling on. Do
+   that for each brand that will use it: the **post** skill, "First time only".
 6. Tell them `remove`: how to take the access away later.
 The `always` rules hold throughout. If they're setting it up for someone else, the business owns the
 account; a helper gets their own login where the service has one, never the owner's password.

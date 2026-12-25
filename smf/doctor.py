@@ -209,6 +209,9 @@ def main(args):
                        ["PIL", "numpy", "flask", "requests", "markdown", "playwright", "tzdata"])
                 record("timezones", check_timezones)
                 record("page renderer", check_renderer, scratch)
+            else:
+                results.append({"check": "core packages", "ok": False, "seconds": 0,
+                                "detail": "setup stopped before they were installed. Run it again (python factory.py setup)"})
             if "video" in tiers:
                 record("video packages", check_imports, "video", ["faster_whisper", "cv2", "scipy", "static_ffmpeg"])
                 record("video program", check_video, scratch)

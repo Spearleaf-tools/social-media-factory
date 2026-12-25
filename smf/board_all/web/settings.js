@@ -32,8 +32,8 @@ const MCSettings = (() => {
   }
   function brandPart(list) {
     return list.length
-      ? `<div class="box">${list.map(b => `<div class="planrow"><b>${esc(b.name)}</b><a class="btn sm" href="${top}summary/${encodeURIComponent(b.id)}/">See its summary</a></div>`).join('')}</div>${sayBox('Add a brand')}`
-      : `<p class="lead">You have not set up a brand yet. Your AI asks what your business is, then a page opens here with a few short questions.</p>${sayBox('Set up my brand')}`;
+      ? `<div class="box">${list.map(b => `<div class="planrow"><b>${esc(b.name)}</b><a class="btn sm" href="${top}summary/${encodeURIComponent(b.id)}/">See its summary</a></div>`).join('')}</div>${sayBox(data.asks.add_brand)}`
+      : `<p class="lead">You have not set up a brand yet. Your AI asks what your business is, then a page opens here with a few short questions.</p>${sayBox(data.asks.setup)}`;
   }
   function draw() {
     const b = box();

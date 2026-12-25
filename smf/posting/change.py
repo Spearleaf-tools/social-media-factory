@@ -7,6 +7,10 @@
 
 All of it is a preview unless --confirm is given.
 
+A POST SAVED TO PUT UP BY HAND (in a ready-to-post folder) is listed and moved too, on this computer only: it
+needs no scheduling service, and only its planned time changes. The person's yes was to its words and pictures,
+so it stays exactly as it was. The folder it was saved in is never rewritten, and keeps the old day in its name.
+
 THE ORDER OF A REAL PULL-BACK (what makes a crash safe)
   check -> look -> claim -> last look -> ask the service to delete -> settle -> tidy up
 CHECK: the posting record has this one booking, on this brand's own account, with the service's own
@@ -29,6 +33,12 @@ new booking is made before the old one is touched.
 A NEW VERSION (first_comment.py) goes the same way at the same time: the only difference is its first
 comment, and a person has approved exactly that version while the old booking stood. The claim carries
 their approval, so whichever run finishes the pull-back puts that version, and no other, in the batch.
+
+THE SAME ACCOUNT. A new booking goes only where the old one was: the same account, still pointing at the same
+page or profile. When the brand's links changed since, the old booking stays and the person is told.
+
+A POST THE NETWORK REFUSED still has its entry on the calendar, marked ERROR. It goes the same way, whatever
+its time was: taking it back frees it for a new approval, and moving it books it again at the new time.
 """
 from __future__ import annotations
 
@@ -42,13 +52,14 @@ from zoneinfo import ZoneInfo
 
 from smf import brands
 from smf.posting import accounts as A
+from smf.posting import hand_posted as H
 from smf.posting import promote as PR
 from smf.posting import results as R
 from smf.posting import send as SEND
 from smf.posting import shorts as SH
 from smf.posting import state as S
 from smf.posting.ledger import (BY_HAND_ID, LOCK_STALE_SECONDS, NOT_FOUND_AFTER_SECONDS, OWNS_ENTRY, UNSETTLED,
-                                WITHDRAWING, Ledger, _text_sha, operation_key, standing)
+                                WITHDRAWING, Ledger, _text_sha, network_unknown, operation_key, standing, words_sha)
 from smf.posting.provider import DryRunViolation, ProviderError
 from smf.studio import posts as P
 from smf.studio.lint import Rules
@@ -58,7 +69,7 @@ BOOKED = ("sent", "confirmed")
 STATUS_SAYS = {
     "PUBLISHED": "it has already gone out, so it can only be removed on the network itself",
     "PUBLISHING": "it is going out right now",
-    "ERROR": "the network refused it, so it is not waiting to go out. Run a results check to see why",
+    "ERROR": "the network refused it, so it will not go out by itself. Give it a new time, or take it back",
     "AWAITING_CONFIRMATION": "it is waiting for someone to confirm it in the network's own app",
     "DRAFT": "someone turned it into a draft in the scheduling service, so look at it there",
 }
@@ -103,8 +114,8 @@ def _label(brand, op):
 
 
 def _same_words(op, text):
-    if op.get("text_sha"):
-        return _text_sha(text) == op["text_sha"]
+    if words_sha(op):
+        return _text_sha(text) == words_sha(op)
     return text.strip().startswith((op.get("text_start") or "").strip()[:60])      # an older record
 
 
@@ -186,14 +197,27 @@ def _on_calendar(brand, provider, op, operations):
             if e["id"] == str(op["provider_post_id"]):
                 return e, []
     owned = {str(o.get("provider_post_id")) for o in operations.values() if o["state"] in OWNS_ENTRY}
-    return None, [e for e in entries if e["id"] not in owned and op["platform"][:4] in e["network"]
+    return None, [e for e in entries if e["id"] not in owned and (op["platform"][:4] in e["network"] or network_unknown(e))
                   and _same_words(op, e["text"])]
 
 
+def _account_moved(brand, op):
+    """Why a new booking of this send would not go where the old one went, or ""."""
+    try:
+        now = brand.target(op["identity"], op["platform"])
+    except brands.BrandError as e:
+        return str(e)
+    was, is_now = str(op.get("destination") or ""), str(now.get("destination") or "")
+    if now.get("provider_brand_id") == op.get("provider_brand_id") and (not was or not is_now or was == is_now):
+        return ""                                       # a send from before December 2026 did not note the page
+    return ("the %s account of '%s' is not the one it was booked on any more, so the new booking would go somewhere else. If "
+            "that is what you want, take it back, approve it and schedule it again" % (op["platform"], op["identity"]))
+
+
 def _look(brand, provider, op, operations, comment=None):
-    """When the calendar says it goes out. ChangeError unless its entry is exactly what was sent,
-    still waiting, and far enough away. `comment` is given when a new version is to take its place: the
-    first comment that was sent."""
+    """(when the calendar says it goes out, why the network refused it or ""). ChangeError unless its entry is
+    exactly what was sent, and either still waiting and far enough away, or refused by the network. `comment`
+    is given when a new version is to take its place: the first comment that was sent."""
     if op["provider_post_id"] in ("", BY_HAND_ID):
         raise ChangeError("the record has no number for it on the scheduling service, so it cannot be found there for "
                           "certain. Remove it in the service, then record that with --already-removed")
@@ -202,12 +226,16 @@ def _look(brand, provider, op, operations, comment=None):
         raise ChangeError("it is not on the scheduling service's calendar. If someone removed it there, record that with "
                           "--already-removed")
     status = "DRAFT" if entry["draft"] else entry["status"]
-    if status != "PENDING":
+    refused = status == "ERROR" and comment is None
+    if status != "PENDING" and not refused:
         raise ChangeError(STATUS_SAYS.get(status, "the scheduling service calls it '%s', not waiting to go out" % status))
     if "," in entry["network"] or op["platform"][:4] not in entry["network"]:
         raise ChangeError("the scheduling service now has it going to %s, not just %s, so someone changed it there"
                           % (entry["network"] or "no network", op["platform"]))
-    if _text_sha(entry["text"]) != op.get("text_sha"):
+    if not words_sha(op):
+        raise ChangeError("this old record holds only the start of its words, so nobody can say for certain that the one on "
+                          "the scheduling service is it. Change it there, then record that with --already-removed")
+    if _text_sha(entry["text"]) != words_sha(op):
         raise ChangeError("its words on the scheduling service are not the words that were sent, so someone changed it "
                           "there. Look at it there and decide which is right")
     if comment is not None and entry.get("first_comment") and SEND._norm(entry["first_comment"]) != SEND._norm(comment):
@@ -217,9 +245,9 @@ def _look(brand, provider, op, operations, comment=None):
     except (ValueError, KeyError):
         raise ChangeError("the scheduling service gave no time for it that could be read")
     late = _too_late(_when(op), when, margin=P.FUTURE_SLOT_BUFFER_MIN if comment is None else NEW_VERSION_MARGIN_MIN)
-    if late:
+    if late and not refused:
         raise ChangeError("%s, too close to stop safely" % late)
-    return when
+    return when, (entry.get("detail") or "no reason given") if refused else ""
 
 
 def _gone_already(brand, provider, op, operations, not_on_network):
@@ -245,7 +273,7 @@ def _gone_already(brand, provider, op, operations, not_on_network):
 
 
 # ----------------------------------------------------------------------------- the pull-back itself
-def _pull(brand, provider, key, op, seen_when, new=None):
+def _pull(brand, provider, key, op, seen_when, new=None, refused=False):
     """(the record, "") when it is certainly gone, (None, why) when nobody knows. ChangeError when
     it is certainly still booked. Everything else that can go wrong leaves the claim behind."""
     led = Ledger(brand)
@@ -259,7 +287,7 @@ def _pull(brand, provider, key, op, seen_when, new=None):
             raise ChangeError(why)
         return None, "its record changed meanwhile"
 
-    late = _too_late(_when(op), seen_when)              # the lock and the calendar both took time
+    late = "" if refused else _too_late(_when(op), seen_when)     # the lock and the calendar both took time
     if late:
         return release("%s by now, too close to stop safely" % late)
     try:
@@ -307,11 +335,15 @@ def finish(brand, key, op, move_to=None):
             "Taken back on %s, so that booking is gone. It needs approving again before it can go out." % line["at"][:10])
 
     path, post = _in_batch(brand, op)
+    if post is None:                                    # someone gave the batch file another name
+        path, post = next(((p, found) for p, found in SEND.all_posts(brand)
+                           if found.id == op["post_id"] and operation_key(found) == key), (path, None))
     if post is not None and operation_key(post) == key:
         SEND._save_post_outcome(brand, path, post, update)
-        path, post = _in_batch(brand, op)
+        post = next((p for p in P.load_batch(path, brand.id)[0] if p.id == op["post_id"]), None)
     store = SH.state_file(brand)
-    if (store.read()["bookings"].get(op["post_id"]) or {}).get("batch") == op.get("batch"):
+    booking = store.read()["bookings"].get(op["post_id"])
+    if booking and booking.get("batch") == (op.get("batch") or os.path.basename(path)):
         with store.edit() as data:
             b = data["bookings"][op["post_id"]]
             if post is not None and operation_key(post) != key:             # moved: it holds its new day now
@@ -382,11 +414,17 @@ def _would_be_accepted(brand, provider, key, op, operations, new):
     reasons, _target, _paths, digests = SEND.gate(brand, new, Rules.for_brand(brand), provider.name,
                                                   SEND.live_accounts(provider))
     reasons = [r for _g, r in reasons]
+    path, _post = _in_batch(brand, op)
+    off = SEND.testing_is_off(brand, P.load_batch(path, brand.id)[1])
+    reasons += [r for r in (_account_moved(brand, op), off) if r]
     try:
         provider.build_body(new, [], brand.timezone)
     except ProviderError as e:
         reasons.append(str(e))
     without = {k: o for k, o in operations.items() if k != key}
+    twin = SEND._twin(without.get(operation_key(new)), new)
+    if twin:
+        reasons.append(SEND.TWIN % twin)
     in_the_way, _op = standing(without, new, op.get("batch"))
     if in_the_way:
         reasons.append("another version of it is booked, went out, or never got a clear answer")
@@ -419,6 +457,15 @@ def _check_new_version(brand, provider, key, op, operations, new):
     return post
 
 
+def _dated_words(post):
+    out = []
+    for part in [post.text, post.first_comment] + list(post.thread):
+        for m in DATED.finditer(part or ""):
+            around = " ".join(part[max(0, m.start() - 25):m.end() + 15].split())
+            out.append("It says \"...%s...\". Is that still right at the new time?" % around)
+    return out
+
+
 def _check_move(brand, provider, key, op, operations, new_time):
     """([warnings]). Every check the new booking will face, made while the old one still stands."""
     local, iso = new_time
@@ -429,11 +476,7 @@ def _check_move(brand, provider, key, op, operations, new_time):
         raise ChangeError("the batch it came from does not have it as it was sent, so it cannot be booked again from here")
     moved = dataclasses.replace(post, status="approved", scheduled_time_local=local, scheduled_time_iso=iso)
     without = _would_be_accepted(brand, provider, key, op, operations, moved)
-    warnings = []
-    for part in [post.text, post.first_comment] + list(post.thread):
-        for m in DATED.finditer(part or ""):
-            around = " ".join(part[max(0, m.start() - 25):m.end() + 15].split())
-            warnings.append("It says \"...%s...\". Is that still right at the new time?" % around)
+    warnings = _dated_words(post)
     if any(o["state"] in BOOKED and (o["provider_brand_id"], o["platform"]) == (op["provider_brand_id"], op["platform"])
            and _when(o) == _when({"scheduled_time_iso": iso}) for o in without.values()):
         warnings.append("Another post is already booked on that account at exactly that time.")
@@ -445,6 +488,9 @@ def _book_again(brand, provider, op, new_time, post, done=("moved", "Moved to %s
     left = "Its old booking is gone, but the new one was NOT made: %s."
     if post is None or (post.status, post.scheduled_time_iso) != ("approved", new_time[1]):
         return "half-done", left % "the post changed meanwhile. Look at it on the review page"
+    moved = _account_moved(brand, op)
+    if moved:
+        return "half-done", left % moved
     try:
         report = SEND.schedule_batch(brand, op["batch"], provider, confirm=True, only_ids={post.id})
         row = next(r for r in report["posts"] if r["id"] == post.id)
@@ -469,7 +515,7 @@ def _one(brand, provider, key, confirm, move_to, removed, not_on_network, approv
     """(outcome, sentence, warnings) for one booking."""
     operations = Ledger(brand).all()
     op = operations[key]
-    warnings, new_time, how, seen_when, new = [], None, "", None, None
+    warnings, new_time, how, seen_when, new, refused = [], None, "", None, None, ""
     try:
         if op["state"] not in BOOKED:
             raise ChangeError("its record changed a moment ago. Look at that day again first")
@@ -486,7 +532,10 @@ def _one(brand, provider, key, confirm, move_to, removed, not_on_network, approv
                 new = approved_version()
                 post = _check_new_version(brand, provider, key, op, operations, new)
                 new_time = post.scheduled_time_local, post.scheduled_time_iso
-            seen_when = _look(brand, provider, op, operations, post.first_comment if new else None)
+            seen_when, refused = _look(brand, provider, op, operations, post.first_comment if new else None)
+            if refused:
+                warnings.append("The network refused this post (%s). Look on the network itself that it really is not there, "
+                                "and fix the cause first." % refused.rstrip("."))
             if new and approved_version() != new:       # all of that took time
                 raise ChangeError("its new version changed on the review page a moment ago")
     except Exception as e:                              # only reads so far
@@ -504,7 +553,7 @@ def _one(brand, provider, key, confirm, move_to, removed, not_on_network, approv
             gone = Ledger(brand).set_if(key, op, "withdrawn", withdraw_how=how, withdraw_new=None)
             why = "its record changed a moment ago"
         else:
-            gone, why = _pull(brand, provider, key, op, seen_when, new)
+            gone, why = _pull(brand, provider, key, op, seen_when, new, bool(refused))
     except ChangeError as e:
         return "refused", "Still booked as before: %s." % str(e).rstrip("."), warnings
     except Exception as e:
@@ -522,6 +571,9 @@ def _one(brand, provider, key, confirm, move_to, removed, not_on_network, approv
     return "taken-back", "Not booked any more. It needs approving again before it can go out.", warnings
 
 
+NOT_REACHED = "Not touched, because the one before it has to be settled first."
+
+
 def change_posts(brand, provider, picked, confirm=False, move_to=None, removed=False, not_on_network=False,
                  approved_version=None):
     """Take back, or with `move_to` move, each of `picked` (from `booked`), one at a time. Every post
@@ -534,13 +586,66 @@ def change_posts(brand, provider, picked, confirm=False, move_to=None, removed=F
     rows, stopped = [], False
     for key, op in picked:
         row = {"post_id": op["post_id"], "label": _label(brand, op), "outcome": "not-reached", "warnings": [],
-               "say": "Not touched, because the one before it has to be settled first."}
+               "say": NOT_REACHED}
         rows.append(row)
         if not stopped:
             row["outcome"], row["say"], row["warnings"] = _one(brand, provider, key, confirm, move_to, removed,
                                                                not_on_network, approved_version)
             stopped = bool(move_to) and row["outcome"] == "unclear"
     return rows
+
+
+# ----------------------------------------------------------------------------- saved to put up by hand
+def saved(brand, day=None, post_id=None, batch=None):
+    """[(batch path, post)] in a ready-to-post folder and not recorded as put up yet, by time."""
+    marks, _bad = H.read_marks(brand)
+    out = [(path, p) for path, p in SEND.all_posts(brand)
+           if p.status == "exported" and (os.path.basename(path), p.id) not in marks and post_id in (None, p.id)
+           and batch in (None, os.path.basename(path)) and (day is None or SEND.local_time(p, brand)[:10] == day.isoformat())]
+    return sorted(out, key=lambda item: (item[1].scheduled_time_iso, item[1].id))
+
+
+def saved_label(brand, post):
+    when = SEND.local_time(post, brand)
+    return "%s  %s as '%s'  %s  [%s]  for you to post by hand" % (
+        _say(brand, _when({"scheduled_time_iso": post.scheduled_time_iso})) if post.scheduled_time_iso else when or "no time yet",
+        post.platform, post.identity, SEND._first_words(post.text), post.id)
+
+
+def move_saved(brand, path, post, move_to, confirm=False):
+    """One row, as `change_posts` gives them, for giving a saved post another planned time."""
+    row = {"post_id": post.id, "label": saved_label(brand, post), "outcome": "refused", "warnings": []}
+    try:
+        if not post.scheduled_time_iso and re.fullmatch(r"\d{4}-\d{2}-\d{2}", move_to.strip()):
+            raise ChangeError("it has no time of day yet, so write the new time like 2030-01-31 09:00")
+        local, iso = _new_time(brand, move_to, {"scheduled_time_iso": post.scheduled_time_iso})
+        if iso == post.scheduled_time_iso:
+            raise ChangeError("it is already planned for that time")
+        late = P.future_time_problem(SimpleNamespace(scheduled_time_iso=iso), 0)
+        if late:
+            raise ChangeError(late.replace("its scheduled time", "that time"))
+        row["warnings"] = _dated_words(post)
+        if any((p.identity, p.platform, p.scheduled_time_iso) == (post.identity, post.platform, iso)
+               and p.status in ("exported", "scheduled", "approved") for _path, p in SEND.all_posts(brand)):
+            row["warnings"].append("Another post is already planned on that account at exactly that time.")
+        if not confirm:
+            return dict(row, outcome="would", say="Would move to %s. Your yes to it stays as it is." % local)
+        moved = []
+
+        def change(p):
+            if p.status == "exported":
+                p.scheduled_time_local, p.scheduled_time_iso = local, iso
+                moved.append(True)
+
+        SEND._save_post_outcome(brand, path, post, change)
+        if not moved:
+            raise ChangeError("it changed a moment ago. Look at that day again first")
+    except (SEND.SendError, SEND.LedgerError, ValueError, OSError) as e:
+        return dict(row, say="Left as it is: %s." % (str(e) if isinstance(e, (SEND.SendError, SEND.LedgerError)) else
+                                                     "its batch could not be read").rstrip("."))
+    SH.follow_batch(brand, os.path.basename(path))
+    return dict(row, outcome="moved", say="Moved to %s, in the plan and on the calendar. Its ready-to-post folder still has "
+                                          "the old day in its name; what is inside is unchanged." % local)
 
 
 def cli_change_post(args):
@@ -574,17 +679,28 @@ def cli_change_post(args):
             if a.move_to and len(a.move_to.strip()) > 10:
                 raise ChangeError("For a whole day give only the new date. Each post keeps its time of day.")
         batch = a.batch and os.path.basename(a.batch if a.batch.endswith(".json") else a.batch + ".json")
-        picked = booked(brand, day=day) if day else _find(brand, a.post, batch)
+        by_hand = saved(brand, day, a.post, batch)
+        if a.post and len(by_hand) + (len(booked(brand, post_id=a.post, batch=batch)) if by_hand else 0) > 1:
+            raise ChangeError("More than one post is called '%s'. Say which batch with --batch. Nothing was changed." % a.post)
+        picked = booked(brand, day=day) if day else [] if by_hand else _find(brand, a.post, batch)
         if not (a.pull_back or a.move_to or a.already_removed):
-            print("Booked%s, from this computer's record (times on the clock of %s):"
-                  % (" on " + a.day if day else "", brand.timezone) if picked else "Nothing is booked on %s." % a.day)
-            print("\n".join("  " + _label(brand, op) for _k, op in picked))
+            print("Planned%s, from this computer's record (times on the clock of %s):"
+                  % (" on " + a.day if day else "", brand.timezone) if picked or by_hand else "Nothing is booked on %s." % a.day)
+            print("\n".join(["  " + _label(brand, op) for _k, op in picked] + ["  " + saved_label(brand, p) for _path, p in by_hand]))
             return 0
-        if not picked:
+        if not picked and not by_hand:
             print("Nothing is booked on %s, so there is nothing to change." % a.day)
             return 0
-        provider = A.open_provider(brand, allow_writes=a.confirm and not a.already_removed)
-        rows = change_posts(brand, provider, picked, a.confirm, a.move_to, a.already_removed, a.not_on_network)
+        rows = []
+        if picked:
+            provider = A.open_provider(brand, allow_writes=a.confirm and not a.already_removed)
+            rows = change_posts(brand, provider, picked, a.confirm, a.move_to, a.already_removed, a.not_on_network)
+        stopped = a.move_to and any(r["outcome"] in ("unclear", "not-reached") for r in rows)
+        rows += [{"label": saved_label(brand, p), "outcome": "not-reached", "warnings": [], "say": NOT_REACHED}
+                 if stopped else move_saved(brand, path, p, a.move_to, a.confirm) if a.move_to else {
+            "label": saved_label(brand, p), "outcome": "refused", "warnings": [], "say":
+            "Left as it is: it is saved for you to post by hand, so nothing is booked anywhere. If it should not go out, "
+            "do not post it."} for path, p in by_hand]
         if not a.confirm:
             print("PREVIEW. Nothing was changed.")
         for row in rows:

@@ -33,8 +33,8 @@ adds them. Never open the keys file.
 
 `factory.py study start --brand <id> --page "<link>"`
 
-It prints the estimate and stops. Tell them in plain words ("about 16 cents, and it can't go over 29")
-and wait for a yes. Only then run it again with `--confirm`. A pull of the same creator from the last
+It prints the estimate and stops. Tell them whose page it is and the price, in plain words ("about 16
+cents, and it can't go over 29"), and wait for a yes. Only then run it again with `--confirm`. A pull of the same creator from the last
 30 days is used again for nothing. It prints the study's name: use it as `<study>` below.
 
 Read `list.md` in the study's folder. Videos are called v01, v02 and so on, ranked by how far each beat

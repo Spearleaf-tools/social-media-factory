@@ -1,6 +1,6 @@
 """review_cli.py - the two verbs a person uses after the posts are written.
 
-    python factory.py review --brand maple-and-main                 open the newest batch on the review page
+    python factory.py review --brand maple-and-main                 open every batch with a post waiting for a yes
     python factory.py review --brand maple-and-main "week 1.json"   open a named batch (or several)
     python factory.py board --brand maple-and-main                  open the board: everything the brand is making
 
@@ -53,6 +53,27 @@ def newest_batch(brand):
     return found[-1]
 
 
+def waiting_batches(brand):
+    """(the batches to open when none is named, [(name, why)] of those left out): every batch with a post that still needs
+    the person, or the newest one when nothing does."""
+    from smf.studio import posts as P
+    from smf.studio.review.store import BatchStore
+    found, bad = [], []
+    for path in all_batches(brand):
+        try:
+            posts = P.load_batch(path, brand.id)[0]
+        except (OSError, ValueError, TypeError, AttributeError):
+            bad.append((os.path.basename(path), "it could not be read"))
+            continue
+        if any(p.status in ("draft", "lint_pass", "blocked") or (p.status == "approved" and not P.approval_is_current(p)) for p in posts):
+            found.append(path)
+    if not found:
+        return [newest_batch(brand)], bad
+    left = []
+    found = BatchStore(brand, found, left).files
+    return found, bad + [(os.path.basename(path), e.message) for path, e in left]
+
+
 def resolve_batches(brand, given):
     """Turn what the person typed into real batch files. A bare file name is looked for in the
     brand's own Output/batches/ folder, and a * pattern works even where the shell does not expand it."""
@@ -99,19 +120,21 @@ def _open_inside(brand, at, what, a):
 def cli_review(args):
     ap = _Parser(prog="factory.py review", description="Open the review page for one brand's posts.")
     ap.add_argument("--brand", help="the brand's id (required; there is no default brand)")
-    ap.add_argument("batches", nargs="*", help="batch files to review together; none = the newest batch")
+    ap.add_argument("batches", nargs="*", help="batch files to review together; none = every batch with something waiting")
     ap.add_argument("--port", type=int, default=None, help="open it outside Mission Control, on this port or the next free one")
     ap.add_argument("--no-browser", action="store_true", help="do not open the browser")
     try:
         a = ap.parse_args(args)
         brand = brands.load(a.brand)                      # no brand named, or an unknown one: a plain BrandError
-        paths = resolve_batches(brand, a.batches) if a.batches else [newest_batch(brand)]
+        paths, left_out = (resolve_batches(brand, a.batches), []) if a.batches else waiting_batches(brand)
         try:
             from smf.studio.review import server
         except ImportError:
             print("The review page needs the Factory's packages, which are not installed yet.\n"
                   "Next step: python factory.py setup")
             return 3
+        for name, why in left_out:
+            print("Not opened with the others: %s. %s" % (name, why[:1].upper() + why[1:]))
         names = [os.path.basename(p) for p in paths]
         inside = {os.path.abspath(p) for p in all_batches(brand)}
         if a.port or not {os.path.abspath(p) for p in paths} <= inside or "|" in "".join(names):
@@ -186,7 +209,11 @@ def cli_export(args):
         print("%d approved post%s left out:" % (len(report.refused), "" if len(report.refused) == 1 else "s"))
         for item in report.refused:
             print("  - %s: %s." % (item["post_id"], item["reason"]))
-    waiting = sum(report.waiting.values())
+    down, out = report.waiting.pop("rejected", 0), sum(report.waiting.pop(s, 0) for s in ("scheduled", "posted"))
+    waiting = sum(report.waiting.values())                # what is left is what the review page can still say yes to
+    for n, what in ((down, "turned down"), (out, "already scheduled or posted")):
+        if n:
+            print("%d post%s %s, so not included." % (n, "" if n == 1 else "s", what))
     if waiting:
         print("%d post%s not approved yet, so %s not included." % (waiting, "" if waiting == 1 else "s",
               "it is" if waiting == 1 else "they are"))

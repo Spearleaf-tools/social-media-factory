@@ -125,34 +125,44 @@ def build(intake, current=None):
 
     name = _confirmed(a.get("name"))
     name = name["value"].strip() if name and (name.get("value") or "").strip() else None
-    if name:
+    was = current.get("name")
+    if name and name != was:
         answers["visual"] = {"wordmark": name}
         answers["own_brands"] = [name]
+        if current:                                 # the id and the folder stay; the name everywhere follows
+            answers["name"] = name
+            if any(i.get("display_name") == was for i in current.get("identities") or []):
+                notes.append("The brand is now called %s, and posts still go out as \"%s\": ask whether that changes too." % (name, was))
 
     what = _confirmed(a.get("what_you_do"))
-    if what and len((what.get("value") or "").strip()) >= 10:
+    if what and brands.text_length(what.get("value")) >= 10:
         answers.setdefault("business", {})["what_we_do"] = what["value"].strip()
     elif what:
         notes.append("What you do is shorter than a sentence; ask for one or two full sentences.")
 
     aud = _confirmed(a.get("audience"))
-    if aud and len((aud.get("value") or "").strip()) >= 10:
-        answers["audience"] = {"who": aud["value"].strip()}
+    if aud:                                         # what they told about their customers counts whatever its first line says
+        got = {}
+        if brands.text_length(aud.get("value")) >= 10:
+            got["who"] = aud["value"].strip()
+        elif (aud.get("value") or "").strip():
+            notes.append("Who you reach is shorter than a sentence (\"%s\"); ask for a fuller description. The rest of what they "
+                         "said about their customers is saved." % aud["value"].strip())
         if "questions" in aud:                      # left out: the brand's questions stay as they were
-            answers["audience"]["questions_they_ask"] = _clean(aud["questions"] or [])
+            got["questions_they_ask"] = _clean(aud["questions"] or [])
         if "in_the_way" in aud:
-            answers["audience"]["problems"] = _clean(aud["in_the_way"] or [])
-        objections = _items(aud.get("objections"), ("value", "reply"), removable)
-        if objections:
-            answers["audience"]["objections"] = objections
-    elif aud:
-        notes.append("Who you reach is shorter than a sentence; ask for a fuller description.")
+            got["problems"] = _clean(aud["in_the_way"] or [])
+        if got:
+            answers["audience"] = got
+    objections = _items(_dict(a.get("audience")).get("objections"), ("value", "reply"), removable)     # each has its own yes
+    if objections:
+        answers.setdefault("audience", {})["objections"] = objections
 
     people = _confirmed(a.get("identities") if isinstance(a.get("identities"), list) else [])
     if people:
         known = {(i.get("display_name") or "").strip().casefold(): i.get("id") for i in current.get("identities") or []}
         taken = {i.get("id") for i in current.get("identities") or []} | {p.get("id") for p in people if p.get("id")}
-        idents = []
+        idents, handle = [], None
         for p in people:
             kind = p.get("kind")
             if kind not in ("person", "company"):
@@ -166,20 +176,27 @@ def build(intake, current=None):
             sid = p.get("id") or known.get(p["name"].strip().casefold()) or _ident_id(kind, taken)
             item = {"id": sid, "kind": kind, "display_name": p["name"].strip()}
             for src, dst in (("role", "role"), ("handle", "handle"), ("video_line", "credential_line")):
-                if (p.get(src) or "").strip():
-                    item[dst] = p[src].strip()
+                if (p.get(src) or "").strip() or (removable and src in p):      # emptied on the page: taken away on an update
+                    item[dst] = (p[src] or "").strip()
             idents.append(item)
+            if kind == "company" and handle is None and "handle" in p:
+                handle = (p["handle"] or "").strip().lstrip("@")
             answers.setdefault("own_brands", [])
             if item["display_name"] not in answers["own_brands"]:
                 answers["own_brands"].append(item["display_name"])
         if idents:
             answers["identities"] = idents
-            company = next((i for i in idents if i["kind"] == "company"), None)
-            # Written whenever the company is confirmed, even empty: an update merges, so a handle the
-            # person removed must arrive as "" or the old one stays on every picture. With no confirmed
-            # company, the picture handle is left as it was.
-            if company:
-                answers.setdefault("visual", {})["handle"] = (company.get("handle") or "").lstrip("@")
+            # Written whenever the company's answer has it, even empty: an update merges, so a handle the
+            # person removed must arrive as "" or the old one stays on every picture. An answer that doesn't
+            # mention it (a new name in the chat), or no confirmed company, leaves the picture handle as it was.
+            if handle is not None:
+                answers.setdefault("visual", {})["handle"] = handle
+
+    if current and "own_brands" in answers:         # their other names, also ones the chat added, are never dropped
+        held = list(current.get("own_brands") or [])
+        more = [n for n in answers.pop("own_brands") if n not in held]
+        if more:
+            answers["own_brands"] = held + more
 
     named = _confirmed(a.get("name"))
     if named and "handle" in named:                 # core 2, asked on its own: it wins over the company's handle
@@ -195,7 +212,7 @@ def build(intake, current=None):
         industry = rules.get("industry") or "none"
         comp = {}
         # An update that doesn't name the industry leaves it: a new hated word never drops a health brand's rules.
-        if rules.get("industry") or not current:
+        if rules.get("industry"):
             answers.setdefault("business", {})["regulated"] = industry if industry in (
                 "none", "health", "finance", "legal", "other") else "other"
             comp["pack"] = "health" if industry == "health" else "generic"
@@ -223,11 +240,53 @@ def build(intake, current=None):
 
     _version_two(a, answers, notes, current, removable)
 
+    asks = {f["id"]: f["ask"] for f in S.fields()["core"] + S.fields()["deep"] + (S.fields().get("extra") or [])}
+    for fid in intake.get("for_chat") or []:
+        if fid in asks:
+            notes.append("They chose to answer this in the chat, so ask it now: \"%s\"" % asks[fid])
     for key in a:
         for where in _handed_to_chat(a[key], key):
             notes.append("'%s' was handed to the chat: settle it with the person before building." % where)
 
     return name, answers, notes, voice_markdown(intake)
+
+
+def said_yes(value):
+    """What the brand itself says (answers_from_brand), as if they had confirmed it unchanged."""
+    if isinstance(value, list):
+        return [said_yes(x) for x in value]
+    if not isinstance(value, dict):
+        return value
+    out = {k: said_yes(v) for k, v in value.items()}
+    return dict(out, status="confirmed") if "status" in out else out
+
+
+def only_new(answers, before, now, path=()):
+    """An update's `answers` without what was already said `before` and the brand (`now`) still holds something for. Every
+    confirmed answer is built again each time, so without this the old ones would undo what was changed in the chat."""
+    out, now = {}, now if isinstance(now, dict) else {}
+    for k, v in answers.items():
+        held, here = now.get(k), path + (k,)
+        if k in before and held not in (None, "", [], {}):
+            if v == before[k]:
+                continue
+            if isinstance(v, dict) and isinstance(before[k], dict):
+                v = only_new(v, before[k], held, here)
+                if not v:
+                    continue
+            elif here in brands.BY_ID_LISTS:
+                by_id = lambda items: {x["id"]: x for x in items or [] if isinstance(x, dict) and x.get("id")}      # noqa: E731
+                was, there, rows = by_id(before[k]), by_id(held), []
+                for x in v:
+                    if x["id"] in was and x["id"] in there:
+                        x = {} if x == was[x["id"]] else only_new(x, was[x["id"]], dict(there[x["id"]], id=None), here)
+                    if x and set(x) != {"id"}:
+                        rows.append(x)
+                if v and not rows:
+                    continue
+                v = rows
+        out[k] = v
+    return out
 
 
 def _handed_to_chat(value, where):
@@ -360,7 +419,7 @@ def _rev12(a, answers, notes, removable):
     fonts, post ideas, and where each question's words came from. Only what the person confirmed."""
     start = _confirmed(a.get("business_start"))
     for said, setting in (("what", "industry"), ("where", "location"), ("website", "website")) if start else ():
-        if (start.get(said) or "").strip():                 # their own words; session.py reads each back the same way
+        if (start.get(said) or "").strip() or (removable and said in start and said != "what"):      # their own words; session.py reads each back the same way
             answers.setdefault("business", {})[setting] = start[said].strip()
 
     aud = _confirmed(a.get("audience"))
@@ -383,7 +442,7 @@ def _rev12(a, answers, notes, removable):
     if film:
         got = {"speakers": [{"id": s["id"], "mode": s["mode"]} for s in _confirmed(film.get("speakers") or [])
                             if s.get("id") and s.get("mode")]}
-        if (film.get("where") or "").strip():
+        if (film.get("where") or "").strip() or (removable and "where" in film):
             got["where"] = film["where"].strip()
         answers["filming"] = got
         for s in film.get("speakers") or []:
@@ -397,9 +456,10 @@ def _rev12(a, answers, notes, removable):
         got = _fields(fonts, ("heading", "body"))
         if got:
             answers.setdefault("visual", {})["font_preference"] = got
+        if any(got.values()):
             notes.append("They'd like these fonts: %s. The pictures use the brand kit's own font files; add them there "
                          "if they want them on their pictures." % ", ".join("%s for %s" % (v, "headings" if k == "heading" else "text")
-                                                                           for k, v in got.items()))
+                                                                           for k, v in got.items() if v))
 
     ideas = [{"id": i["id"], "field": i.get("field", ""), "text": i["text"].strip(),
               **({"generator": i["generator"]} if i.get("generator") else {})}
@@ -579,15 +639,21 @@ def voice_markdown(intake):
     """The confirmed voice samples, word for word, ready to become Brand/voice-samples.md. None if there are none."""
     samples = _dict(intake.get("answers")).get("voice_samples")
     samples = _confirmed(samples if isinstance(samples, list) else [])
-    if not samples or all(s.get("restored") for s in samples):
+    gone = set(intake.get("samples_removed") or [])
+    if not samples or (all(s.get("restored") for s in samples) and not gone):
         return None                                 # nothing new: the brand's own samples file stays as it is
     # True on the page and in the chat. Older brands' files say "on the onboarding page"; both are read back.
     where = {"pasted": "pasted during onboarding", "typed": "typed during onboarding", "spoken": "spoken during onboarding"}
     kept = intake.get("brand_samples_file")
-    if kept and re.search(r"^## Sample \d+\b", kept, re.M):
-        # The brand has samples: its file word for word, then only the new ones, numbered after the highest.
+    parts = S.sample_parts(kept or "")
+    if parts:
+        # The brand has samples: its file word for word, without the ones they took out on the page, then only the new
+        # ones, numbered after the highest.
         new = [s for s in samples if not s.get("restored")]
-        start = max(int(n) for n in re.findall(r"^## Sample (\d+)\b", kept, re.M))
+        start = max([int(n) for n in re.findall(r"^## Sample (\d+)\b", kept, re.M)] or [0])
+        for begin, end, words in reversed(parts):
+            if words in gone:
+                kept = kept[:begin] + kept[end:]
         out = [kept if kept.endswith("\n") else kept + "\n"]
         for i, s in enumerate(new, start + 1):
             out.append("\n## Sample %d (%s)\n\n%s\n" % (i, where.get(s.get("source"), "from onboarding"), s["text"]))

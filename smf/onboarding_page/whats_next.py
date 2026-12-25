@@ -61,6 +61,8 @@ FIRST_REQUEST = ("Help me get started with {brand}. Check whether the Social Med
                  "Ask me one question at a time, then help me make one useful social post from something I already know.")
 IDEA_REQUEST = ("For {brand}, a possible topic: {idea}. Ask me for my own explanation and any evidence, then help "
                 "me prepare a short video. Agree the script with me before anything is made.")
+BUILD_REQUEST = ("I finished the setup for {brand} in Mission Control. Build it from those answers, show me the result, and tell "
+                 "me if you still need anything from me.")
 REVIEW_REQUEST = "For {brand}, let me review my posts."
 MONTH_REQUEST = ("For {brand}, plan my next 30 days of content across my platforms. Show me the topics to approve before "
                  "anything is written.")
@@ -187,16 +189,15 @@ def cards_html(brand, ready=None, when=None):
     """The "What's next" section for brand-summary.html."""
     ready = readiness() if ready is None else ready
     when = when or time.strftime("%H:%M on %d %B").lstrip("0")
-    bid = brand.id
     look_over = to_look_over(brand)
     out = ['<section class="next"><h2>What\'s next</h2>',
            '<div class="card first"><h3>%s</h3>%s</div>' % (_e(look_over or "Write my first post"), _copy(
-               (REVIEW_REQUEST if look_over else FIRST_REQUEST).format(brand=bid))),
-           '<div class="card second"><h3>Plan my next 30 days</h3>%s</div>' % _copy(MONTH_REQUEST.format(brand=bid)),
+               (REVIEW_REQUEST if look_over else FIRST_REQUEST).format(brand=brand.name))),
+           '<div class="card second"><h3>Plan my next 30 days</h3>%s</div>' % _copy(MONTH_REQUEST.format(brand=brand.name)),
            '<h3 class="sub">Five starting points</h3><div class="cards">']
     for title, needs, line in STARTS:
         out.append('<div class="card"><div class="top"><b>%s</b>%s</div>%s%s</div>'
-                   % (_e(title), _chip(worst(needs, ready)), _costs(needs), _copy(line.format(brand=bid))))
+                   % (_e(title), _chip(worst(needs, ready)), _costs(needs), _copy(line.format(brand=brand.name))))
     out.append("</div>")
     ideas = video_ideas(brand)
     if ideas:
@@ -204,7 +205,7 @@ def cards_html(brand, ready=None, when=None):
                    'request asks for your own explanation and evidence.</p><div class="cards">')
         for idea in ideas:
             out.append('<div class="card"><div class="top"><b>%s</b>%s</div>%s</div>'
-                       % (_e(idea), _chip(worst(["write-scripts"], ready)), _copy(IDEA_REQUEST.format(brand=bid, idea=idea))))
+                       % (_e(idea), _chip(worst(["write-scripts"], ready)), _copy(IDEA_REQUEST.format(brand=brand.name, idea=idea))))
         out.append("</div>")
     out.append('<p class="small">Ready or not as checked at %s. It is checked again before any work starts, and '
                'names any cost before anything paid runs.</p>' % _e(when))
@@ -212,7 +213,7 @@ def cards_html(brand, ready=None, when=None):
     out.append('<div class="card more"><h3>Add more, whenever you like</h3><p>Start with whatever you have, and add '
                'more whenever you like: a book, documents, posts, photos. Put them in your brand\'s '
                '<b>Inputs/Material</b> folder, then copy this into the chat:</p>%s</div></section>'
-               % _copy("Add more to my brand %s: I've put new material in its folder." % bid))
+               % _copy("Add more to my brand %s: I've put new material in its folder." % brand.name))
     return "\n".join(out)
 
 
@@ -234,7 +235,7 @@ def menu_html(brand=None, ready=None, when=None):
     ready = readiness() if ready is None else ready
     when = when or time.strftime("%H:%M on %d %B").lstrip("0")
     cat = catalogue()
-    name = brand.id if brand is not None else "[brand]"
+    name = brand.name if brand is not None else "[brand]"
     by_id = {i["id"]: i for i in cat["items"]}
     names = dict(cat["platforms"])
     mine = [p for p in own_platforms(brand) if p in names]

@@ -710,8 +710,7 @@ class TestPhaseFTypingKept(unittest.TestCase):
         self.assertEqual(S.typing_problems("myths", self.snap()), "")
         self.assertEqual(S.typing_problems("myths", None), "")
 
-    def test_page_code_a_key_an_unknown_question_or_too_much_are_refused(self):
-        self.assertTrue(S.typing_problems("myths", self.snap('<img src=x onerror="alert(1)">')))
+    def test_a_key_an_unknown_question_another_shape_or_too_much_are_refused(self):
         self.assertIn("key", S.typing_problems("myths", self.snap("sk-ant-api03-" + "Ab9xQ2" * 8)))
         self.assertTrue(S.typing_problems("not-a-question", self.snap()))
         self.assertTrue(S.typing_problems("myths", self.snap("x" * (S.TYPING_MAX + 10))))
@@ -729,11 +728,9 @@ class TestPhaseFTypingKept(unittest.TestCase):
     def test_ordinary_writing_with_a_less_than_sign_is_kept(self):
         # Gemini review (Oct 22): "price <$50" was refused as page code, and Finish then waited for ever.
         snap = lambda t: {"inputs": {"f-why_started-value": t}, "pressed": {}, "lists": {}, "dirty": True}
-        for ok in ("Our classes cost <$50", "for clients <age 18", "a <b and c", "3<5"):
+        # Dec 25: so was "Hi <first name>,". Every kept word goes back as plain text (tests/test_night_setup.py), so tags are words.
+        for ok in ("Our classes cost <$50", "for clients <age 18", "a <b and c", "3<5", "Hi <first name>,", "<b>bold</b>", "<!-- note -->"):
             self.assertEqual(S.typing_problems("why_started", snap(ok)), "", ok)
-        for bad in ("<script>alert(1)</script>", "<b>bold</b>", "<img src=x onerror=y>", "<!-- note -->", "<br/>",
-                    "<img src=x/>", "<br />"):
-            self.assertTrue(S.typing_problems("why_started", snap(bad)), bad)
         engine = (STATIC / "v2-common.js").read_text(encoding="utf-8")
         self.assertIn("} else if (e.status && e.status < 500) {", engine)        # a refusal never makes Finish wait
         one = (STATIC / "one-page.html").read_text(encoding="utf-8")
@@ -1056,6 +1053,7 @@ class TestPhaseGDontUseLater(unittest.TestCase):
                                                 "source": "draft", "origin": "document", "refs": ["src-1 rev 7f3a p.20"]}]}
         intake["state"] = "complete"
         live = os.path.join(self.tmp.name, "live.json")
+        os.remove(S.brand_answers_path(self.brands.load("maple-and-main")))              # a new brand has none yet
         S.keep_answers(self.brands.load("maple-and-main"), intake, save=lambda x: S.write_json(live, x))
         self.assertEqual(S.read_json(live)["kept_as"], "maple-and-main")
         S.record_proof(self.brands.load("maple-and-main"), "pr-1", "PRF-001", {"origin": "document", "refs": ["src-1 p.20"]})

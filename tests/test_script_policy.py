@@ -23,6 +23,7 @@ from urllib.parse import quote
 
 from smf.board_all import door
 from smf.onboarding_page import session as S, summary, whats_next
+from tests import example_board
 from tests.test_board_all import PageCase, needs_flask
 from tests.test_one_door import DoorCase
 
@@ -222,8 +223,10 @@ class TestOnboarding(DoorCase, Checks):
         self.assertEqual((alone[1], alone[2]["Content-Security-Policy"]), (page, heads["Content-Security-Policy"]))
         for path in ("api/session", "api/fields", "sample", "summary", "nothing"):
             self.assertEqual(allowed(self.ask("GET", self.inside(path))[2]["Content-Security-Policy"]), ["'none'"], path)
-        for path in ("/setup/", "/setup/wrong-code/"):
-            self.assertEqual(allowed(self.ask("GET", path)[2]["Content-Security-Policy"]), ["'none'"], path)
+        self.assertEqual(allowed(self.ask("GET", "/setup/wrong-code/api/session")[2]["Content-Security-Policy"]), ["'none'"])
+        for path in ("/setup/", "/setup/wrong-code/"):                          # a page of the app, in the person's light or dark
+            _status, page, heads = self.ask("GET", path)
+            self.runs_exactly_its_own(page, heads["Content-Security-Policy"], scripts=1)
 
     def test_no_reply_of_the_onboarding_program_allows_a_script_it_does_not_name(self):
         session, client = self.inner("one-page")
@@ -241,7 +244,7 @@ class TestOnboarding(DoorCase, Checks):
         path.write_text(path.read_text(encoding="utf-8").replace("</main>", STRAY + "</main>"), encoding="utf-8")
         session, client = self.inner("one-page")
         intake = S.load_intake(session)
-        S.write_json(session["intake"], dict(intake, state="complete"))
+        S.write_json(session["intake"], dict(intake, state="complete", kept_as="maple-and-main"))
         S.set_result({"version": 1, "ok": True, "message": "Your brand is ready.", "brand": "maple-and-main"})
         page, policy = self.reply(client, "/%s/summary" % session["code"])
         self.assertNotIn("alert(1)", page)
@@ -283,7 +286,7 @@ class TestWhatARecordCanPutOnMissionControl(PageCase):
         if not node:
             self.skipTest("Node isn't installed here")
         given = {"web": os.path.join(os.path.dirname(door.__file__), "web"), "hash": "#help", "steps": [], "run": run,
-                 "answers": {"api/snapshot": self.client.get("/api/tour").get_json()["example"]["snapshot"]}}
+                 "answers": {"api/snapshot": example_board.build()["example"]["snapshot"]}}
         out = subprocess.run([node, os.path.join(os.path.dirname(__file__), "mini_page.js")], input=json.dumps(given),
                              capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(out.returncode, 0, out.stderr[-1500:])

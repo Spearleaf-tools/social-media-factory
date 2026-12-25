@@ -67,6 +67,33 @@ def _inside(child, parent):
         return False
 
 
+def another_brands(brand, path):
+    """The id of the OTHER brand whose folder holds this file, or "". Links and capitals are followed to the real place.
+    A file from anywhere else on the computer is the person's to bring in."""
+    brand, folder = as_brand(brand), os.path.realpath(path)
+    homes = {other: os.path.realpath(os.path.join(brands.CLIENT_DIR, other)) for other in brands.list_brands()
+             if other != brand.id}
+    while True:
+        for other, home in homes.items():
+            try:
+                if os.path.samefile(folder, home):
+                    return other
+            except OSError:                 # nothing there: compare the names
+                if os.path.normcase(folder) == os.path.normcase(home):
+                    return other
+        folder, below = os.path.dirname(folder), folder
+        if folder == below:
+            return ""
+
+
+def refuse_another_brands(brand, path):
+    """Stop when a file belongs to another brand on this computer. One brand's material is never another's."""
+    other = another_brands(brand, path)
+    if other:
+        raise ResearchError("That file is in the folder of another brand (%s), so it cannot be used for %s. Nothing was "
+                            "saved." % (other, as_brand(brand).name))
+
+
 def research_root(brand, job=None):
     brand = as_brand(brand)
     if job is None:

@@ -1,8 +1,9 @@
 """plan_view.py - the Plan screen: the topics planning has already saved, week by week. It reads and never writes.
 
 A week is read from a run's name only when the name has the form the plan-content workflow gives it (2026-10-week1). Any
-other run is shown under its own name. Where a topic stands comes from the posts and scripts that carry its id; when two
-runs use the same id nobody can say which one a post came from, so the page says nothing about it.
+other run is shown under its own name. Where a topic stands comes from the posts and scripts that carry its id. When two runs
+use the same id, the overview's rule says which run each batch was for (overview._topics_made), so this page and the next
+step agree; when work was made for more than one of them, the page does not say which is which.
 """
 from __future__ import annotations
 
@@ -10,6 +11,9 @@ import os
 import re
 from collections import Counter
 
+from smf.posting import overview as O
+from smf.scripts import manifest as SM
+from smf.scripts import paths as SP
 from smf.studio import plan as P
 from smf.studio import topics as T
 from smf.studio.files import StudioError
@@ -26,6 +30,7 @@ STANDS = ((("post", "yours"), ("post to look over", "posts to look over", "revie
           (("script", "making"), ("script being written", "scripts being written", "")),
           (("post", "ready"), ("post approved", "posts approved", "pipeline")),
           (("script", "made"), ("script filmed", "scripts filmed", "pipeline")),
+          (("post", "by-hand"), ("post for you to put up by hand", "posts for you to put up by hand", "calendar")),
           (("post", "scheduled"), ("post scheduled", "posts scheduled", "calendar")),
           (("post", "out"), ("post out", "posts out", "results")))
 _UNREADABLE = (OSError, ValueError, KeyError, TypeError, AttributeError, StudioError)
@@ -37,7 +42,8 @@ def made_from(data):
     for stage in data["stages"]:
         for i in stage["items"]:
             if i.get("topic_id"):
-                where = i["script"]["where"] if i["kind"] == "script" and stage["key"] == "yours" else stage["key"]
+                where = i["script"]["where"] if i["kind"] == "script" and stage["key"] == "yours" else \
+                    "by-hand" if i["state"] == B.POST_STAGE["exported"][1] else stage["key"]
                 out.setdefault(i["topic_id"], []).append([i["kind"], where])
     return out
 
@@ -75,6 +81,27 @@ def _topic(brand, t, shapes, made, sure):
             "where": where, "note": str(t.get("note") or "") if status == "revise" else "", "stand": stand}
 
 
+def _by_run(brand, found, made):
+    """(run, topic id) -> what was made from that topic in that run, or None when nobody can say."""
+    used = Counter(t.get("topic_id") for _run, ts in found for t in ts)
+    pairs = set()
+    if made and any(n > 1 for n in used.values()):
+        try:
+            scripts = [dict(e, batch=b) for b in SP.list_batches(brand) for e in SM.load(brand, b)["scripts"] if e["status"] != SM.CUT]
+            pairs = O._topics_made(found, O._batches(brand)[0], scripts)
+        except _UNREADABLE:
+            made = None
+    runs = Counter(topic for _run, topic in pairs)
+
+    def of(run, one):
+        if used[one] == 1:
+            return (made or {}).get(one, [])
+        if made is None or runs[one] > 1:
+            return None
+        return made.get(one, []) if (run, one) in pairs else []
+    return of
+
+
 def build(brand, made, today):
     """{"runs", "later", "turned_down", "could_not_read"}. `made` is made_from's answer, or None when some of the
     brand's work could not be read: then no topic is called unwritten."""
@@ -89,7 +116,7 @@ def build(brand, made, today):
     except _UNREADABLE:
         bank = []
         bad.append("The ideas kept for later could not be read.")
-    used = Counter(t.get("topic_id") for _run, ts in found for t in ts)
+    used, made_of = {t.get("topic_id") for _run, ts in found for t in ts}, _by_run(brand, found, made)
     shapes = {s["id"]: s["name"] for s in P.load_shapes()[0]}
     runs, down = [], []
     for run, ts in found:
@@ -98,9 +125,8 @@ def build(brand, made, today):
             if t.get("status") == "cut":
                 down.append(str(t.get("title") or t.get("topic_id")))
                 continue
-            one = t.get("topic_id")
             try:
-                rows.append(_topic(brand, t, shapes, (made or {}).get(one, []) if used[one] == 1 else None, made is not None))
+                rows.append(_topic(brand, t, shapes, made_of(run, t.get("topic_id")), made is not None))
             except _UNREADABLE:
                 bad.append("A topic in \"%s\" is not in the shape planning writes, so it is missing here." % run)
         runs.append({"run": run, "week": week_of(run, today), "topics": rows})

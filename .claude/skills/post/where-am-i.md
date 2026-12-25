@@ -52,10 +52,11 @@ A post someone booked in the scheduling service since then is not in it, so neve
 | `write-scripts` | Scripts are approved and not written, or need fixing or checking again | **write-scripts** |
 | `record` | Scripts passed their checks and are ready to film | The teleprompter files, **write-scripts** |
 | `make-clips` | A recording has not been made into finished clips | **make-clips** |
+| `check-videos` | Finished clips nobody has said yes or no to | Open Mission Control's page of finished videos so they can watch them |
 | `sign-off` | A clip is on hold until a named person signs it off | **make-clips**. Never sign for them |
 | `read-earlier` | Drafts brought in from an earlier system wait for a yes | Open the board (`factory.py board --brand <id>`) so they can read them |
 | `research` | Nothing is in hand, and there is no recent research | **research**, once. If they say skip it, treat this as `plan` and do not ask again in this conversation |
 | `plan` | Nothing is coming up in the next 7 days | **plan-content** |
-| `all-set` | Nothing to do. The sentence says what goes out next, and names approved topics still to write | Say so. Offer to write those topics (**write-posts**), or ask what they want to make |
+| `all-set` | Nothing waits on them. The sentence says what goes out next, and what you could carry on with | Say so. Make that offer, or ask what they want to make |
 
 The command exits with 1 for the first seven codes (a problem to deal with) and 0 for the rest.

@@ -23,7 +23,7 @@ ALWAYS = ("waiting", "unchecked", "wrong")
 # a promise about safety. It leaves only when the thing itself is settled. {name: what it is}
 NEVER = {
     "bar-count": "how many things need a yes",
-    "bar-example": "the strip that says the work is made up",
+    "plan-example": "the line that says the example plan is made up",
     "bar-undo": "what was just done, with Undo",
     "bar-are-you-sure": "the list to say yes to before several are approved",
     "welcome-yes": "nothing goes out until you say yes",

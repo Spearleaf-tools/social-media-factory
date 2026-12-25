@@ -163,7 +163,9 @@ class TestPullingAndRanking(StudyCase):
         self.assertEqual(study.parse_page("https://youtube.com/@loaf/shorts"), ("youtube", "loaf"))
         self.assertEqual(study.parse_page("@loaf", "tiktok"), ("tiktok", "loaf"))
         for wrong in (("https://www.instagram.com/reel/abc/", None), ("https://example.com/loaf", None), ("loaf", None),
-                      (PAGE, "tiktok"), ("", "tiktok")):
+                      (PAGE, "tiktok"), ("", "tiktok"), ("https://vm.tiktok.com/ZMabc123/", None),
+                      ("https://www.tiktok.com/t/ZTabc123/", None), ("https://www.instagram.com/share/BAabc/", None),
+                      ("https://www.tiktok.com/ZMabc123", None)):
             with self.assertRaises(store.ResearchError, msg=wrong):
                 study.parse_page(*wrong)
 

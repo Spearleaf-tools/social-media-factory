@@ -17,6 +17,7 @@ nothing to look at says so and exits 1. The list of what was NOT checked is part
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import os
 import re
@@ -35,6 +36,7 @@ from smf.studio.lint import Rules
 from smf.studio.review.store import ACKNOWLEDGED_NOTE, relint
 from smf.video import common as VC
 from smf.video import deliver as VD
+from smf.video import describe as VDE
 from smf.video import gate as VG
 from smf.video import variants as VV
 
@@ -190,6 +192,19 @@ def on_hold(brand, recording):
             if c.get("gate") == VG.HOLD and not VV.current_sign_off(brand, recording, report, c)]
 
 
+def words_sha(text):
+    """How a delivery's record names the words it wrote (`text_sha256` in smf/video/deliver.py)."""
+    return hashlib.sha256((text or "").strip().encode("utf-8")).hexdigest()
+
+
+def _read(path):
+    try:
+        with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
 def check_clips(brand, recording):
     """(rows, how many are not ready to be checked). Asks delivery what it would do, and does nothing."""
     waiting = dict(on_hold(brand, recording))
@@ -197,7 +212,28 @@ def check_clips(brand, recording):
         rows = [_row("clip", recording, cid, WAITING, ["It is on hold until it is signed off."], who)
                 for cid, who in waiting.items()]
         return rows, 1
-    said = VD.deliver(brand, recording, dry_run=True)
+    said, words_ok, not_kept = VD.deliver(brand, recording, dry_run=True), {}, {}
+    earlier = [d for d in VD._earlier(brand, recording) if d.get("brand") == brand.id]
+    watched = {(v["clip"], v["version"], v["sha256"]): v["cleared"] for d in earlier if d.get("watched_by")
+               for v in d["videos"] if v["outcome"] in ("delivered", "already")}
+    for d in earlier:                                   # and so do the exact words they let through, and no others
+        for w in d["words"]:
+            if w.get("let_through_by_a_person") and w["outcome"] in ("delivered", "already"):
+                key = (w["clip"], w["version"], w["platform"])
+                if w.get("text_sha256"):
+                    words_ok.setdefault(key, set()).add(w["text_sha256"])
+                else:                                   # an earlier version did not keep which words they were
+                    not_kept[key] = os.path.join(VD.inbox_for(brand, recording), w["file"])
+    if watched or words_ok or not_kept:                 # a person watched it and it was delivered: their word still counts
+        again = VD.deliver(brand, recording, dry_run=True, watched_by="an earlier delivery", allow_unverified_words=True)
+        have = {(v["clip"], v["version"]) for v in said["videos"]}
+        more = [dict(v, cleared=watched.get((v["clip"], v["version"], v["sha256"]), v["cleared"])) for v in again["videos"]
+                if ((v["clip"], v["version"], v["sha256"]) in watched or v["cleared"] == "passed the check")
+                and (v["clip"], v["version"]) not in have]
+        now = have | {(v["clip"], v["version"]) for v in more}
+        said = dict(said, videos=said["videos"] + more, words=[w for w in again["words"] if (w["clip"], w["version"]) in now],
+                    refused=[r for r in said["refused"] if (r["clip"], r["version"]) not in now])
+    verdicts = VDE.verdicts(brand, recording) if said["words"] else {}
     rows, book = [], claims.open_book(brand)
     pieces = claims_check.clip_pieces(brand, recording) if said["videos"] else {}
     for r in said["refused"]:
@@ -206,11 +242,29 @@ def check_clips(brand, recording):
                          ["It is on hold until it is signed off." if signing else r["why"].rstrip(".") + "."],
                          waiting[r["clip"]] if signing else ""))
     for v in said["videos"]:
-        bad = ["Its words were refused: %s." % w["outcome"].split(": ", 1)[-1].rstrip(".") for w in said["words"]
-               if (w["clip"], w["version"]) == (v["clip"], v["version"]) and w["outcome"].startswith("not written")]
+        bad, ask = [], []
+        for w in said["words"]:
+            key = (w["clip"], w["version"], w["platform"])
+            if key[:2] != (v["clip"], v["version"]):
+                continue
+            if w["sourcing"] == "unverified":
+                now = verdicts.get(key) or {"text": "", "unverified": []}
+                if words_sha(now["text"]) in words_ok.get(key, ()):
+                    continue
+                if key in not_kept and key not in words_ok and _read(not_kept[key]) == now["text"].strip():
+                    ask.append("A person let its words through when it was delivered, and which words those were was not kept. "
+                               "Read them once more before it goes out.")
+                else:
+                    bad.append("Its words were refused: it is unverified (%s). Fix it, or let it through on purpose."
+                               % "; ".join(now["unverified"][:1]))
+            elif w["outcome"].startswith("not written"):
+                bad.append("Its words were refused: %s." % w["outcome"].split(": ", 1)[-1].rstrip("."))
+        if v["outcome"] == "different":
+            bad.append("An older video with this name is in the inbox, and posting would use that one. Move it away, then deliver this one.")
         note = ["Signed off by %s." % v["signed_off"]] if v["gate"] == VG.HOLD else []
+        note += [] if v["cleared"] == "passed the check" else ["It was not checked by the Factory: %s." % v["cleared"]]
         rows.append(_with_claims(brand, _row("clip", recording, "%s %s" % (v["clip"], v["version"]),
-                                             HELD if bad else PASSED, bad or note),
+                                             HELD if bad else WAITING if ask else PASSED, bad + ask or note),
                                  pieces.get((v["clip"], v["version"]), []), book))
     return rows, 0
 
@@ -269,6 +323,7 @@ def look(brand, batch=None, scripts=None, recording=None):
     if rows:
         not_checked.append("Whether a fact is true in the world. Facts are matched to the brand's own files only.")
         not_checked.append("The law and each network's own policies, beyond the rules in the brand's settings.")
+        not_checked.extend('Whether anything breaks this rule: "%s"' % r for r in Rules.for_brand(brand).to_read)
     counts = {k: sum(1 for r in rows if r["outcome"] == k) for k in (PASSED, WAITING, HELD, UNKNOWN)}
     against = {s: n for s in claims.WORST_FIRST for n in [sum(1 for r in rows if r.get("claims") == s)] if n}
     if against.get(claims.NOT_RUN) or against.get(claims.STALE):

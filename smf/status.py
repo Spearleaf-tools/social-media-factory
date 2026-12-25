@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import os
 
-from smf import bootstrap, brands, keys
+from smf import bootstrap, brands, keys, services
 from smf.checks import CHECKS
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -51,6 +51,9 @@ def evaluate(feature, state, have_brand):
         results = {k: verify_keys.checked(k, state) for k in needs.get("keys", [])}
         unverified = [k for k, rec in results.items() if rec is None]
         if unverified:
+            checkable = {k for _name, names, _check in verify_keys.SERVICES for k in names}
+            if not checkable.intersection(unverified):          # its own note says how, or that nobody can
+                return "unverified", (services.for_key(unverified[0]) or {}).get("key_note") or "key present but not checked yet", ""
             return "unverified", "key present but not checked online yet", "python factory.py status --verify"
         bad = [k for k, rec in results.items() if rec.get("ok") is False]
         if bad:

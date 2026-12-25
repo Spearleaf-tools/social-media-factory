@@ -47,7 +47,7 @@ from smf.studio import cta as cta_mod
 from smf.studio import dedup, grounding, journal, platforms, quality
 from smf.studio import plan as plan_mod
 from smf.studio import topics as topics_mod
-from smf.studio.files import StudioError, as_brand, inside, own_lines, read_text, relative, text_files
+from smf.studio.files import StudioError, as_brand, inside, own_lines, own_text, read_text, relative, text_files
 from smf.studio import posts as posts_mod
 from smf.studio.lint import PLATFORM_CHAR_LIMITS, Rules
 from smf.studio.posts import Post
@@ -171,11 +171,28 @@ def _source_material(brand, topic):
         book = journal.load(brand)
         public = ["%s: %s" % (e["date"], e["text"]) for e in book["entries"] if not e["private"] and e["kind"] == "owner"]
         out["excerpt"] = "\n".join(book["older"] + public)[:SOURCE_EXCERPT_CHARS]
+    elif found.get("research"):
+        out["excerpt"] = _research_excerpt(found["research"])
     elif found["kind"] == "file" and found["ok"]:
         path = inside(brand, found["detail"])
-        text, _cut = read_text(path, SOURCE_EXCERPT_CHARS * 3)
-        out["excerpt"] = "\n".join(own_lines(brand, found["detail"], text))[:SOURCE_EXCERPT_CHARS]
+        if os.path.isdir(path):                               # a finished research run: the page it is read from
+            path = next((p for p in (inside(brand, found["detail"] + "/" + n) for n in ("summary.md", "FACTS.md", "index.md"))
+                         if p and os.path.isfile(p)), None)
+        if path:
+            text, _cut = read_text(path, SOURCE_EXCERPT_CHARS * 3)
+            out["excerpt"] = own_text(brand, found["detail"], text)[:SOURCE_EXCERPT_CHARS]
     return out
+
+
+def _research_excerpt(entry):
+    """One question or theme from a research run, as lines to read."""
+    lines = ["People ask: %s" % entry["question"]] if entry.get("question") else []
+    if entry.get("theme"):
+        also = ", ".join(entry.get("also_mentions") or [])
+        lines.append("A theme people raised: %s%s (%s posts)" % (entry["theme"], ", with " + also if also else "", entry.get("posts")))
+    if entry.get("heard_as"):
+        lines.append("Heard as: \"%s\" Their words are for understanding. Never reuse them." % entry["heard_as"])
+    return "\n".join(lines + ["This is a reason to talk about it. It is not a fact, and it is not evidence for the answer."])
 
 
 def _shape_block(shape_id, kind, warnings):
@@ -213,13 +230,20 @@ def _planned(topic, identity, platform):
 
 
 def _cta_for(brand, topic, identity, platform, job, used_counts):
-    library = cta_mod.load_library(brand)
-    wanted = _planned(topic, identity, platform).get("cta_id")
-    if wanted and job == "lead_gen":
-        for c in cta_mod.eligible_for_lead_gen(library, platform):
-            if c["id"] == wanted:                 # the plan already chose this one; keep the promise
-                return cta_mod.select_cta(brand, job, platform, used_counts, library={"ctas": [c]})
-    return cta_mod.select_cta(brand, job, platform, used_counts, library=library)
+    """The ending the plan chose, as long as the post still has the job it was planned for."""
+    same_job = ((topic.get("plans") or {}).get(identity) or {}).get("job") == job
+    wanted = _planned(topic, identity, platform).get("cta_id") if same_job else None
+    return cta_mod.select_cta(brand, job, platform, used_counts, planned=wanted)
+
+
+_STANDS_FOR = ("known_for", "core_belief", "contrarian", "for", "against", "differentiation", "non_negotiables", "story")
+
+
+def stands_for(brand):
+    """What the brand stands for, as the strategy page words it, or "". Its headings sit inside the contract's own."""
+    said = brand.data.get("positioning") or {}
+    page = brands.strategy_markdown(brand.name, {k: said[k] for k in _STANDS_FOR if said.get(k)})
+    return re.sub(r"(?m)^## ", "#### ", page[page.index("## "):]).strip() if "\n## " in page else ""
 
 
 def _number_text(value):
@@ -275,6 +299,11 @@ def build_contract(brand, identity, platform, topic, shape, job, used_counts=Non
     for p in usable_proof:
         numbers |= {n["value"] for n in grounding.extract_numbers("%s. %s" % (p.get("title", ""), p.get("detail", "")))}
 
+    numbers |= {p.value for p in grounding.price_values(brand)}
+    if shape in plan_mod.shapes_without_material(brand) and not (shape == "before-after-story" and usable_proof):
+        warnings.append("Nothing on file fills the shape '%s'. Ask for the real stories or objections first, or choose "
+                        "another shape. Never make them up." % shape)
+
     style = brand.style
     comp = brand.data.get("compliance") or {}
     ending = _cta_for(brand, topic, identity, platform, job, used_counts)
@@ -293,10 +322,12 @@ def build_contract(brand, identity, platform, topic, shape, job, used_counts=Non
                                           if who["kind"] == "person" else
                                           "The company speaking. Write to \"you\", as \"we\". Never \"I\"."),
                     "voice": voice, "own_words": own_words},
+        "stands_for": stands_for(brand),
         "influences": {"people": topics_mod.influences(brand), "rule": topics_mod.INFLUENCE_RULE},
         "audience": {"who": audience.get("who", ""), "problems": list(audience.get("problems") or []),
                      "questions_they_ask": list(audience.get("questions_they_ask") or []),
-                     "on_this_platform": here if here else ""},
+                     "objections": topics_mod.objections(brand), "on_this_platform": here if here else ""},
+        "teaching": topics_mod.teaching(brand),
         "platform": {"name": platform, "hard_character_limit": PLATFORM_CHAR_LIMITS.get(platform),
                      "mechanics": mechanics, "universal_rules": rules_book.universal_rules,
                      "rules_researched": rules_book.researched(platform), "rules_are_old": bool(stale)},
@@ -319,11 +350,11 @@ def build_contract(brand, identity, platform, topic, shape, job, used_counts=Non
                   "never_publish_terms": list(comp.get("drop_terms") or []),
                   "needs_sign_off_terms": list(comp.get("hold_terms") or []),
                   "disclaimer": comp.get("disclaimer", ""), "sign_off_by": comp.get("sign_off_by", "")},
-        "facts": {"brand_facts": evidence["facts"], "research_stats": evidence["stats"],
+        "facts": {"brand_facts": evidence["facts"], "prices": evidence["prices"], "research_stats": evidence["stats"],
                   "research_stats_left_out": evidence["stats_left_out"], "proof": usable_proof,
                   "private_proof": [{"proof_id": p["proof_id"], "title": p["title"]} for p in private_proof],
                   "numbers_you_may_state": sorted(numbers),
-                  "none": not (evidence["facts"] or evidence["stats"] or usable_proof)},
+                  "none": not (evidence["facts"] or evidence["prices"] or evidence["stats"] or usable_proof)},
         "hard_rule": HARD_RULE,
         "warnings": warnings,
     }
@@ -372,6 +403,10 @@ def render_markdown(c):
     else:
         out.append("There are no samples of their own writing yet. Write plainly%s, and do not "
                    "imitate a voice you have not been shown." % (" in the register above" if sp["voice"]["register"] else ""))
+    if c["stands_for"]:
+        out += ["", "### What %s stands for" % c["brand"]["name"],
+                "Nothing in the post may go against this, and what every piece must show is a checklist to hold it to. A "
+                "figure still has to be in section 7.", "", c["stands_for"]]
     if c["influences"]["people"]:
         out += ["", "### Who inspires them", c["influences"]["rule"]]
         out += ["- %s%s" % (i["name"], (": " + i["why"]) if i["why"] else "") for i in c["influences"]["people"]]
@@ -381,6 +416,13 @@ def render_markdown(c):
         here = au["on_this_platform"]
         out.append("On %s: %s" % (pf["name"], here if isinstance(here, str) else json.dumps(here, ensure_ascii=False)))
     out += ["Their problems:"] + _bullets(au["problems"]) + ["Questions they really ask:"] + _bullets(au["questions_they_ask"])
+    if au["objections"]:
+        out += ["Why they hesitate:"] + _bullets(au["objections"])
+    if c["teaching"]:
+        out += ["", "### What %s teaches them" % c["brand"]["name"],
+                "Their own method, in their own words. Use what fits the topic. A figure still has to be in section 7."]
+        for group in c["teaching"]:
+            out += [group["title"] + ":"] + _bullets([x["text"] for x in group["items"]])
 
     out += ["", "## 3. The topic", "**%s**  (lane: %s%s)" % (tp["title"], tp["lane"],
                                                                  ", pillar: " + tp["pillar"] if tp["pillar"] else "")]
@@ -437,6 +479,8 @@ def render_markdown(c):
     else:
         if fx["brand_facts"]:
             out += ["The brand's verified facts:"] + ["- %s  (source: %s)" % (f["claim"], f["source"]) for f in fx["brand_facts"]]
+        if fx["prices"]:
+            out += ["What it costs, from the brand's settings:"] + _bullets(fx["prices"])
         if fx["research_stats"]:
             out += ["Research the brand collected (credit the source when you use one):"]
             out += ["- %s  (source: %s%s)%s" % (s["finding"], s["source"], ", " + s["confidence"] + " confidence"
@@ -501,6 +545,8 @@ def render_markdown(c):
                if pf["name"] in quality.STORY_PLATFORMS else ""),
             "- The body gives at least one concrete move.",
             "- Every number is in section 7. Every name is allowed by section 9.",
+            *(["- It shows what \"Every piece of content must show\" in section 1 asks for."]
+              if "Every piece of content must show" in c["stands_for"] else []),
             "- " + c["hard_rule"], ""]
     return "\n".join(str(line) for line in out)
 
@@ -605,14 +651,11 @@ def validate_draft(text, brand, identity, platform, topic, proof_ids=None, threa
 
     # 2. where the numbers come from, and whether the claims without numbers are the brand's own
     found, _missing = grounding.load_proof(brand, proof_ids)
-    private = {p["proof_id"] for p in found if p.get("may_publish") not in ("anonymised", "yes")}
-    publishable = [p for p in found if p["proof_id"] not in private]
+    publishable = [p for p in found if p.get("may_publish") in ("anonymised", "yes")]
     corpus = grounding.build_corpus(brand, proof_ids)       # the brand's files are read once for both checks
     ground = grounding.ground_draft(published, brand, proof_ids, corpus=corpus)
     said = grounding.check_wording("\n\n".join([published, posts_mod.link_words(draft)]), brand, proof_ids,
                                    corpus=corpus)
-    private_numbers = [n["raw"] for n in ground["numbers"]
-                       if n["provenance"] and all(p["kind"] == "proof" and p["ref"] in private for p in n["provenance"])]
 
     # 3. has it been said, 4. does it end the way its job allows, 5. does the reader get something
     seen = dedup.similar_posts(whole, brand, identity=identity, exclude_ids=[post_id] if post_id else ())
@@ -631,10 +674,10 @@ def validate_draft(text, brand, identity, platform, topic, proof_ids=None, threa
         if elsewhere:
             reasons.append("That is in %s. Everything that goes out with the post is checked, not only the caption."
                            % " and ".join(elsewhere))
-    elif private_numbers:
+    elif ground["private_only"]:
         sourcing = "blocked"
         reasons.append("These figures come only from proof marked as not for publishing: %s. Take them out, or "
-                       "get permission and update the proof item." % ", ".join(private_numbers))
+                       "get permission and update the proof item." % ", ".join(ground["private_only"]))
     else:
         sourcing = "passed"
     soft = list(ground["unconfirmed"]) + list(said["unconfirmed"])

@@ -30,17 +30,20 @@ say the Factory sent them. `factory.py history --brand <id>` shows what is on re
 The ready-to-post folder (`export`) holds a repeat of the same words, title or video the same way. It cannot see
 the service's calendar, and it does not mark LOOKS LIKE.
 
-`schedule` and `shorts` compare each post with everything known on **that same account**: older posts, the
+`schedule` and `shorts` compare each post with everything known on **that same account**, as the scheduling service
+numbers it, so linking it to another voice hides nothing: older posts, the
 Factory's own, ones recorded as put up by hand, and what is on Metricool's calendar now.
 
 | It says | What it means | What you do |
 |---|---|---|
 | It already went out, or is already booked | The same words, the same video file, or the same title or video name | It is held. Say when and where it went out, and ask |
+| It is in another send, and nobody knows yet whether that one goes out | A send that is still going, or that never got a clear answer, has the same words or video | Run `factory.py results --brand <id> --only reconcile`, then preview again |
+| The network refused that post | The same words were booked before and never went out | Give the refused post a new time (`change-a-post.md`) instead of sending this one |
 | LOOKS LIKE | Very similar words, not the same | It is **not** held. Show both and ask before any `--confirm` |
 
 - **They do not want it again:** turn it down in **review**, or take the video out of the inbox.
 - **They want it out again:** `factory.py history --brand <id> --post-anyway <post id>`, read it back, and
-  after their yes the same with `--confirm`. It counts for that one post with exactly those words. It
+  after their yes the same with `--confirm`. It counts for that one post, in its own batch, with exactly those words. It
   approves and sends nothing: the usual preview and yes still follow. Never do this without their yes to
   that named post, and never for a whole batch at once.
 - **The calendar could not be read:** a real send stops, because nobody can say what is already

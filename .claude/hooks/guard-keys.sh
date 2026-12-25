@@ -62,6 +62,7 @@ bare() {   # $1 = a word; sets $out to it without its quotes
 re_cmd='"(command|CommandLine)"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'
 re_path='"(path|file_path|filePath|target_file|AbsolutePath|glob|include)"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'
 paths=()
+nopath=""
 if [[ $input =~ $re_cmd ]]; then
     cmd=${BASH_REMATCH[2]}
 else
@@ -70,7 +71,7 @@ else
         paths+=("${BASH_REMATCH[2]}")
         rest=${rest#*"${BASH_REMATCH[0]}"}
     done
-    if [[ ${#paths[@]} -gt 0 ]]; then cmd="${paths[*]}"; else cmd=$input; fi
+    if [[ ${#paths[@]} -gt 0 ]]; then cmd="${paths[*]}"; else cmd=$input; nopath=1; fi
 fi
 # The check slows down as a command grows, and a tool gives up on it after 30 seconds. At this length
 # it takes about 3 seconds on a busy Mac, and about 11 on the worst text we could make.
@@ -87,11 +88,47 @@ swap "$out" '\\u003c' "<" 6
 swap "$out" '\\u003e' ">" 6
 swap "$out" '\\u0027' "'" 6
 cmd=$out
+# A new line starts a new command, so every check below has to see one. It arrives as \n (or \r), a tab
+# as \t. In \\n the backslash is text, so pairs of backslashes are set aside first. A backslash at the
+# end of a line carries the command on to the next one.
+# Not in plain text that nothing runs, where a line may well be "export" or start with a *: a commit message, or
+# words written to a file. Only when that is the whole command, and the text has no $, ` or " that could end it or run
+# something, nor the closing word of its << before the end.
+nl=$'\n'
+plain_text() {
+    local re_text='([^"\\$`]|\\n)*' re_word='[A-Za-z0-9_./=@:-]+' re body word
+    re='^[[:blank:]]*(git commit|gh pr (create|comment|edit))([[:blank:]]+'$re_word'|[[:blank:]]+\\"'$re_text'\\")*[[:blank:]]*$'
+    [[ $cmd =~ $re ]] && return 0
+    re='^[[:blank:]]*git commit([[:blank:]]+'$re_word')*[[:blank:]]+\\"\$\(cat <<'\''([A-Z]+)'\''\\n('$re_text')\\n([A-Z]+)\\n\)\\"[[:blank:]]*$'
+    if [[ $cmd =~ $re ]]; then
+        word=${BASH_REMATCH[2]} body=${BASH_REMATCH[3]}
+        [[ $word == "${BASH_REMATCH[5]}" ]] || return 1
+    else
+        re='^[[:blank:]]*cat[[:blank:]]*>>?[[:blank:]]*'$re_word'[[:blank:]]*<<[[:blank:]]*'\''([A-Z]+)'\''\\n(.*)\\n([A-Z]+)(\\n)?$'
+        [[ $cmd =~ $re ]] || return 1
+        word=${BASH_REMATCH[1]} body=${BASH_REMATCH[2]}
+        [[ $word == "${BASH_REMATCH[3]}" ]] || return 1
+    fi
+    [[ "\\n$body" != *"\\n$word"* ]]
+}
+shopt -u nocasematch
+as_text=""
+[[ $cmd == *'\n'* && $cmd != *'\r'* ]] && plain_text && as_text=1
+shopt -s nocasematch
+if [[ -z $as_text && $cmd == *'\'[nrt]* ]]; then
+    swap "$cmd" '\\\\' $'\036' 2
+    swap "$out" '\\r\\n' "$nl" 4
+    swap "$out" '\\[nr]' "$nl" 2
+    swap "$out" $'\036'"$nl" " " 2
+    swap "$out" '\\t' " " 2
+    swap "$out" $'\036' '\\' 1
+    cmd=$out
+fi
 
 # The one thing people need: opening keys.env in their own editor to paste a key in, exactly
 # as the setup workflow says (on a Mac `open -t keys.env`, on Windows `notepad keys.env`).
-# Nothing else may ride along, so no ; & | < > $ or backticks.
-re_editor='^[[:space:]]*(open -t|notepad(\.exe)?)[[:space:]]+(\\")?[^";&|<>$`]*keys\.env(\\")?[[:space:]]*$'
+# Nothing else may ride along, so no ; & | < > $ or backticks, and no second line.
+re_editor='^[[:space:]]*(open -t|notepad(\.exe)?)[[:space:]]+(\\")?[^";&|<>$`'$nl']*keys\.env(\\")?[[:space:]]*$'
 [[ ${#paths[@]} -eq 0 && $cmd =~ $re_editor ]] && exit 0
 
 # The example files hold no keys, so mentioning them is fine.
@@ -138,10 +175,22 @@ if [[ ${#paths[@]} -gt 0 ]]; then
 fi
 
 re='printenv|/proc/[^[:space:]]*/environ';              [[ $check =~ $re ]] && block "this command prints the environment"
-re='(^|[;&|(`[:space:]])(env|set|export -p|declare -[a-z]*[px][a-z]*)[[:space:]]*($|[;&|)`])'
+re='(^|[;&|(`[:space:]])(env|set|export -p|(declare|typeset) -[a-z]*[px][a-z]*)[[:blank:]]*($|[;&|)`'$nl'])'
                                                         [[ $check =~ $re ]] && block "this command prints the environment"
-re='(get-childitem|gci|ls|dir|get-item)[[:space:]]+env:'; [[ $check =~ $re ]] && block "this command lists the environment"
-re='getenvironmentvariable|os\.environ|os\.getenv|process\.env'
+# The same, where a command starts, in its other spellings: /usr/bin/env, "env", env -0, env A=1, and with the output
+# sent somewhere (env > file, set 2>&1). export and its kin print it when nothing follows them.
+re_start='(^|[;&|(`'$nl'])[[:blank:]]*((command|builtin|exec|sudo|nohup|time)[[:blank:]]+)*(\\"|'\'')?([^[:space:];|&]*/)?'
+re_end='(\\"|'\'')?[[:blank:]]*($|[;&|)`#'$nl']|[0-9]*[<>])'
+re=$re_start'env(\.exe)?((\\"|'\'')?[[:blank:]]+(-0|-v|--null|-u[[:blank:]]*[[:alnum:]_]+|[[:alpha:]_][[:alnum:]_]*=[^[:space:];|&]*))*'$re_end
+                                                        [[ $check =~ $re ]] && block "this command prints the environment"
+re=$re_start'(set|(export|typeset|declare)([[:blank:]]+-[a-z]*[px][a-z]*)?)'$re_end
+                                                        [[ $check =~ $re ]] && block "this command prints the environment"
+shopt -u nocasematch                                    # ps -E shows it, ps -e does not
+re='(^|[^[:alnum:]_.-])ps[[:blank:]]+([^;|&'$nl']*[[:blank:]])?([aefhjlmuvwx]*e[aefhjlmuvwx]*([^[:alnum:]_]|$)|-[A-Za-z]*E)'
+                                                        [[ $check =~ $re ]] && block "this command shows the environment of other programs"
+shopt -s nocasematch
+re='(get-childitem|gci|ls|dir|get-item|gi)[[:blank:]]+([^;|&'$nl']*[^[:alnum:]_${])?env:'; [[ $check =~ $re ]] && block "this command lists the environment"
+re='getenvironmentvariable|os\.environ|os\.getenv|process\.env|from[[:space:]]+os[[:space:]]+import[^;|&'$nl']*(environ|getenv)'
                                                         [[ $check =~ $re ]] && block "this command reads the environment"
 re='(\$|%|env:)\{?(METRICOOL_USER_TOKEN|METRICOOL_USER_ID|ELEVENLABS_API_KEY|APIFY_API_TOKEN|OPENAI_API_KEY|INSTAGRAM_EDITS_ADDRESS|INSTAGRAM_EDITS_KEY)'
                                                         [[ $check =~ $re ]] && block "this command reads a key"
@@ -189,6 +238,7 @@ while [[ $n -le 4000 && $i -lt $n ]]; do
     fi
     i=$((i + 1))
 done
+[[ $unq == *"$nl"* ]] && { swap "$unq" "$nl" ";" 1; unq=$out; }
 re_ps_files='^[[:space:]]*(get-content|gc|type|cat|copy-item|cp|move-item|mv|select-string|sls|get-item|gi|import-csv|more)([[:space:]]|$)'
 pat=""
 start=0
@@ -242,14 +292,19 @@ for word in $whole $out; do
         note=""
         [[ $base != *[!*.?]* && $check == *[{}\(\)]* ]] &&
             note="If this is a script that does not touch a keys file, put the script in a file and run the file."
+        [[ -n $nopath ]] &&
+            block "this search names no folder, so it could look through the keys files too" "Name the folder to look in, for example smf."
+        [[ -n $note ]] ||
+            note="If the * stands for everything in a folder you named, name that folder and leave the * out. Otherwise put part of the file's name beside it, for example smf/*.py."
         block "a wildcard in this command could pick out a keys file ($word)" "$note"
     done
 done
 
 # --- Searching the whole folder: a recursive search with no folder named, or aimed at the
 # folder itself, reads keys.env too. Naming the folders to search (smf tests) is fine. rg skips
-# keys files by itself (they are git-ignored) unless told not to; git grep only reads tracked
-# files unless told otherwise.
+# keys files because .rgignore in the top folder names them (.gitignore alone does nothing in a
+# downloaded copy, which has no .git). It reads them if that file is gone, if an option turns it off,
+# or if -g asks for them. git grep only reads tracked files unless told otherwise.
 broad() {   # $1 = a search target; true when it means "this whole folder" or more
     local t
     swap "$1" '\\' / 1
@@ -272,10 +327,101 @@ excluded() {   # the command itself leaves keys files out of the search
     return 1
 }
 search_block() {
-    block "this searches the whole folder, keys files included. Name the folders to search instead, for example: rg <word> smf tests"
+    local note=""
+    [[ $check == *\|* ]] && note="This check cuts a command at every |, even one inside quotes: if you did name the folders, look for one word at a time."
+    [[ $check == *\>* ]] && note="${note:+$note }It also takes the file after a > for a folder to search: leave the > out and read the answer here."
+    block "this searches the whole folder, keys files included, or is written in a way this check cannot tell apart from that. Name the folders to search, for example: rg <word> smf tests" "$note"
 }
+
+# --- A list of the whole folder handed to something that opens every file in it: find . | xargs grep x,
+# ls | xargs head, cat $(ls), Get-ChildItem | Get-Content. (ls | cat only shows the names, except in
+# PowerShell.) A list kept in a variable or walked by a loop is not followed.
+opens='cat|type|head|tail|less|more|grep|egrep|fgrep|zgrep|rg|sed|awk|gawk|strings|nl|od|xxd|hexdump|base64|get-content|gc|select-string|sls'
+re='(^|[^[:alnum:]_-])('$opens')[[:blank:]][^;|&'$nl']*[(`][[:blank:]]*(get-childitem|gci|dir|ls)([[:blank:]]+-[[:alnum:]]+)*[[:blank:]]*[)`]'
+[[ $check =~ $re ]] && search_block
+no_keysfile() {   # $1 = a file pattern; true when it fits none of the keys files
+    local file
+    for file in $keyfiles; do
+        # shellcheck disable=SC2053  # the right-hand side is a pattern on purpose
+        [[ $file == $1 ]] && return 1
+    done
+    return 0
+}
+lists_all() {   # $1 = one part of a pipe; true when it lists the whole folder, keys files too
+    local w prev="" named="" whole="" lister="" safe="" mixed=""
+    for w in $1; do
+        bare "$w"; w=${out##[(\{]}
+        if [[ -z $lister ]]; then
+            case ${w##*/} in
+                ""|command|time|sudo|*=*) ;;
+                find) lister=find ;;
+                ls|dir|fd) lister=list ;;
+                get-childitem|gci) lister=powershell ;;
+                *) return 1 ;;
+            esac
+            continue
+        fi
+        # "or" can add files back, and so can "not", except in front of a folder or a kind of file.
+        case $w in -o|-or) mixed=1 ;; esac
+        case $prev in !|\\\\!|-not) case $w in -path|-ipath|-type) ;; *) mixed=1 ;; esac ;; esac
+        case $lister:$prev in
+            *:-name|*:-iname|*:-filter|*:-include) no_keysfile "$w" && safe=1 ;;
+            find:-*|*:-exclude|*:-depth) ;;
+            *) case $w in -*|[\\\(\!]*|"") ;; *) if broad "$w"; then whole=1; else named=1; fi ;; esac ;;
+        esac
+        prev=$w
+    done
+    [[ -n $safe && -z $mixed ]] && return 1             # a pattern no keys file fits: this list is safe
+    [[ -n $lister && ( -n $whole || -z $named ) ]]
+}
+re_xargs='(^|[[:space:]])xargs[[:space:]](.*[^[:alnum:]_-])?('$opens')([^[:alnum:]_-]|$)'
+re_opens='(^|[[:space:]({])(get-content|gc|select-string|sls)([[:space:])}]|$)'
+re_ps_opens='(^|[[:space:]({])(cat|type)([[:space:])}]|$)'
+re_powershell='"tool_name"[[:space:]]*:[[:space:]]*"powershell"'
+re_plain="^('[^']*'|\\\\\"[^\"]*\\\\\"|[[:alnum:]_./]+)\$"
+powershell=""
+[[ $input =~ $re_powershell ]] && powershell=1
+swap "$check" "\`$nl" " " 2
+swap "$out" '||' "$nl" 2
+swap "$out" "[;&]" "$nl" 1
+pipes=$out
+while IFS= read -r line; do
+    [[ $line == *\|* ]] || continue
+    listed=""
+    while [[ -n $line ]]; do
+        seg=${line%%|*}
+        if [[ $line == *\|* ]]; then line=${line#*|}; else line=""; fi
+        if [[ -z $listed ]]; then
+            lists_all "$seg" && listed=1
+            [[ -n $listed && $seg =~ (get-childitem|gci) ]] && listed=powershell
+            continue
+        fi
+        [[ $seg =~ $re_xargs || $seg =~ $re_opens ]] && search_block
+        [[ -n $powershell || $listed == powershell ]] && [[ $seg =~ $re_ps_opens ]] && search_block
+        # ... | grep '\.py$' | ... leaves the keys files out of the list. Anything harder to weigh does not count.
+        words=($seg)
+        if [[ ${#words[@]} -eq 2 && ${words[0]} == *grep && ${words[1]} =~ $re_plain ]]; then
+            bare "${words[1]}"
+            swap "$out" '\\' "" 1
+            keeps=""
+            for name in $keyfiles; do
+                [[ ./$name =~ $out ]]
+                [[ $? -eq 1 ]] || keeps=1
+            done
+            [[ -n $keeps ]] || listed=""
+        fi
+    done
+done <<< "$pipes"
 swap "$check" "[;&|]" $'\n' 1
 segs=$out
+# A line break inside quotes does not end a command, nor does one after a ` in PowerShell, so text of
+# several lines is also judged as one line.
+if [[ $check == *"$nl"* ]]; then
+    swap "$check" "\`$nl" " " 2
+    swap "$out" "$nl" " " 1
+    swap "$out" "[;&|]" "$nl" 1
+    segs=$segs$nl$out
+fi
 recursive_listing=""
 re_list='(^|[[:space:]])(get-childitem|gci|dir|ls)[[:space:]]'
 re_rec='(^|[[:space:]])-(r|recurse|s)([[:space:]]|$)'
@@ -301,6 +447,9 @@ if [[ $check =~ $re_sls ]]; then
         fi
     done <<< "$segs"
 fi
+re_diff_all='[[:space:]](--recursive|-[a-z]*r[a-z]*)[[:space:]]'
+re_diff_names='[[:space:]](--brief|-[a-z]*q[a-z]*)[[:space:]]'
+re_unignore='^(--no-ignore.*|--unrestricted|-[nilwcvshop0.]*u.*)$'     # -nu is -n and -u; -tlua is a file type
 while IFS= read -r seg; do
     words=()
     for w in $seg; do bare "$w"; words+=("$out"); done
@@ -316,6 +465,19 @@ while IFS= read -r seg; do
     verb=${verb%.exe}
     if [[ $verb == git && ${words[1]} == grep ]]; then
         verb="git grep"; words=("${words[@]:1}")
+    elif [[ $verb == git && ${words[1]} == diff && " ${words[*]} " == *" --no-index "* ]]; then
+        verb=diff; words=("${words[@]:1}" -r)
+    fi
+    # Two whole folders compared show both keys files, line by line. With -q it only names the files.
+    if [[ $verb == diff && " ${words[*]} " =~ $re_diff_all && ! " ${words[*]} " =~ $re_diff_names ]]; then
+        both=1
+        skip=""
+        for w in "${words[@]:1}"; do
+            if [[ -n $skip ]]; then skip=""; continue; fi
+            case $w in -x|-X|-I|-W|-U|-C) skip=1 ;; -*) ;; *) broad "$w" || both="" ;; esac
+        done
+        [[ -n $both ]] && ! excluded && search_block
+        continue
     fi
     recursive=""
     case $verb in
@@ -325,8 +487,16 @@ while IFS= read -r seg; do
             done ;;
         ack|ack-grep) recursive=1 ;;
         rg)
+            [[ -f ${CLAUDE_PROJECT_DIR:-$PWD}/.rgignore ]] || recursive=1
+            prev=""
             for w in "${words[@]:1}"; do
-                case $w in --no-ignore*|-u|-uu|-uuu|--unrestricted) recursive=1 ;; esac
+                [[ $w =~ $re_unignore ]] && recursive=1
+                glob=""
+                case $prev in -g|--glob|--iglob) glob=$w ;; esac
+                case $w in -g?*) glob=${w#-?} ;; --glob=*|--iglob=*) glob=${w#*=} ;; esac
+                # One that starts with ! leaves files out, and one inside a named folder is fine.
+                case $glob in ""|!*|[A-Za-z0-9_]*/*) ;; *) pick "$glob" ;; esac
+                prev=$w
             done ;;
         findstr)
             for w in "${words[@]:1}"; do case $w in /s|/S) recursive=1 ;; esac; done ;;

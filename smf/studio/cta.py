@@ -48,7 +48,7 @@ TRUST_ASKS = [
     ("soft", "Close with one genuine question the reader could answer from their own experience."),
     ("none", None),
 ]
-_ROTATION_KEY = {"reach": "__reach__", "trust": "__trust__"}
+ROTATION_KEY = {"reach": "__reach__", "trust": "__trust__"}
 
 # "comment WORD": the word counts as a keyword only when it is in capitals or is a known keyword,
 # so "comment below" is never mistaken for one.
@@ -64,6 +64,11 @@ def library_path(brand):
     return brand.path(*LIBRARY_FILE)
 
 
+FROM_SETTINGS = "the offers in the brand settings"
+OFFER_GONE = "switched off: this offer is no longer in the brand settings"
+_FOLLOWS = ("text", "link", "offer_name")           # what an entry takes from its offer
+
+
 def _from_offers(brand):
     out = []
     for offer in brand.data.get("offers") or []:
@@ -72,8 +77,45 @@ def _from_offers(brand):
             continue                                  # an offer with no next step gives the writer nothing to say
         out.append({"id": "offer-%s" % offer["id"], "kind": "offer", "offer_id": offer["id"],
                     "offer_name": offer.get("name", ""), "text": text, "link": str(offer.get("link") or ""),
-                    "platforms": ["all"], "active": True, "ready": True, "from": "the offers in the brand settings"})
+                    "platforms": ["all"], "active": True, "ready": True, "from": FROM_SETTINGS})
+        out[-1]["seeded"] = {k: out[-1][k] for k in _FOLLOWS}      # what the settings said, so a hand edit can be told apart
     return out
+
+
+def _up_to_date(brand, entries):
+    """(entries, added, switched off, unsure): a saved library with the offers as the settings have them today. An
+    entry made from an offer follows that offer, unless somebody changed the entry by hand afterwards. A library from
+    before the settings' own words were kept beside it cannot say which of the two happened: its words stay, and
+    `unsure` is {id: a sentence that asks}."""
+    today = {c["id"]: c for c in _from_offers(brand)}
+    live = {o.get("id") for o in brand.data.get("offers") or []}
+    out, switched_off, unsure = [], [], {}
+    for c in entries:
+        c = dict(c)
+        offer = today.pop(c["id"], None)
+        if c.get("kind") == "offer" and c.get("offer_id") not in live:
+            if c.get("active", True):
+                c.update(active=False, note=OFFER_GONE)
+                switched_off.append(c["id"])
+        elif c.get("from") == FROM_SETTINGS:
+            was = dict(c.get("seeded") or {})
+            now = {k: (offer or {}).get(k, "") for k in _FOLLOWS}
+            for k in _FOLLOWS:
+                if c.get(k, "") in (now[k], was.get(k, now[k])):
+                    c[k] = was[k] = now[k]
+            c["seeded"] = was
+            differs = [k for k in ("text", "link") if k not in was]
+            if differs:
+                unsure[c["id"]] = ("The saved ending for '%s' says \"%s\", and the brand settings say \"%s\". Ask which is "
+                                   "right. If it is the saved one, put it in the settings. If it is the settings, take the "
+                                   "entry '%s' out of Studio/cta_library.json and it is made again from them."
+                                   % (c.get("offer_name") or c["offer_id"], " ".join(str(c.get(k) or "") for k in differs),
+                                      " ".join(now[k] for k in differs) or "nothing", c["id"]))
+            if c.get("note") == OFFER_GONE:                # the offer is back
+                c["active"] = True
+                del c["note"]
+        out.append(c)
+    return out + list(today.values()), list(today), switched_off, unsure
 
 
 def load_library(brand):
@@ -89,32 +131,20 @@ def load_library(brand):
     if data.get("brand") not in (None, brand.id):
         raise CtaError("This call-to-action library belongs to %s, not to %s. Nothing was used from it."
                        % (data.get("brand"), brand.id))
-    data["ctas"] = [c for c in data.get("ctas", []) if isinstance(c, dict) and c.get("id")]
+    entries = [c for c in data.get("ctas", []) if isinstance(c, dict) and c.get("id")]
+    data["ctas"], data["added"], data["switched_off"], data["unsure"] = _up_to_date(brand, entries)
     data["saved"] = True
     return data
 
 
 def seed_library(brand):
-    """Create or top up the library file from the brand's offers. Entries already in the file are
-    left exactly as they are (they may have been edited by hand); new offers are added; an offer
-    that no longer exists in the settings is switched off rather than deleted."""
+    """Create or top up the library file from the brand's offers. An entry follows its offer in the settings until it is
+    edited by hand; new offers are added; an offer that no longer exists there is switched off rather than deleted."""
     brand = as_brand(brand)
     current = load_library(brand)
-    entries = list(current["ctas"]) if current["saved"] else []
-    have = {c["id"] for c in entries}
-    added, switched_off = [], []
-    for c in _from_offers(brand):
-        if c["id"] not in have:
-            entries.append(c)
-            added.append(c["id"])
-    live_offers = {o["id"] for o in brand.data.get("offers") or []}
-    for c in entries:
-        if c.get("kind") == "offer" and c.get("offer_id") not in live_offers and c.get("active", True):
-            c["active"] = False
-            c["note"] = "switched off: this offer is no longer in the brand settings"
-            switched_off.append(c["id"])
-    write_json(library_path(brand), {"brand": brand.id, "ctas": entries})
-    return {"added": added, "switched_off": switched_off, "total": len(entries)}
+    write_json(library_path(brand), {"brand": brand.id, "ctas": current["ctas"]})
+    return {"added": current.get("added", [e["id"] for e in current["ctas"]]),
+            "switched_off": current.get("switched_off", []), "total": len(current["ctas"])}
 
 
 # ----------------------------------------------------------------------------- choosing
@@ -146,9 +176,10 @@ def _own_wording(library, kind, key, platform):
     return None
 
 
-def select_cta(brand, job, platform, used_counts=None, library=None):
+def select_cta(brand, job, platform, used_counts=None, library=None, planned=None):
     """The call to action for one slot. `used_counts` is the caller's running tally for the batch
-    (changed in place) so offers rotate instead of one being repeated all week.
+    (changed in place) so offers rotate instead of one being repeated all week. `planned` is the id a plan already
+    chose: it is kept as long as it can still be used here.
 
     Returns {cta_id, kind, text, instruction, link, note}. `text` is the brand's own wording when
     there is some; `instruction` tells the writer what to do when there is not."""
@@ -167,7 +198,7 @@ def select_cta(brand, job, platform, used_counts=None, library=None):
                     "note": "%s has no offer or keyword ready for %s, so this lead-gen post cannot send the reader "
                             "anywhere yet. Add an offer with its next step in the brand settings to change that."
                             % (brand.name, platform)}
-        choice = min(pool, key=lambda c: used.get(c["id"], 0))       # least used; library order breaks ties
+        choice = min(pool, key=lambda c: (c["id"] != planned, used.get(c["id"], 0)))      # least used; library order breaks ties
         used[choice["id"]] = used.get(choice["id"], 0) + 1
         if choice["kind"] == "keyword":
             instruction = ("Use this keyword call to action as the last line. The word %s must appear exactly, "
@@ -176,11 +207,13 @@ def select_cta(brand, job, platform, used_counts=None, library=None):
             instruction = "Close with this next step, in the brand's own wording. Do not add a second offer."
         return {"cta_id": choice["id"], "kind": choice["kind"], "text": choice["text"].strip(),
                 "link": choice.get("link", ""), "keyword": choice.get("keyword", ""),
-                "delivers": choice.get("delivers", ""), "instruction": instruction, "note": ""}
+                "delivers": choice.get("delivers", ""), "instruction": instruction,
+                "note": (library.get("unsure") or {}).get(choice["id"], "")}
 
     asks = REACH_ASKS if job == "reach" else TRUST_ASKS
-    turn = used.get(_ROTATION_KEY[job], 0)
-    used[_ROTATION_KEY[job]] = turn + 1
+    turn = used.get(ROTATION_KEY[job], 0)
+    used[ROTATION_KEY[job]] = turn + 1
+    turn = next((i for i, (ask, _how) in enumerate(asks) if ask == planned), turn)
     key, instruction = asks[turn % len(asks)]
     kind = "reach" if job == "reach" else "soft"
     if key == "none":

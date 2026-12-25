@@ -82,14 +82,14 @@ def _samples(brand):
 def _still_open(d, placeholders):
     """The answers still to come, by name: skipped or unconfirmed ones the brand doesn't have from anywhere else, and
     settings that still hold a placeholder. Returns (names, True when a placeholder has no name here)."""
-    said = lambda group, k: "TODO" not in ((d.get(group) or {}).get(k) or "TODO")      # noqa: E731
+    said = lambda group, k: brands.answered((d.get(group) or {}).get(k))      # noqa: E731
     plat = d.get("intended_platforms") or {}
     given = {"name": d.get("name"), "what_you_do": said("business", "what_we_do"), "audience": said("audience", "who"),
              "ladder": d.get("offers"), "goal": d.get("goal"), "platforms": any((plat.get("by_speaker") or {}).values()) or plat.get("other"),
              "make": d.get("wants")}
     keys, unnamed = [k for k in placeholders if not given.get(k)], False
     for path, text in brands._strings_with_paths(d, ""):
-        if "TODO" in text and path != "business.industry":      # optional, on the first screen: nothing to nag about
+        if brands.TODO.search(text) and path != "business.industry":      # optional, on the first screen: nothing to nag about
             key = next((k for start, k in OPEN_SETTINGS.items() if path.startswith(start)), None)
             keys.append(key)
             unnamed = unnamed or key is None
@@ -133,7 +133,7 @@ def page(brand, placeholders=(), when=None, ready=None):
     """The summary as a page, with every value from the brand escaped. Writes nothing."""
     d = brand.data
     e = lambda s: html.escape(str(s or ""), quote=True)        # noqa: E731
-    todo = lambda s: not s or "TODO" in str(s)                  # noqa: E731
+    todo = lambda s: not s or bool(brands.TODO.search(str(s)))                  # noqa: E731
     open_note = '<span class="open">Still open</span>'
     when = when or time.strftime("%d %B %Y").lstrip("0")
 
@@ -205,7 +205,7 @@ def page(brand, placeholders=(), when=None, ready=None):
                  "<ul>%s</ul></section>" % ("".join(rules) or "<li>None given.</li>"))
     pos = d.get("positioning") or {}
     stands = [v for v in (pos.get("known_for"), pos.get("core_belief")) if isinstance(v, dict) and v.get("value")
-              and "TODO" not in str(v.get("value"))] + [x for k in ("contrarian", "non_negotiables", "differentiation")
+              and not todo(v.get("value"))] + [x for k in ("contrarian", "non_negotiables", "differentiation")
                                                          for x in pos.get(k) or [] if isinstance(x, dict)]
     if stands:
         parts.append("<section><h2>What you stand for</h2><p>Saved in your brand: what you're known for, what you "

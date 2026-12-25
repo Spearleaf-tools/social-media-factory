@@ -12,6 +12,7 @@ import csv
 import io
 import json
 import os
+import re
 import sys
 import time
 import unittest
@@ -23,7 +24,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from smf import brands                                                    # noqa: E402
+from smf import brands, cli, services                                     # noqa: E402
 from smf.brands import BrandError                                         # noqa: E402
 from smf.posting import accounts as A                                     # noqa: E402
 from smf.posting import hand_posted as H                                  # noqa: E402
@@ -49,6 +50,62 @@ def AFTER_THE_WAIT():
     """A moment far enough past a send that an empty calendar really does mean it never arrived.
     Sooner than this, a calendar that has not caught up yet is not evidence of anything."""
     return time.time() + LEDGER.NOT_FOUND_AFTER_SECONDS + 60
+
+
+class TestSchedulingCanBeSwitchedOn(SendCase):
+    """A new brand has no scheduling service. The message it gets has to lead somewhere."""
+
+    def setUp(self):
+        SendCase.setUp(self)
+        self.cafe = brands.create("corner-cafe", "Corner Cafe")
+        self.batch(self.cafe, [self.post(self.cafe)])
+        real = A.Transport                                                    # the real road, to an invented service
+        for p in (mock.patch.object(A, "Transport", lambda allow_writes, opener: real(allow_writes, opener=self.service)),
+                  mock.patch.dict(os.environ, {"METRICOOL_USER_TOKEN": "t" * 12, "METRICOOL_USER_ID": "42"})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def run_cli(self, *args):
+        with redirect_stdout(io.StringIO()) as out:
+            code = cli.main(list(args))
+        return code, out.getvalue()
+
+    ASKS = (("accounts", "--brand", "corner-cafe"), ("schedule", "--brand", "corner-cafe", "--batch", "week-1"))
+
+    def test_both_commands_say_what_to_say_and_what_it_costs(self):
+        metricool = services.by_id("metricool")
+        for args in self.ASKS:
+            code, said = self.run_cli(*args)
+            self.assertEqual(code, 1)
+            for words in ('say "link my accounts" in the chat', metricool["short"], services.cost_line(metricool),
+                          "ready-to-post folder"):
+                self.assertIn(words, said)
+            self.assertNotIn("in onboarding", said)
+        with self.assertRaises(SEND.SendError) as e:
+            SEND.schedule_batch(self.cafe, "week-1", None)
+        self.assertEqual(str(e.exception), SEND.no_service(self.cafe))
+
+    def test_doing_what_the_message_says_switches_it_on_and_sends_nothing(self):
+        said = self.run_cli(*self.ASKS[0])[1]
+        answers = os.path.join(self.tmp.name, "service.json")
+        with open(answers, "w", encoding="utf-8") as f:
+            f.write(re.search(r"save (\{.*\}) in", said).group(1))
+        command = re.search(r"factory\.py (update-brand .*) <that file>", said).group(1).split() + [answers]
+        self.assertEqual(self.run_cli(*command)[0], 0)
+        after = brands.load("corner-cafe").data["accounts"]
+        self.assertEqual(after, dict(self.cafe.data["accounts"], provider="metricool"))      # that one setting and no other
+        code, said = self.run_cli(*self.ASKS[0])
+        self.assertEqual(code, 0, said)
+        self.assertIn("Accounts this key can see", said)
+        self.assertNotIn("has not chosen", self.run_cli(*self.ASKS[1])[1])
+        self.assertEqual(self.writes(), [])
+
+    def test_the_workflows_and_help_say_it_where_scheduling_comes_up(self):
+        read = lambda *parts: ROOT.joinpath(*parts).read_text(encoding="utf-8")      # noqa: E731
+        self.assertIn('`{"accounts": {"provider": "metricool"}}`', read(".claude", "skills", "post", "SKILL.md"))
+        self.assertIn("the key alone does not switch scheduling on", read(".claude", "skills", "setup", "SKILL.md"))
+        starters = json.loads(read("smf", "board_all", "help_content.json"))["starters"]
+        self.assertIn("link my accounts", next(s for s in starters if s["skill"] == "post").get("note", ""))
 
 
 class TestADryRunIsDry(SendCase):
@@ -544,7 +601,7 @@ class TestTwoBrandsNeverCross(SendCase):
         path = P.save_batch([self.post(plain, "f1", identity="company")], plain.path("Output", "batches", "f.json"))
         with self.assertRaises(SEND.SendError) as cm:
             SEND.schedule_batch(plain, path, self.provider(True), confirm=True)
-        self.assertIn("not set up to post", str(cm.exception))
+        self.assertIn("has not chosen a scheduling service", str(cm.exception))
         with self.assertRaises(A.AccountsError):
             A.open_provider(plain)
         with self.assertRaises(BrandError):

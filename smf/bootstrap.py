@@ -25,10 +25,12 @@ Nothing here needs a key, and nothing here talks to a social network.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -209,7 +211,7 @@ def env_python():
 
 def running_inside_env():
     try:
-        return os.path.realpath(sys.prefix) == os.path.realpath(venv_dir())
+        return os.path.normcase(os.path.realpath(sys.prefix)) == os.path.normcase(os.path.realpath(venv_dir()))
     except OSError:
         return False
 
@@ -300,7 +302,10 @@ def install_uv():
         cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
                "irm https://astral.sh/uv/install.ps1 | iex"]
     else:
-        cmd = ["sh", "-c", "curl -LsSf https://astral.sh/uv/install.sh | sh"]
+        # Two steps, never curl piped into sh: the pipe would hide that the download failed.
+        script = os.path.join(target, "uv-install.sh")
+        run(["curl", "-LsSf", "-o", script, "https://astral.sh/uv/install.sh"], what="Downloading the package installer (uv)")
+        cmd = ["sh", script]
     run(cmd, env_extra=extra, what="Installing the package installer (uv)")
     uv = find_uv()
     if not uv:
@@ -309,12 +314,18 @@ def install_uv():
 
 
 # ----------------------------------------------------------------------------- steps 2-4
+# Says "3.12" only when that Python really runs as the environment (the same question as running_inside_env). One
+# that lost its settings file still starts, but as the computer's own Python, without a single package.
+ASK_PYTHON = ("import os,sys;p=lambda f:os.path.normcase(os.path.realpath(f));"
+              "print('%d.%d'%sys.version_info[:2] if p(sys.prefix)==p(sys.argv[1]) else 'outside')")
+
+
 def ensure_env(uv):
     venv = venv_dir()
     py = _python_in(venv)
     if os.path.isfile(py):
         try:
-            out = subprocess.check_output([py, "-c", "import sys;print('%d.%d'%sys.version_info[:2])"])
+            out = subprocess.check_output([py, "-c", ASK_PYTHON, venv])
             if out.decode().strip() == PYTHON_VERSION:
                 env_id(venv, make=True)                   # an environment from an older setup gets a name now
                 return py, False
@@ -350,6 +361,47 @@ def _sha(path):
     return h.hexdigest()
 
 
+def _aside(folder):
+    """Where the copy that works waits. In front of the name, not after it: the page renderer clears away every
+    folder beside its own whose name begins like one of its browsers."""
+    return os.path.join(os.path.dirname(folder), "before-" + os.path.basename(folder))
+
+
+@contextlib.contextmanager
+def _replacing(note, *folders):
+    """Make new copies of `folders`, keeping the ones that are there until the new ones are finished. A failure puts
+    them back. `note` says "done" in the install record; it is emptied first, so whatever happens in between, even the
+    power going, the next ordinary setup carries on with it instead of saying "already here"."""
+    from smf.brands import replace_patiently                # standard library only, and 3.8-safe
+    state = load_state()
+    if state.get(note) != "":                               # not carrying on: what waits there is a leftover
+        for folder in folders:
+            if os.path.isdir(_aside(folder)):
+                shutil.rmtree(_aside(folder))
+    state[note] = ""
+    save_state(state)
+    for folder in folders:
+        if os.path.isdir(_aside(folder)):                   # carrying on: `folder` is the unfinished one
+            shutil.rmtree(folder, ignore_errors=True)
+        elif os.path.isdir(folder):
+            replace_patiently(folder, _aside(folder))
+    try:
+        yield
+    except BaseException:
+        for folder in folders:
+            if os.path.isdir(_aside(folder)):
+                shutil.rmtree(folder, ignore_errors=True)
+                replace_patiently(_aside(folder), folder)
+        raise
+    for folder in folders:
+        shutil.rmtree(_aside(folder), ignore_errors=True)
+
+
+def _repairing(note, force):
+    """True when a repair was asked for, or an earlier one was stopped before it finished."""
+    return force or load_state().get(note) == ""
+
+
 # One package out of each group, used to prove the group really is in the environment. Checking
 # costs one quick import; believing a note that turned out to be wrong costs the person their setup.
 TIER_PROOF = {"core": "flask", "video": "faster_whisper"}
@@ -379,7 +431,13 @@ def ensure_tier(uv, py, tier, force=False):
                   and done.get("env") == env_id(venv))
     if not force and believable and _really_installed(py, tier):
         return False
-    run([uv, "pip", "install", "--python", py, "-r", req], what="Installing the %s packages" % tier)
+    force = force or done.get("requirements_sha") == ""     # a repair that was stopped is still a repair
+    if force and done:
+        done["requirements_sha"] = ""                       # until it has finished, the next setup does it again
+        save_state(state)
+    # uv leaves a package alone when its version is already there, even with files missing from it.
+    run([uv, "pip", "install", "--python", py, "-r", req] + (["--reinstall"] if force else []),
+        what="Installing the %s packages" % tier)
     state = load_state()
     state.setdefault("tiers", {})[tier] = {"requirements_sha": _sha(req), "python": py,
                                            "env": env_id(venv, make=True),
@@ -397,17 +455,30 @@ def _renderer_pin():
         return ""
 
 
+def _renderer_folders(py):
+    """Where the page renderer lives, as it says itself: a shared folder in the person's own cache."""
+    try:
+        said = run([py, "-m", "playwright", "install", "--dry-run", "--only-shell", "chromium"], what="Finding the page renderer")
+    except StepFailed:
+        return []
+    return [f.strip() for f in re.findall(r"Install location:(.*)", said)]
+
+
 def ensure_renderer(py, force=False):
+    force = _repairing("renderer_for", force)
     state = load_state()
     # The note is believed only for the renderer package it was written about. After an update that
     # package wants a newer browser, and "already here" would leave nothing able to draw.
     if state.get("renderer") and state.get("renderer_for") == _renderer_pin() and not force:
         return False
-    try:
-        run([py, "-m", "playwright", "install", "--only-shell", "chromium"], what="Installing the page renderer")
-    except StepFailed:
-        # older renderer packages do not know --only-shell
-        run([py, "-m", "playwright", "install", "chromium"], what="Installing the page renderer")
+    install = [py, "-m", "playwright", "install"] + (["--force"] if force else [])
+    # Its own --force throws the working one away when the download fails.
+    with _replacing("renderer_for", *_renderer_folders(py)) if force else contextlib.nullcontext():
+        try:
+            run(install + ["--only-shell", "chromium"], what="Installing the page renderer")
+        except StepFailed:
+            # older renderer packages do not know --only-shell
+            run(install + ["chromium"], what="Installing the page renderer")
     state = load_state()
     state["renderer"] = time.strftime("%Y-%m-%d %H:%M:%S")
     state["renderer_for"] = _renderer_pin()
@@ -415,13 +486,17 @@ def ensure_renderer(py, force=False):
     return True
 
 
-def ensure_video_programs(py):
+def ensure_video_programs(py, force=False):
     """Fetch ffmpeg + ffprobe now, during setup, rather than in the middle of someone's first clip."""
-    state = load_state()
-    if state.get("video_programs"):
+    force = _repairing("video_programs", force)
+    if load_state().get("video_programs") and not force:
         return False
-    run([py, "-c", "import static_ffmpeg; static_ffmpeg.add_paths(weak=False)"],
-        what="Downloading the video programs (ffmpeg)")
+    # The package goes by its own note, inside this folder, that they are there: a repair has to take both away.
+    lib = ("Lib",) if WINDOWS else ("lib", "python" + PYTHON_VERSION)
+    programs = os.path.join(_venv_of(py), *(lib + ("site-packages", "static_ffmpeg", "bin")))
+    with _replacing("video_programs", programs) if force else contextlib.nullcontext():
+        run([py, "-c", "import static_ffmpeg; static_ffmpeg.add_paths(weak=False)"],
+            what="Downloading the video programs (ffmpeg)")
     state = load_state()
     state["video_programs"] = time.strftime("%Y-%m-%d %H:%M:%S")
     save_state(state)
@@ -531,7 +606,9 @@ def ensure_node(force=False):
     if not tag:
         raise StepFailed("nodejs.org has no build for this kind of computer (%s %s), so motion titles cannot be "
                          "made here. Everything else works without it." % (sys.platform, platform.machine()))
-    if os.path.isfile(node_exe(tag)) and not force:
+    # Unpacked straight into place, so a setup stopped half way leaves some of it: the note is written last.
+    if os.path.isfile(node_exe(tag)) and os.path.isfile(npm_cli(tag)) and not force \
+            and (load_state().get("node") or {}).get("version") == NODE_VERSION:
         return False
     name, sha, mb = NODE_FILES[tag]
     say("   downloading Node %s (%d MB) from nodejs.org into this folder" % (NODE_VERSION, mb))
@@ -543,22 +620,23 @@ def ensure_node(force=False):
                          "away and nothing was installed. Run setup again; if it happens twice, something between "
                          "this computer and nodejs.org is changing the file.", NETWORK_HINT)
     target = os.path.join(node_dir(), tag)
-    shutil.rmtree(target, ignore_errors=True)
-    os.makedirs(target)
-    if name.endswith(".zip"):
-        with zipfile.ZipFile(archive) as z:
-            z.extractall(target)
-    else:
-        with tarfile.open(archive, "r:gz") as t:
-            try:
-                t.extractall(target, filter="data")                    # Python 3.12+: no paths outside target
-            except TypeError:
-                t.extractall(target)
-    os.remove(archive)
-    if not os.path.isfile(node_exe(tag)):
-        raise StepFailed("Node was downloaded and unpacked but its program is not where nodejs.org's archive "
-                         "usually puts it.", NETWORK_HINT)
-    run([node_exe(tag), "--version"], what="Starting the downloaded Node")
+    with _replacing("node", target):
+        shutil.rmtree(target, ignore_errors=True)
+        os.makedirs(target)
+        if name.endswith(".zip"):
+            with zipfile.ZipFile(archive) as z:
+                z.extractall(target)
+        else:
+            with tarfile.open(archive, "r:gz") as t:
+                try:
+                    t.extractall(target, filter="data")                    # Python 3.12+: no paths outside target
+                except TypeError:
+                    t.extractall(target)
+        os.remove(archive)
+        if not os.path.isfile(node_exe(tag)):
+            raise StepFailed("Node was downloaded and unpacked but its program is not where nodejs.org's archive "
+                             "usually puts it.", NETWORK_HINT)
+        run([node_exe(tag), "--version"], what="Starting the downloaded Node")
     state = load_state()
     state["node"] = {"version": NODE_VERSION, "when": time.strftime("%Y-%m-%d %H:%M:%S")}
     save_state(state)
@@ -567,19 +645,22 @@ def ensure_node(force=False):
 
 def ensure_hyperframes(force=False):
     """One pinned HyperFrames, installed with the Factory's own Node into .factory/node/hyperframes."""
-    if os.path.isfile(hyperframes_cli()) and not force:
+    note = load_state().get("hyperframes") or {}
+    if os.path.isfile(hyperframes_cli()) and note.get("version") == HYPERFRAMES_VERSION and not force:
         return False
     if not os.path.isfile(node_exe()):
         raise StepFailed("HyperFrames needs the Factory's Node first, and it is not here.", NETWORK_HINT)
     say("   installing HyperFrames %s (about %d MB) into this folder with that Node" % (HYPERFRAMES_VERSION, HYPERFRAMES_MB))
-    os.makedirs(hyperframes_dir(), exist_ok=True)
-    run([node_exe(), npm_cli(), "install", "--prefix", hyperframes_dir(), "--no-audit", "--no-fund",
-         "--no-package-lock", "--loglevel=error", "hyperframes@%s" % HYPERFRAMES_VERSION],
-        env_extra=dict(HYPERFRAMES_ENV, **node_on_path()), what="Installing HyperFrames")
-    if not os.path.isfile(hyperframes_cli()):
-        raise StepFailed("HyperFrames was installed but its program is not where npm usually puts it.", NETWORK_HINT)
+    with _replacing("hyperframes", hyperframes_dir()):   # an empty folder: npm would trust a half-finished one
+        os.makedirs(hyperframes_dir(), exist_ok=True)
+        run([node_exe(), npm_cli(), "install", "--prefix", hyperframes_dir(), "--no-audit", "--no-fund",
+             "--no-package-lock", "--loglevel=error", "hyperframes@%s" % HYPERFRAMES_VERSION],
+            env_extra=dict(HYPERFRAMES_ENV, **node_on_path()), what="Installing HyperFrames")
+        if not os.path.isfile(hyperframes_cli()):
+            raise StepFailed("HyperFrames was installed but its program is not where npm usually puts it.", NETWORK_HINT)
     state = load_state()
     state["hyperframes"] = {"version": HYPERFRAMES_VERSION, "when": time.strftime("%Y-%m-%d %H:%M:%S")}
+    state.pop("title_browser", None)                     # each version may want another Chrome
     save_state(state)
     return True
 
@@ -693,7 +774,7 @@ def setup(args):
 
         if tier == "video":
             say("\nStep 4 of %d - the video programs" % total)
-            say("   downloaded" if ensure_video_programs(py) else "   already here")
+            say("   downloaded" if ensure_video_programs(py, force) else "   already here")
             say("\nStep 5 of %d - the title renderer (Node and HyperFrames, for motion titles in films)" % total)
             say("   Node: %s" % ("downloaded" if ensure_node(force) else "already here"))
             say("   HyperFrames: %s" % ("installed" if ensure_hyperframes(force) else "already here"))
@@ -711,6 +792,13 @@ def setup(args):
             say(e.hint)
         if e.hint != NETWORK_HINT:
             say(NETWORK_HINT)
+        return 1
+    except OSError as e:
+        say("\nSetup stopped: this computer would not let it save its files in this folder (%s)."
+            % (e.strerror or type(e).__name__))
+        say("Close anything that has the folder open and run setup again. If it stops again, the folder is protected:\n"
+            "  - on a Mac: System Settings, Privacy & Security, Files and Folders, and allow the app you are using\n"
+            "  - on Windows: Windows Security, Ransomware protection, and allow the app, or move the folder out of Documents")
         return 1
 
     state = load_state()

@@ -30,6 +30,7 @@ THE SPEC (a plain dict; save it as JSON and it is a file the assistant or a pers
       "name":        "sourdough-myths",  optional: used in the folder and file names
       "pdf":         true,               optional: also save the slides as one PDF document
       "footer_line": "mapleandmain.example",   optional: replaces the brand's usual footer line
+                                         (not bold-text or post-screenshot, which have none)
       "theme":       "dark",             notes and post-screenshot only: dark | light
       "avatar":      "Brand/brand-kit/photos/ava.jpg"    post-screenshot only, see raw.py
     }
@@ -149,14 +150,18 @@ def _slug(text):
 
 
 def default_out_dir(brand, spec):
-    """A new folder under THIS brand's Output/visuals/. Never reuses a folder that exists."""
+    """A new folder under THIS brand's Output/visuals/, made at once so that two sets drawn in the same second
+    never get the same one. Never reuses a folder that exists."""
     stamp = time.strftime("%Y-%m-%d-%H%M%S")
     base = Path(brand.path("Output", "visuals")) / ("%s-%s" % (stamp, _slug(spec.get("name") or spec.get("format"))))
     folder, n = base, 1
-    while folder.exists():
-        n += 1
-        folder = base.with_name("%s-%d" % (base.name, n))
-    return folder
+    while True:
+        try:
+            folder.mkdir(parents=True)
+            return folder
+        except FileExistsError:
+            n += 1
+            folder = base.with_name("%s-%d" % (base.name, n))
 
 
 # Platforms that show a picture full screen and tall. A brand that posts ONLY to these gets tall

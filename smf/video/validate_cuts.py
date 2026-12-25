@@ -35,7 +35,7 @@ import os
 from collections import Counter
 
 from smf.video import gate
-from smf.video.common import (Transcript, VideoError, as_brand, decodes_cleanly, lcs, output_dir, read_json,
+from smf.video.common import (Transcript, VideoError, as_brand, decodes_cleanly, lcs, outrun, output_dir, read_json,
                               stream_of, tokens_of, words_in_clip, write_json_atomic)
 from smf.video.rough_cut import speech_model
 
@@ -144,6 +144,10 @@ def validate(brand, recording, which="auto", only=None, say=None, hear=None):
     for kind in kinds:
         candidate = os.path.join(output_dir(brand, recording, kind), "%s-cut-report.json" % kind)
         if os.path.isfile(candidate):
+            if kind == "fine" and which == "auto" and [i for i in outrun(brand, recording, read_json(candidate, "The cut report"))
+                                                       if not only or i.upper() in {o.upper() for o in only}]:
+                say("The rough cuts were made again after the fine cuts, so it is the rough cuts that are checked.")
+                continue
             folder, report_path = output_dir(brand, recording, kind), candidate
             break
     if report_path is None:

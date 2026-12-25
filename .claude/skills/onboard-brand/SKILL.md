@@ -1,6 +1,6 @@
 ---
 name: onboard-brand
-description: Capture a brand so the Social Media Factory can write and design for it. Use when the person says "onboard my brand", "set up my brand", "add a client", "add a brand", "tell you about my business", "change my colours / voice / audience / offers", or when another skill reports that no brand exists yet. Interviews them one question at a time, can read their website first to draft the answers, captures their voice from their own words, and ends with a working brand plus a first sample post and carousel.
+description: Capture a brand so the Social Media Factory can write and design for it. Use when the person says "onboard my brand", "set up my brand", "add a client", "add a brand", "tell you about my business", "change my colours / voice / audience / offers", or when another skill reports that no brand exists yet. Interviews them one question at a time, can read their website first to draft the answers, captures their voice from their own words, and ends with a working brand and a sample picture in its look, ready for the first real post.
 ---
 
 # Onboard a brand
@@ -27,7 +27,8 @@ Don't ask "page or chat?" first: the page is the default and the chat is the fal
 is the question about their material, because what you read from it fills the page in for them.
 
 **Bring what you have (spec rev 13, M2).** Make the folder with `factory.py onboard-page --material` (for an
-existing brand, `--material <id>`); it prints the folder's path. Open it for them (Mac `open "<folder>"`, Windows
+existing brand, `--material <id>`); it prints the folder's path. Each new brand has a folder of its own: use the one
+it printed, and once the page is open don't ask for it again (the page's own button opens the right one). Open it for them (Mac `open "<folder>"`, Windows
 `explorer "<folder>"`). Both are git-ignored: their files never go to GitHub. Then say, in one message:
 
 > Let's set up your brand. Start with whatever you have, and add more whenever you like. Nothing is required.
@@ -73,6 +74,10 @@ and its colours (from the site's styles: background, main text, the one accent c
 drafted is a guess until they confirm it.** Never copy testimonials, customer names or numbers from the site
 into the brand's facts without asking: "Are you happy to state this in public, and where does it come from?"
 Never read private or logged-in pages unless they ask.
+**The website can't be reached** (it is down, blocks you, or needs a login)? Say so in one line, ask them to check the address
+once, and go on without it: open the page with what they told you. Put nothing in the draft that you did not read, and never
+fill the gap from memory or from a search result about them. They can paste their home page's words, or say "read my website"
+later.
 
 **Starter pack.** Pick the closest bundled pack in `smf/onboarding_page/starter_packs.json` from what
 they said (by its `matches`), or none. A pack suggests only what's general to their trade, and only for the
@@ -89,6 +94,23 @@ If the page cannot open, carry on in the chat.
 If they chose the chat, carry on with Step 1 and offer pack suggestions there the same way ("Want some
 suggestions for auto repair? They're general, so tell me which are true for you"). Myths and mistakes are
 kept only when they say they've really seen them; otherwise they're post ideas.
+
+## They started it themselves, in Mission Control
+
+The brand menu there has **Add a brand**: it opens the same page, empty, without you. When they say "I finished the
+setup for <name>", or you are asked to build a brand you did not open the page for:
+
+1. Run `factory.py onboard-page --setups`. Each line is one setup that is not a brand yet: its mark, its name, and
+   whether it is finished. **Several can be there. Match the name they said; if two could be it, ask.** Never build one
+   brand from another's answers.
+2. If the one they mean is not the one on the page (`--status` says which), run `factory.py onboard-page --setup <mark>
+   --no-browser` in the background. It puts that one back on the page. The other keeps its answers.
+3. Run `factory.py onboard-page --wait`. It prints `complete`, with the setup's mark and name. Check the name again.
+4. Nothing of theirs has been read yet. If their first answer has a website, read it now as Step 0 says, and ask whether
+   they have files to add. What you find is a draft to show them in the chat: it never changes an answer they confirmed.
+5. Carry on from item 3 of "On the page", with `--setup <mark>` on `--brand-answers`.
+
+If `--wait` says `another setup`, they opened a different one while you waited. Look at `--setups` before you go on.
 
 ## On the page
 
@@ -156,10 +178,10 @@ kept only when they say they've really seen them; otherwise they're post ideas.
    ask them to come back and say "done".
    - **If it says `stopped`** (or `--status` does, or the page or Mission Control was closed), nothing they
      confirmed is lost: it is in the answers file it names. For a new brand, run `factory.py onboard-page --resume` in the background to
-     reopen the page where they left off, at a new private address. Or finish in the chat (Step 1), carrying on from that
-     file: it has the same shape as the chat's. Never start again with `--draft`: that opens a blank page. For
-     an existing brand `--resume` says no, and `--brand <id>` opens what the brand already had, without what they
-     confirmed on the stopped page: finish that one in the chat from the answers file.
+     reopen the page where they left off, at a new private address. Or finish in the chat (Step 1), carrying on in that
+     same file: it has the same shape as the chat's, and naming it with `--answers-file` marks that setup as built. Never start again with `--draft`: that opens a blank page. For
+     an existing brand use `--brand <id>`: it carries on with everything they confirmed on the stopped page. If the brand
+     was changed in the chat meanwhile, the page asks about just those parts again, with their words beside the new ones.
 3. On `complete`: `factory.py onboard-page --brand-answers .factory/tmp/brand-answers.json`. It
    prints the name, the voice samples file, the placeholders and anything to settle in the chat.
    Settle those in the chat first. **A placeholder stays a placeholder: never fill it yourself.**
@@ -185,7 +207,8 @@ kept only when they say they've really seen them; otherwise they're post ideas.
 5. Hand the page the result: a small JSON file with `{"version": 1, "ok": true, "brand": "<id>",
    "demo_image": "<path of the first demo picture, from the Social Media Factory folder>", "summary":
    "Client/<id>/brand-summary.html", "steps": {"saved": true, "checked": true, "sample": true},
-   "message": "Your brand is ready."}`, then `factory.py onboard-page --result <file>`. Set a step
+   "message": "Your brand is ready."}`, then `factory.py onboard-page --result <file>`, after `--keep-answers <id>`: that
+   tells the page whose setup it is. The page shows them the picture and says its words are only there to fill it. Set a step
    to true only if it really happened. If something needs them, send `"ok": false` and a one-line
    `message` instead, and talk to them in the chat.
 6. Run `factory.py onboard-page --wait` once more. It returns `first-post` (offer to write their
@@ -211,6 +234,10 @@ then anything new in Make it better. With no new material, `--brand <id>` alone 
 and point them to Make it better on the page, or ask those questions here, one at a time, under the same rules.
 They're all optional. Finish as usual: build with `update-brand`
 from `--brand-answers`, then `--keep-answers <id>` again.
+**Asked here in the chat, always name the brand.** Put only the new answers in `.factory/tmp/chat-answers.json`, then
+`factory.py onboard-page --brand-answers .factory/tmp/brand-answers.json --answers-file .factory/tmp/chat-answers.json
+--brand <id>`. It puts them on top of everything the brand has kept, so nothing else changes. Then `update-brand`, and
+`--keep-answers <id> --answers-file .factory/tmp/chat-answers.json`. Start a fresh file the next time.
 
 **Who inspires them** (`influences`, in Make it better after signature phrases): "Who inspires you, or whose content
 do you love? A name is enough; add what you like about them if you want." Only their own answers go there, or a
@@ -245,7 +272,8 @@ as the page, word for word:
 - **Skip** is always fine; a skipped question stays a placeholder.
 - **Voice samples:** ask for three to five things they really wrote or said, pasted word for word, never tidied.
 - "One more thing", the rules question: anyone they must never name, claims to avoid, and words they hate seeing.
-  Short and skippable.
+  Short and skippable. Write a claim to avoid as the claim itself ("cures eczema"), not as an instruction ("never say it
+  cures eczema"): a post that says it is stopped.
 
 Keep their answers in `.factory/tmp/chat-answers.json`, in the answers file's shape
 (`smf/onboarding_page/intake.schema.json`, the same as the page writes): an answer is `"status": "confirmed"` only
@@ -265,8 +293,12 @@ the brand's answers, through the same checks as the page:
 It prints the name, the voice samples file, the placeholders and anything to settle; settle those first
 (a sign-off note as the page route's item 3 says). Then, on either route:
 
-- New brand: `factory.py new-brand --name "<the confirmed name>" --answers .factory/tmp/brand-answers.json`
-- Existing brand: `factory.py update-brand --brand <id> --answers .factory/tmp/brand-answers.json`
+- New brand: `factory.py new-brand --name "<the confirmed name>" --answers .factory/tmp/brand-answers.json`. It prints the
+  brand's id, made from the name: use that one from here on. If they want another (a name in Cyrillic or Japanese gives
+  `brand`), add `--id <short-name>`: small letters, numbers and dashes. The id never changes afterwards.
+- Existing brand: `factory.py update-brand --brand <id> --answers .factory/tmp/brand-answers.json`. On the chat route the
+  `--brand-answers` command above needs `--brand <id>` too. A new name changes the brand's name everywhere; its id and
+  folder stay. Look for the old name in its `Brand/` files and correct it there.
 
 The voice samples file it printed IS `voice-samples.md`, word for word. On the chat route, keep the answers next
 (for adding more later, and so proof knows where it came from):
@@ -275,9 +307,12 @@ it printed with `factory.py proof add` and record each with `--proof-added`, as 
 
 **After both routes, page or chat,** fill the long-form files in their brand's `Brand/` folder from what they
 confirmed (`business-profile.md`, `brand-voice.md`, `audience.md`, `pillars-and-offers.md`). Nothing else fills them:
-left alone, they stay blank. The confirmed main offer's price, and any fact they stated and are happy to say in
-public, go into the `facts` list in `Studio/facts.json`, each with where it came from:
-`{"id": "main-offer-price", "claim": "A half day canoe for two costs $48", "source": "Their price list"}`.
+left alone, they stay blank.
+
+**Facts, on both routes.** Posts may only use a number or a fact that is on file, and the page never asks which ones may be
+said in public. So list the few they gave (the main offer's price, years in business, what is included) in one message and
+ask: "May posts say these in public, just like this? And where does each come from?" Save only the ones they say yes to:
+`factory.py facts add --brand <id> --claim "A half day canoe for two costs $48" --source "Their price list"`.
 A number with no source does not go in.
 
 Run `factory.py check-brand <id>` and `factory.py sync-brand <id>`. If check-brand reports a problem, fix the settings
@@ -294,7 +329,7 @@ address, never the saved file). If it says Mission Control is not open, start `f
 
 Run `factory.py visuals --brand <id> --demo` and show them the result: their name and real layouts, in their
 colours if they chose them, otherwise the default colours (say so: "these are the starter colours until you pick
-yours"). Then offer the first real thing: "Want me to write your first post now?"
+yours"). Say plainly that the words on it only fill the layout and that no post is written yet. Then offer the first real thing: "Want me to write your first post now?"
 
 ## Step 4. Accounts, only for what they chose
 

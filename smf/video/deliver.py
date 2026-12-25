@@ -18,7 +18,9 @@ WHAT IS NEVER DELIVERED, whatever flags are passed:
     false`), unless it was made that way on purpose AND words for it are ready that open with the
     disclaimer. Without such words the clip would go out with no disclaimer anywhere;
   * a preview. Previews live in their own folder under their own names and are never looked at here;
-  * a file that is no longer the file that was made (its fingerprint is compared);
+  * a file that is no longer the file that was made (its fingerprint is compared), or that was made
+    before its plan, its cut or its words were changed;
+  * a clip the cut list marks DROP today, whatever it said when the versions were planned;
   * words that were blocked by the description check.
 
 WHAT NEEDS A PERSON'S SAY-SO:
@@ -36,7 +38,9 @@ deliveries in it are kept.
 """
 from __future__ import annotations
 
+import hashlib
 import os
+import re
 import shutil
 import tempfile
 import time
@@ -45,15 +49,24 @@ from smf.video import describe as D
 from smf.video import gate
 from smf.video import variants as V
 from smf.video import verify as VF
-from smf.video.common import VideoError, as_brand, locate, read_json, safe_name, write_json_atomic
+from smf.video.common import Transcript, VideoError, as_brand, locate, own_or_outside, read_json, safe_name, write_json_atomic
 
 MANIFEST_FILE = "delivery-manifest.json"
 
 
-def inbox_for(brand, recording):
+def inbox_for(brand, recording, make=False):
     """The folder this recording's versions are delivered into. The brand's own inbox, as the
-    posting tools understand it: never a default outside the brand, never another brand's folder."""
+    posting tools understand it: never a default outside the brand, never another brand's folder.
+    One inside the brand's own folder that is missing is made when something is really delivered (`make`)."""
     from smf.posting import shorts as SH
+    written = os.path.expanduser(str((brand.data.get("video") or {}).get("inbox_folder") or "").strip())
+    parts = [p for p in re.split(r"[\\/]+", written) if p not in ("", ".")]
+    if parts and ".." not in parts and not re.match(r"[\\/]|[A-Za-z]:", written):
+        folder = own_or_outside(brand, brand.path(*parts))          # a link into another brand's folder is refused, untouched
+        if not os.path.lexists(folder):
+            if not make:
+                return os.path.join(folder, safe_name(recording))
+            os.makedirs(folder)
     try:
         inbox, _inside = SH.inbox_folder(brand)
     except SH.ShortsError as e:
@@ -61,13 +74,21 @@ def inbox_for(brand, recording):
     return os.path.join(inbox, safe_name(recording))
 
 
+def _there(source, target):
+    """"already" when this very file is there, "different" when another one has its name, "" when nothing has."""
+    if not os.path.exists(target):
+        return ""
+    same = os.path.getsize(target) == os.path.getsize(source) and V.sha256_of(target) == V.sha256_of(source)
+    return "already" if same else "different"
+
+
 def _copy_new(source, target):
     """Copy `source` to `target` only if nothing is there. Returns "delivered", "already" or "different".
     The copy is made under a working name and renamed, so a stopped copy never leaves half a file
     under a real name."""
-    if os.path.exists(target):
-        same = os.path.getsize(target) == os.path.getsize(source) and V.sha256_of(target) == V.sha256_of(source)
-        return "already" if same else "different"
+    found = _there(source, target)
+    if found:
+        return found
     fd, working = tempfile.mkstemp(prefix=".arriving-", suffix=".part", dir=os.path.dirname(target))
     os.close(fd)
     try:
@@ -115,7 +136,9 @@ def deliver(brand, recording, clip_ids=None, versions=None, watched_by="", allow
     made = {(e["clip"], e["version"]): e for e in V.load_log(brand, recording) if not e.get("preview")}
     checked = VF.passed(brand, recording)
     words = D.verdicts(brand, recording)
-    dest = inbox_for(brand, recording)
+    dest = inbox_for(brand, recording, make=not dry_run)
+    transcript = Transcript.load(brand, recording)
+    policy = V.speaker_policy(brand, transcript, report)
     wanted = {c.upper() for c in clip_ids} if clip_ids else None
     known = {c["id"].upper() for c in manifest["clips"]}
     if wanted is not None and wanted - known:
@@ -137,8 +160,9 @@ def deliver(brand, recording, clip_ids=None, versions=None, watched_by="", allow
     for clip in manifest["clips"]:
         if wanted is not None and clip["id"].upper() not in wanted:
             continue
-        signed = V.current_sign_off(brand, recording, report, clip["report_entry"])
+        signed = V.current_sign_off(brand, recording, report, clip["report_entry"], keep=not dry_run)
         not_standing = V._graphics().standing(brand, recording, clip, report)
+        today = V.gate_now(brand, recording, report, clip["id"])
         for v in clip["versions"]:
             if only_versions is not None and v["version"].lower() not in only_versions:
                 continue
@@ -147,10 +171,14 @@ def deliver(brand, recording, clip_ids=None, versions=None, watched_by="", allow
             if clip["gate"] not in ("SHIP", gate.HOLD):
                 refuse(cid, ver, "its gate is '%s', which is not one that may be posted" % clip["gate"])
                 continue
+            if today == gate.DROP or (today == gate.HOLD and clip["gate"] != gate.HOLD):
+                refuse(cid, ver, "the cut list now marks it %s%s" % (today, ", so it is never published" if today == gate.DROP else
+                                                                     ". Plan and make it again"))
+                continue
             if clip["gate"] == gate.HOLD and not signed:
                 who = clip.get("sign_off_by") or "the person named in the brand's settings"
-                refuse(cid, ver, "it is on HOLD and %s has not signed it off. Write their sign-off into the cut list "
-                                 "once they have watched it" % who)
+                refuse(cid, ver, "it is on HOLD and %s has not signed it off as it is now. Write their sign-off, with the date "
+                                 "and time, into the cut list once they have watched it" % who)
                 continue
             if not entry or entry.get("status") != "ok":
                 refuse(cid, ver, "it has not been made yet" if not entry
@@ -203,6 +231,10 @@ def deliver(brand, recording, clip_ids=None, versions=None, watched_by="", allow
             if fingerprint != entry.get("sha256"):
                 refuse(cid, ver, "the file has changed since it was made. Make it again")
                 continue
+            old = V.out_of_date(brand, recording, manifest, report, clip, v, entry, transcript, policy)
+            if old:
+                refuse(cid, ver, old)
+                continue
             if checked.get((cid, ver)) == fingerprint:
                 basis = "passed the check"
             elif watched_by:
@@ -214,7 +246,7 @@ def deliver(brand, recording, clip_ids=None, versions=None, watched_by="", allow
             name = os.path.basename(source)
             target = os.path.join(dest, name)
             if dry_run:
-                outcome = "already" if os.path.exists(target) else "would be delivered"
+                outcome = _there(source, target) or "would be delivered"
             else:
                 os.makedirs(dest, exist_ok=True)
                 outcome = _copy_new(source, target)
@@ -226,7 +258,8 @@ def deliver(brand, recording, clip_ids=None, versions=None, watched_by="", allow
                 "seconds": entry.get("duration"), "cleared": basis})
             say("%-18s %s" % (outcome, name))
             if outcome == "different":
-                say("  A different file with that name is already in the inbox. It was left exactly as it is.")
+                say("  An older or different video with that name is in the inbox. It was left exactly as it is, and this one "
+                    "was not put there. Move the old one out of the inbox first, then deliver again.")
                 continue
 
             stem = os.path.splitext(name)[0]
@@ -234,7 +267,8 @@ def deliver(brand, recording, clip_ids=None, versions=None, watched_by="", allow
                 if (w_clip, w_ver) != (cid, ver):
                     continue
                 txt = "%s%s.txt" % (stem, "." + platform if platform else "")
-                row = {"clip": cid, "version": ver, "platform": platform, "file": txt, "sourcing": verdict["sourcing"]}
+                row = {"clip": cid, "version": ver, "platform": platform, "file": txt, "sourcing": verdict["sourcing"],
+                       "text_sha256": hashlib.sha256(verdict["text"].strip().encode("utf-8")).hexdigest()}
                 if verdict["sourcing"] == "blocked":
                     row["outcome"] = "not written: " + "; ".join(verdict["problems"][:2])
                 elif verdict["sourcing"] == "unverified" and not allow_unverified_words:

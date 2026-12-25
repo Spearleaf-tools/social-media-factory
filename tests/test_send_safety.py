@@ -13,10 +13,13 @@ service: the fake scheduling service and `Transport(allow_writes=...)` are all t
 """
 from __future__ import annotations
 
+import io
+import json
 import os
 import sys
 import time
 import unittest
+from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
@@ -34,6 +37,7 @@ from smf.posting import state as S                                        # noqa
 from smf.posting.ledger import NOT_FOUND_AFTER_SECONDS, Ledger, operation_key, standing  # noqa: E402
 from smf.posting.metricool import Metricool                               # noqa: E402
 from smf.posting.provider import Transport                                # noqa: E402
+from smf.studio import batch_cli                                          # noqa: E402
 from smf.studio import export as X                                        # noqa: E402
 from smf.studio import posts as P                                         # noqa: E402
 from smf.studio.review import store as RS                                 # noqa: E402
@@ -203,6 +207,38 @@ class TestTheAccountMustStillPointWhereItDid(SendCase):
         self.assertEqual(outcome(report, "ig1")["outcome"], "sent")
         self.assertEqual(outcome(report, "fb1")["outcome"], "blocked")
 
+    def test_a_profile_reconnected_while_the_files_upload_is_caught_before_the_request(self):
+        path = self.batch(self.bakery, [self.post(self.bakery)])
+        provider = self.provider(True)
+        real = provider.upload
+
+        def reconnected_meanwhile(*a, **kw):
+            link = real(*a, **kw)
+            self.service.accounts[0]["instagram"] = "invented.clinic"
+            return link
+
+        provider.upload = reconnected_meanwhile
+        row = outcome(SEND.schedule_batch(self.bakery, path, provider, confirm=True), "p1")
+        self.assertEqual((row["outcome"], row["gates"], self.service.accepted), ("failed", ["account"], []))
+        self.assertIn("now points somewhere else", row["reasons"][0])
+        self.assertEqual(statuses(self.bakery, path), {"p1": "approved"})
+        self.service.accounts[0]["instagram"] = "invented.bakery"          # put right: it can simply go
+        self.assertEqual(SEND.schedule_batch(self.bakery, path, self.provider(True), confirm=True)["counts"], {"sent": 1})
+
+    def test_the_brands_own_link_changed_while_the_files_upload_stops_it_too(self):
+        path = self.batch(self.bakery, [self.post(self.bakery)])
+        provider = self.provider(True)
+        real = provider.upload
+
+        def linked_again_meanwhile(*a, **kw):
+            brands.update("maple-and-main", {"accounts": {"targets": [target("person", "instagram", 102)]}})
+            return real(*a, **kw)
+
+        provider.upload = linked_again_meanwhile
+        row = outcome(SEND.schedule_batch(self.bakery, path, provider, confirm=True), "p1")
+        self.assertEqual((row["outcome"], self.service.accepted), ("failed", []))
+        self.assertIn("linked again while", row["reasons"][0])
+
     def test_a_link_saved_before_this_was_kept_asks_to_be_confirmed_once_not_treated_as_an_error(self):
         brands.update("maple-and-main", {"accounts": {"targets": [target("person", "instagram", 101, where="")]}})
         bakery = brands.load("maple-and-main")
@@ -266,12 +302,12 @@ class TestTurningAPostDownDuringASendStopsIt(SendCase):
         provider = self.provider(True)
         real_claim, edited = SEND._claim, []
 
-        def edit_between(led, brand, batch_path, post, name, pbid):
+        def edit_between(led, brand, batch_path, post, name, pbid, **more):
             if not edited:                                    # the person types in the review page here
                 edited.append(True)
                 store = RS.BatchStore(brand, [batch_path])
                 store.edit("p1", store.one("p1")["rev"], text="Rye is out at six.")
-            return real_claim(led, brand, batch_path, post, name, pbid)
+            return real_claim(led, brand, batch_path, post, name, pbid, **more)
 
         with mock.patch.object(SEND, "_claim", edit_between):
             report = SEND.schedule_batch(self.bakery, path, provider, confirm=True)
@@ -488,6 +524,19 @@ class TestAnEmptyCalendarIsNotProof(SendCase):
         self.assertEqual([c["post_id"] for c in rep["could_not_check"]], ["p1"])
         self.assertEqual(Ledger(self.bakery).unresolved()[operation_key(self.post(self.bakery))]["state"], "unknown")
         self.assertEqual(statuses(self.bakery, path), {"p1": "blocked"})   # still parked, not offered again
+
+    def test_an_entry_that_does_not_say_its_network_is_not_absence(self):
+        path = self.park_one()
+        entry = self.service.calendar["101"][0]
+        for providers in (None, [], [{"status": "PENDING"}], [{"network": None}]):
+            entry["providers"] = providers
+            rep = R.reconcile(self.bakery, self.provider(False), now=after_the_wait())
+            self.assertEqual((rep["found"], rep["not_found"]), ([], []), providers)
+            self.assertIn("does not say for which network", rep["could_not_check"][0]["why"])
+        SEND.schedule_batch(self.bakery, path, self.provider(True), confirm=True)
+        self.assertEqual(len(self.service.accepted), 1)
+        entry["text"] = "Something else entirely."                         # certainly another post: it settles as before
+        self.assertEqual(R.reconcile(self.bakery, self.provider(False), now=after_the_wait())["not_found"], ["p1"])
 
     def test_a_calendar_in_a_shape_the_factory_does_not_know_is_refused_in_plain_words(self):
         self.park_one()
@@ -711,6 +760,287 @@ class TestWhatTheRecordSaysAboutAPost(SendCase):
         led.reserve(post, "metricool", 101, batch="w.json")
         long_after = time.time() + 60 * 60
         self.assertEqual(standing(led.all(), post, "w.json", now=long_after)[0], "unsettled")
+
+
+# ============================================================================= a send that never got its line in the log
+class TestASettledSendIsStillKnownAsSent(SendCase):
+    """The same words in another batch are held after a clean send. They have to be held just the same after a
+    send that was settled later, or one whose run died at the worst moment."""
+
+    def send(self, path, **kw):
+        return SEND.schedule_batch(self.bakery, path, self.provider(True), confirm=True, **kw)
+
+    def assertHeld(self, words="the same words are already booked", **post):
+        path = self.batch(self.bakery, [self.post(self.bakery, "p9", when="2030-02-06T15:00:00Z", **post)], "week-2.json")
+        before = len(self.service.accepted)
+        for provider, confirm in ((self.provider(False), False), (self.provider(True), True)):
+            row = outcome(SEND.schedule_batch(self.bakery, path, provider, confirm=confirm), "p9")
+            self.assertEqual((row["outcome"], row["gates"]), ("blocked", ["repeat"]), row)
+            self.assertIn(words, row["reasons"][0])
+        self.assertEqual(len(self.service.accepted), before)
+
+    def park(self, **post):
+        path = self.batch(self.bakery, [self.post(self.bakery, **post)])
+        self.service.accept_then_fail_with = http_error(500)
+        self.send(path)
+        return path
+
+    def test_found_by_a_results_check(self):
+        self.park()
+        self.assertEqual(R.reconcile(self.bakery, self.provider(False), now=after_the_wait())["found"], ["p1"])
+        self.assertHeld()
+        rows, _bad = S.read_lines(SEND.sent_log_path(self.bakery))
+        self.assertEqual([(r["post_id"], r["provider_post_id"], r["text"]) for r in rows], [("p1", "9000", "Rye is out at seven.")])
+        R.heal_batches(self.bakery)                                        # never twice
+        self.assertEqual(len(S.read_lines(SEND.sent_log_path(self.bakery))[0]), 1)
+
+    def test_settled_by_hand(self):
+        self.park()
+        R.settle_by_hand(self.bakery, "p1", arrived=True)
+        self.service.calendar.clear()
+        self.assertHeld()
+
+    def test_the_run_died_before_the_line_was_written(self):
+        path = self.batch(self.bakery, [self.post(self.bakery)])
+        with mock.patch.object(SEND, "write_receipts", side_effect=[None, KeyboardInterrupt]):
+            with self.assertRaises(KeyboardInterrupt):
+                self.send(path)
+        self.service.calendar.clear()
+        self.assertHeld()
+
+    def as_an_earlier_version_saved_it(self):
+        path = Path(Ledger(self.bakery).path)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for op in data["operations"].values():
+            op.pop("receipt"), op.pop("destination")
+        path.write_text(json.dumps(data), encoding="utf-8")
+        os.unlink(SEND.sent_log_path(self.bakery))
+        self.service.calendar.clear()
+
+    def test_an_old_record_with_no_line_is_recognised_from_its_batch(self):
+        video = drop_video(self.bakery.path("Inputs", "Edited"), "rye.mp4")
+        media = [os.path.relpath(video, self.bakery.home).replace(os.sep, "/")]
+        self.send(self.batch(self.bakery, [self.post(self.bakery, media=media)]))
+        self.as_an_earlier_version_saved_it()
+        self.assertHeld()
+        os.unlink(SEND.sent_log_path(self.bakery))
+        self.assertHeld("the same video file", text="Entirely new words for it.", media=media)
+
+    def test_an_old_record_is_recognised_when_its_batch_is_gone(self):
+        long = "Rye takes three days here, and most of that is waiting for the dough to be ready. " * 3
+        for words in ("Rye is out at seven.", long):
+            self.send(self.batch(self.bakery, [self.post(self.bakery, text=words)]))
+            self.as_an_earlier_version_saved_it()
+            os.unlink(self.bakery.path("Output", "batches", "week-1.json"))
+            self.assertHeld(text=words)
+            os.unlink(Ledger(self.bakery).path)
+
+    def test_its_results_are_matched_to_it(self):
+        self.park()
+        R.reconcile(self.bakery, self.provider(False), now=after_the_wait())
+        self.service.results[("101", "instagram")] = [{"postId": "ig1", "created": "2030-01-05T15:00:00Z", "content": "Rye is out at seven.",
+                                                       "views": 9}]
+        self.assertEqual(R.harvest_metrics(self.bakery, self.provider(False), 30, now=datetime(2030, 1, 7, tzinfo=timezone.utc))["linked"], 1)
+
+    def test_an_unclear_send_holds_the_same_post_in_another_batch(self):
+        self.service.fail_next_post_with = http_error(500)
+        self.send(self.batch(self.bakery, [self.post(self.bakery)]))
+        self.assertHeld("nobody knows yet whether that one goes out")
+        R.reconcile(self.bakery, self.provider(False), now=after_the_wait())    # it never arrived: both may be decided again
+        report = SEND.schedule_batch(self.bakery, self.bakery.path("Output", "batches", "week-2.json"), self.provider(False))
+        self.assertEqual(report["counts"], {"would-send": 1})
+
+
+class TestWhichPostReallyWentOut(SendCase):
+    def send(self, path, brand=None):
+        return SEND.schedule_batch(brand or self.bakery, path, self.provider(True), confirm=True)
+
+    def relink(self, *targets):
+        return brands.update("maple-and-main", {"accounts": {"targets": list(targets)}})
+
+    def test_a_repeat_is_known_by_the_account_it_went_to_not_by_the_voice(self):
+        self.send(self.batch(self.bakery, [self.post(self.bakery)]))
+        later = dict(when="2030-01-06T15:00:00Z")
+        relinked = self.relink(target("person", "instagram", 102), target("company", "instagram", 101))
+        same = self.batch(relinked, [self.post(relinked, "p2", identity="company", **later)], "b.json")
+        row = outcome(self.send(same, relinked), "p2")
+        self.assertEqual((row["outcome"], row["gates"], len(self.service.accepted)), ("blocked", ["repeat"], 1))
+        first_there = self.batch(relinked, [self.post(relinked, "p3", **later)], "c.json")
+        self.assertEqual(self.send(first_there, relinked)["counts"], {"sent": 1})
+        self.assertEqual(self.service.accepted[-1][0], "102")
+
+    def test_the_same_page_under_another_profile_is_still_the_same_page(self):
+        self.send(self.batch(self.bakery, [self.post(self.bakery)]))
+        self.service.accounts[1]["instagram"] = "invented.bakery"
+        moved = self.relink(target("person", "instagram", 102, where="invented.bakery"))
+        path = self.batch(moved, [self.post(moved, "p2", when="2030-01-06T15:00:00Z")], "b.json")
+        self.assertEqual(outcome(self.send(path, moved), "p2")["gates"], ["repeat"])
+
+    def test_two_posts_that_differ_only_in_their_first_comment_are_not_mistaken_for_each_other(self):
+        self.send(self.batch(self.bakery, [self.post(self.bakery, first_comment="See our menu.")]))
+        other = self.batch(self.bakery, [self.post(self.bakery, "p2", first_comment="Order here.")], "b.json")
+        self.assertEqual(R.heal_batches(self.bakery), [])
+        for provider, confirm in ((self.provider(False), False), (self.provider(True), True)):
+            row = outcome(SEND.schedule_batch(self.bakery, other, provider, confirm=confirm), "p2")
+            self.assertEqual((row["outcome"], row["gates"]), ("blocked", ["repeat"]))
+            self.assertIn("another post (p1)", row["reasons"][0])
+        self.assertEqual((statuses(self.bakery, other), len(self.service.accepted)), ({"p2": "approved"}, 1))
+        with redirect_stdout(io.StringIO()):                               # what the preview says to do can be done
+            self.assertEqual(batch_cli.main(["schedule", "--brand", self.bakery.id, "--batch", "b", "--start", "2030-01-08"]), 0)
+        post = P.load_batch(other, self.bakery.id)[0][0]
+        self.assertEqual((post.status, post.scheduled_time_local[:10]), ("approved", "2030-01-08"))
+        self.assertEqual(outcome(SEND.schedule_batch(self.bakery, other, self.provider(True), confirm=True), "p2")["gates"], ["repeat"])
+        self.assertEqual(len(self.service.accepted), 1)                    # the same words still need their own yes
+
+    def test_a_post_given_a_new_time_while_nobody_knew_is_put_right(self):
+        for arrived in (True, False):
+            with self.subTest(arrived):
+                path = self.batch(self.bakery, [self.post(self.bakery)])
+                setattr(self.service, "accept_then_fail_with" if arrived else "fail_next_post_with", http_error(500))
+                self.send(path)
+                posts, meta = P.load_batch(path, self.bakery.id)
+                posts[0].scheduled_time_iso, posts[0].scheduled_time_local = "2030-01-09T15:00:00Z", "2030-01-09 10:00"
+                P.save_batch(posts, path, meta)
+                R.reconcile(self.bakery, self.provider(False), now=after_the_wait())
+                post = P.load_batch(path, self.bakery.id)[0][0]
+                self.assertEqual((post.status, post.scheduled_time_local),
+                                 ("scheduled", "2030-01-05 10:00") if arrived else ("approved", "2030-01-09 10:00"))
+                self.tearDown()
+                self.setUp()
+
+    def test_an_old_record_with_only_the_opening_words_is_never_matched_by_them(self):
+        opening = "We have a different bread every Saturday at the bakery and this week it is a very special loaf, "
+        path = self.batch(self.bakery, [self.post(self.bakery, text=opening + "rye.")])
+        self.service.fail_next_post_with = http_error(500)
+        self.send(path)
+        record = Path(Ledger(self.bakery).path)
+        data = json.loads(record.read_text(encoding="utf-8"))
+        for op in data["operations"].values():
+            for k in ("batch", "attempt", "updated_at_ts", "text_sha", "receipt"):
+                op.pop(k, None)
+        old = json.dumps(data)
+        record.write_text(old, encoding="utf-8")
+        self.service.calendar["101"].append({"id": 7, "text": opening + "oat.", "providers": [{"network": "instagram", "status": "PENDING"}],
+                                             "publicationDate": {"dateTime": "2030-01-05T10:00:00"}, "draft": False})
+        os.rename(path, path + ".away")                                    # nobody knows the whole words
+        rep = R.reconcile(self.bakery, self.provider(False), now=after_the_wait())
+        self.assertEqual((rep["found"], rep["not_found"]), ([], []))
+        self.assertIn("opens with the same words", rep["could_not_check"][0]["why"])
+        os.rename(path + ".away", path)                                    # the batch has them: it was another post
+        self.assertEqual(R.reconcile(self.bakery, self.provider(False), now=after_the_wait())["not_found"], ["p1"])
+
+    def test_a_first_log_line_that_named_no_video_still_holds_the_same_video(self):
+        video = drop_video(self.bakery.path("Inputs", "Edited"), "rye.mp4")
+        media = [os.path.relpath(video, self.bakery.home).replace(os.sep, "/")]
+        self.send(self.batch(self.bakery, [self.post(self.bakery, media=media)]))
+        log = Path(SEND.sent_log_path(self.bakery))
+        line = json.loads(log.read_text(encoding="utf-8"))
+        del line["media_paths"], line["media_sha256"]
+        log.write_text(json.dumps(line) + "\n", encoding="utf-8")
+        again = self.batch(self.bakery, [self.post(self.bakery, "p2", text="Our oven is hot.", media=media, when="2030-01-06T15:00:00Z")], "b.json")
+        self.assertIn("the same video file", outcome(self.send(again), "p2")["reasons"][0])
+
+    def test_the_preview_says_when_the_account_is_booked_at_that_very_minute(self):
+        self.send(self.batch(self.bakery, [self.post(self.bakery)]))
+        path = self.batch(self.bakery, [self.post(self.bakery, "p2", text="Saturday class starts soon."),
+                                        self.post(self.bakery, "p3", text="Flour, water and time.", when="2030-01-06T15:00:00Z")], "b.json")
+        report = SEND.schedule_batch(self.bakery, path, self.provider(False))
+        self.assertEqual(report["counts"], {"would-send": 2})
+        self.assertIn("SAME TIME (p2): another post is already booked", SEND.describe(report))
+        self.assertNotIn("SAME TIME (p3)", SEND.describe(report))
+
+
+class TestTwoBatchesAtOnce(SendCase):
+    def test_the_same_post_is_booked_once_wherever_the_other_run_gets_to(self):
+        for where in ("upload", "claim"):
+            with self.subTest(where):
+                first = self.batch(self.bakery, [self.post(self.bakery, "a1")], "a.json")
+                second = self.batch(self.bakery, [self.post(self.bakery, "b1", when="2030-01-06T15:00:00Z")], "b.json")
+                slow, other = self.provider(True), []
+
+                def meanwhile():
+                    if not other:
+                        other.append(None)
+                        other[0] = SEND.schedule_batch(self.bakery, second, self.provider(True), confirm=True)
+
+                if where == "upload":                                    # the other run reads the record while this one uploads
+                    real_upload = slow.upload
+                    slow.upload = lambda *a, **kw: (meanwhile(), real_upload(*a, **kw))[1]
+                    report = SEND.schedule_batch(self.bakery, first, slow, confirm=True)
+                else:                                                    # it books after this one compared, before it reserved
+                    real_claim = SEND._claim
+                    with mock.patch.object(SEND, "_claim", lambda *a, **kw: (meanwhile(), real_claim(*a, **kw))[1]):
+                        report = SEND.schedule_batch(self.bakery, first, slow, confirm=True)
+                self.assertEqual(len(self.service.accepted), 1)
+                held = [r for rep in (report, other[0]) for r in rep["posts"] if r["outcome"] == "blocked"]
+                self.assertEqual([r["gates"] for r in held], [["repeat"]])
+                self.fresh()
+
+    def fresh(self):
+        self.tearDown()
+        self.setUp()
+
+
+class TestThePreviewSaysWhatWillNotBeSent(SendCase):
+    def test_a_pdf_the_alt_text_and_the_separate_link_are_named(self):
+        pdf = self.bakery.path("Output", "visuals", "slides.pdf")
+        os.makedirs(os.path.dirname(pdf), exist_ok=True)
+        Path(pdf).write_bytes(b"%PDF-1.4 invented")
+        path = self.batch(self.bakery, [self.post(self.bakery, identity="company", platform="facebook", media=["Output/visuals/slides.pdf"],
+                                                  alt_text="Rye loaf", link="https://example.org/offer")])
+        report = SEND.schedule_batch(self.bakery, path, self.provider(False))
+        said = SEND.describe(report)
+        self.assertIn("1 PDF: slides.pdf", said)
+        self.assertIn('WILL NOT BE SENT, the alt text: "Rye loaf"', said)
+        self.assertIn("WILL NOT BE SENT, the separate link: https://example.org/offer", said)
+
+    def test_a_facebook_story_is_held_and_an_instagram_story_says_what_it_is(self):
+        path = self.batch(self.bakery, [self.post(self.bakery, "fb", identity="company", platform="facebook", media_type="story"),
+                                        self.post(self.bakery, "ig", media_type="story")])
+        report = SEND.schedule_batch(self.bakery, path, self.provider(True), confirm=True)
+        self.assertEqual((outcome(report, "fb")["outcome"], outcome(report, "ig")["outcome"]), ("blocked", "sent"))
+        self.assertIn("as an ordinary post", outcome(report, "fb")["reasons"][0])
+        preview = self.batch(self.bakery, [self.post(self.bakery, "ig2", text="Other words.", media_type="story")], "b.json")
+        self.assertIn("Goes out as a story", SEND.describe(SEND.schedule_batch(self.bakery, preview, self.provider(False))))
+
+
+class TestResultsOfAReconnectedProfile(SendCase):
+    def setUp(self):
+        SendCase.setUp(self)
+        self.service.accounts[0]["instagram"] = "invented.clinic"
+        self.service.results[("101", "instagram")] = [{"postId": "x1", "created": "2030-01-02T09:00:00Z", "content": "Physio clinic updates",
+                                                       "views": 9}]
+        self.service.results[("101", "tiktok")] = [{"videoId": "t1", "createTime": "2030-01-02T09:00:00Z", "videoDescription": "Our rye",
+                                                    "viewCount": 9}]
+        self.service.calendar["101"] = [{"id": 1, "text": "Physio clinic updates", "publicationDate": {"dateTime": "2030-01-02T09:00:00"},
+                                         "providers": [{"network": "instagram", "status": "ERROR"}], "draft": False}]
+        brands.update("maple-and-main", {"accounts": {"targets": [target("person", "instagram", 101), target("person", "tiktok", 101)]}})
+        self.bakery = brands.load("maple-and-main")
+
+    NOW = datetime(2030, 1, 4, tzinfo=timezone.utc)
+
+    def test_another_business_numbers_are_never_saved_and_the_link_is_named(self):
+        got = R.harvest_metrics(self.bakery, self.provider(False), 30, now=self.NOW)
+        self.assertEqual([r["text"] for r in R.load_archive(self.bakery)[0]], ["Our rye"])
+        self.assertIn("instagram as 'person': it now points at invented.clinic", got["errors"][0])
+
+    def test_nor_brought_in_as_older_posts(self):
+        from smf.posting import past_posts as PAST
+        out = PAST.bring_in_from_service(self.bakery, self.provider(False), "2030-01-01", "2030-01-03", confirm=True, now=self.NOW)
+        self.assertEqual([r["text"] for r in out["new"]], ["Our rye"])
+        self.assertIn("invented.clinic", " ".join(out["could_not_read"]))
+
+    def test_nor_reported_as_this_brands_trouble(self):
+        health = R.publish_health(self.bakery, self.provider(False), 14, now=self.NOW)
+        self.assertEqual(health["problems"], [])
+        self.assertIn("now points at invented.clinic", health["could_not_check"][0]["why"])
+
+    def test_a_list_of_accounts_that_cannot_be_read_saves_nothing(self):
+        provider = self.provider(False)
+        provider.list_accounts = mock.Mock(side_effect=SEND.ProviderError("down", "server"))
+        with self.assertRaises(R.ResultsError):
+            R.harvest_metrics(self.bakery, provider, 30, now=self.NOW)
+        self.assertEqual(R.load_archive(self.bakery)[0], [])
 
 
 if __name__ == "__main__":

@@ -928,7 +928,6 @@
                   }
                 }
               },
-              "maxItems": 3,
               "about": "F8 B: up to three more beliefs; never drafted"
             },
             "for": {
@@ -988,7 +987,6 @@
                   }
                 }
               },
-              "maxItems": 2,
               "about": "F8 C: two things to be known for"
             },
             "against": {
@@ -1048,7 +1046,6 @@
                   }
                 }
               },
-              "maxItems": 2,
               "about": "F8 C: two things they're against"
             },
             "differentiation": {
@@ -1153,7 +1150,6 @@
                   }
                 }
               },
-              "maxItems": 4,
               "about": "F8 D: up to four pairs; never drafted"
             },
             "non_negotiables": {
@@ -1255,7 +1251,6 @@
                   }
                 }
               },
-              "maxItems": 5,
               "about": "F8 E: three to five; never drafted"
             },
             "story": {

@@ -176,6 +176,7 @@ class TestDelivery(TM.ClipCase):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         Path(path).write_bytes(b"video")
         V._save_log(self.bakery, REC, [dict({"clip": "A1", "version": "v1", "status": "ok", "sha256": V.sha256_of(path), "recipe": {"id": "clean"},
+                                             "fingerprint": clip["versions"][0]["fingerprint"],
                                              "file": common.locate(self.bakery, path)}, **entry)])
         return DL.deliver(self.bakery, REC, clip_ids=["A1"], versions=["v1"], watched_by="Ava Lindqvist", dry_run=True)
 

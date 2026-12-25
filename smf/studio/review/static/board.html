@@ -7,7 +7,7 @@
 <title>Social Media Factory board</title>
 <!-- The icon is drawn right here, so the page asks nobody for a file. The only web address in
      this whole page is the SVG format's own name inside that drawing; nothing is fetched from it. -->
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23111111'/%3E%3Cpath d='M8 9h4v14H8zM14 9h4v9h-4zM20 9h4v12h-4z' fill='%23ffffff'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231B1714'/%3E%3Cpath d='M19 12l17.85 10.5H19z' fill='%23F8B822'/%3E%3Cpath d='M19 26h23.8L53 32l-10.2 6H19z' fill='%23FB8B22'/%3E%3Cpath d='M19 41.5h17.85L19 52z' fill='%23F8B822'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="mc/app.css">
 <script id="theme">try{if(localStorage.getItem("mc-theme")==="dark")document.documentElement.classList.add("mc-dark")}catch(e){}</script>
 <style>
@@ -295,12 +295,12 @@ dialog::backdrop { background: rgba(27, 23, 20, .5); }
       el.addEventListener("click", function () { read(item.script); });
     } else if (item.earlier) {
       el = h("button", { type: "button", class: "card" });
-      inside.push(h("p", { class: "go", text: item.stage === "yours" ? "Read it and decide" : "Read it" }));
+      inside.push(h("p", { class: "go", text: item.waits === "Film" ? "Read it or film it" : item.stage === "yours" ? "Read it and decide" : "Read it" }));
       el.dataset.key = "earlier:" + item.earlier.id;
       el.addEventListener("click", function () { readEarlier(item.earlier.id); });
     } else if (item.link) {
       el = h("a", { class: "card", href: "." + item.link });
-      inside.push(h("p", { class: "go", text: "Open it on the review page" }));
+      inside.push(h("p", { class: "go", text: item.go || "Open it on the review page" }));
     } else {
       el = h("div", { class: "card" });
     }
@@ -314,13 +314,17 @@ dialog::backdrop { background: rgba(27, 23, 20, .5); }
     $("to-review").hidden = !b.review_open;
     var mine = b.stages.filter(function (s) { return s.key === "yours"; })[0].items, count = {};
     mine.forEach(function (i) {
-      var k = i.script && i.script.where === "pitched" ? "script idea" : i.label;
+      var idea = i.script && i.script.where === "pitched", k = (idea ? "script idea" : i.label) + "|" +
+        (idea ? "to decide on" : { Film: "to film", Check: "to check", "Look over": "to look over" }[i.waits] || "to read and say yes to");
       count[k] = (count[k] || 0) + 1;
     });
-    $("waiting").textContent = Object.keys(count).map(function (k) {
-      return count[k] + " " + k + (count[k] === 1 || k === "clips" ? "" : "s") + ({ "script idea": " to decide on", script: " to read and say yes to", post: " to look over" }[k] || "");
-    }).join(", ") || "Nothing right now.";
-    var ready = scripts("validated").length;
+    var kindsOf = Object.keys(count);
+    $("waiting").textContent = b.top.waiting === null ? "Could not be counted. The reason is on this page." : kindsOf.length ?
+      (kindsOf.length > 1 ? b.top.waiting + " in all: " : "") + kindsOf.map(function (k) {
+        var one = k.split("|");
+        return count[k] + " " + one[0] + (count[k] === 1 || one[0] === "clips" ? "" : "s") + " " + one[1];
+      }).join(", ") + "." : "Nothing right now.";
+    var ready = scripts("validated").filter(function (i) { return i.waits; }).length;
     $("to-film").hidden = !ready;
     $("to-film").textContent = "Film " + ready + (ready === 1 ? " script" : " scripts");
     var all = scripts("").concat(b.turned_down.filter(function (i) { return i.script; }));
@@ -607,7 +611,7 @@ dialog::backdrop { background: rgba(27, 23, 20, .5); }
   function backEarlier() { typeFor(onScreen, "note", "What should be different?", "", "Your AI sees this note. You can take it back.", "Send it back", "send_back"); }
 
   function openEarlierFilm(id) {
-    var ready = [].concat.apply([], board.stages.map(function (s) { return s.items; })).filter(function (i) { return i.earlier && i.stage === "ready" && (i.kind === "script" || i.kind === "youtube"); });
+    var ready = [].concat.apply([], board.stages.map(function (s) { return s.items; })).filter(function (i) { return i.earlier && (i.stage === "ready" || i.waits === "Film") && (i.kind === "script" || i.kind === "youtube"); });
     var mine = ready.filter(function (i) { return i.earlier.id === id; })[0];
     run = ready.filter(function (i) { return mine && i.earlier.batch === mine.earlier.batch; }).map(function (i) { return { earlier: true, id: i.earlier.id }; });
     var start = run.map(function (s) { return s.id; }).indexOf(id);

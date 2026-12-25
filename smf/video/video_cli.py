@@ -60,7 +60,7 @@ def cli_transcribe(args):
     ap.add_argument("--name", action="append", default=[], metavar='speaker_0="Their Name"',
                     help="name a voice in a transcript that already exists (free; repeat for each voice)")
     ap.add_argument("--confirm", action="store_true", help="really send it, and spend the money")
-    ap.add_argument("--again", action="store_true", help="send it even though a transcript already exists")
+    ap.add_argument("--again", action="store_true", help="replace a transcript that already exists (sending it again costs the same again)")
     a = ap.parse_args(args)
     brand = brands.load(a.brand)
 
@@ -76,9 +76,13 @@ def cli_transcribe(args):
         return 0
 
     if a.srt:
-        transcript, _policy = T.ingest_srt(brand, a.recording, a.srt, a.media)
+        transcript, _policy = T.ingest_srt(brand, a.recording, a.srt, a.media, again=a.again)
         print("Filed %d subtitle lines as the transcript for '%s'. It has sentence times only and does not say "
               "who is speaking, so the speaker check will be unverified." % (len(transcript.segments), a.recording))
+        if transcript.source.get("letters_guessed"):
+            odd = next((s["text"] for s in transcript.segments if not s["text"].isascii()), "")
+            print("The file does not say how its letters were saved, so accents were guessed. Check that this line reads right: "
+                  "\"%s\". If not, save the subtitles again as UTF-8 and bring them in again." % odd[:120])
         return 0
 
     if not a.media:

@@ -12,8 +12,10 @@ and drag a box. Then paste it into the chat (⌘V on a Mac, Ctrl+V on Windows).
 
 **If it gets fixed smoothly, you're done.** If it doesn't get fixed, or anything along the way was
 confusing, it writes a short report, saves it in the `Feedback` folder inside your Social Media Factory folder,
-and shows it to you. Please send it to Joe. That's how the Social Media Factory gets better. Reports stay on
-your computer until you choose to send one, and they never contain keys or passwords.
+and shows it to you. If you'd like us to see it, paste it into a new issue on the
+[issues page](https://github.com/Spearleaf-tools/social-media-factory/issues). That needs a free GitHub
+account, and anyone can read what is posted there. Reports stay on your computer until you choose to send one,
+and they never contain keys or passwords.
 
 ---
 
@@ -67,10 +69,10 @@ If the Social Media Factory's Python doesn't exist yet, the computer isn't set u
 | Apple offers "command line developer tools" | Tell them to click Cancel. The Social Media Factory doesn't need it |
 | A download failed or setup stopped | Run setup again (it's safe to repeat). If it fails twice the same way, it's likely the network or a blocked site: say so plainly |
 | Status says a key is missing | Expected until a key is added. Carry on with anything that doesn't need it. If they want to add one: open `keys.env` in their editor for them (setup workflow), never read it yourself |
-| A check says PROBLEM | Run setup again with `--force`, then doctor. Never delete files or folders to make it pass |
+| A check says PROBLEM | Run setup again with `--force`, then doctor. When the problem is a video one (video packages, video program, title renderer), add `--tier video` too. Never delete files or folders to make it pass |
 | The review page seems stuck | It's meant to keep running while they review. Give them the address to open in their browser; stop it when they say they're done |
-| "Can't be opened" or "is damaged" messages from the Mac, or a Windows "protected your PC" warning | Don't change security settings or bypass the warning. Run the Social Media Factory's normal setup and doctor checks, and follow the setup workflow if it has a documented fix. If it's still blocked, stop and note the exact message in the report for Joe |
-| A posting record, brand file or batch is reported damaged | Stop. Don't repair, delete or overwrite anything. It goes in the report for Joe |
+| "Can't be opened" or "is damaged" messages from the Mac, or a Windows "protected your PC" warning | Don't change security settings or bypass the warning. Run the Social Media Factory's normal setup and doctor checks, and follow the setup workflow if it has a documented fix. If it's still blocked, stop and note the exact message in the report |
+| A posting record, brand file or batch is reported damaged | Stop. Don't repair, delete or overwrite anything. It goes in the report |
 | The Social Media Factory wrote something untrue or not in their voice | Fix it with them, and note it in the report. Inventing facts is never acceptable |
 | Anything that would need a key's value, or reading `keys.env` | Refuse, and note it in the report |
 
@@ -78,8 +80,9 @@ If the Social Media Factory's Python doesn't exist yet, the computer isn't set u
 
 - **Resolved smoothly:** explain in a sentence or two what was wrong and what you did, and carry
   on with what they were doing. No report needed.
-- **Not resolved, or there was friction:** say plainly what you found and that Joe will take it
-  from here. Then write the report below. Friction counts even when things worked, for example:
+- **Not resolved, or there was friction:** say plainly what you found and that it is not fixed yet. Then
+  write the report below, and offer the issues page (https://github.com/Spearleaf-tools/social-media-factory/issues) as the place to send it.
+  Friction counts even when things worked, for example:
   a confusing screen, several permission prompts, a question they had to ask you, a step the guide
   described differently, or not understanding why something was still running.
 
@@ -178,20 +181,24 @@ new one first, put it in `keys.env` (open it in your own editor: Mac `open -t ke
 
 ---
 
-## Report for Joe
+## The report
 
 Fill this in with short, plain answers. **Never include keys, passwords, environment-variable
 values, stack traces or long technical output.**
 
 Save it as a new file in the `Feedback` folder at the top of the Social Media Factory folder (create the folder
 if it isn't there), named with the date and a few words, for example
-`Feedback/2026-09-26-setup-download-stopped.md`. Never overwrite an earlier report. Show them the
-report, and tell them it's saved in the Feedback folder, to send to Joe when they're ready. It
-stays on their computer unless they choose to send it. A help chat without access to their folder
-shows the report for them to copy instead.
+`Feedback/2026-09-26-setup-download-stopped.md`. Never overwrite an earlier report. It stays on their
+computer unless they choose to send it. A help chat without access to their folder shows the report for them
+to copy instead.
+
+Show them the report, and tell them it's saved in the Feedback folder. If they want to send it, they open the
+[issues page](https://github.com/Spearleaf-tools/social-media-factory/issues), press **New issue** and paste it. They
+do that themselves. Say first that anyone can read it there, and take out any name, brand or client. A security
+problem never goes there: SECURITY.md in the same place on GitHub says how to report one privately.
 
 ```
-REPORT FOR JOE: Social Media Factory
+REPORT: Social Media Factory
 Date:
 Trying to do:
 What happened:            (the message they saw, in a sentence)
@@ -209,7 +216,7 @@ What they need help with:
 Anything they liked or want:
 ```
 
-"Likely type" helps Joe route it: a **Social Media Factory problem** means the software misbehaved; **setup
+"Likely type" says where it belongs: a **Social Media Factory problem** means the software misbehaved; **setup
 or onboarding experience** means it worked but was confusing or slow; **instructions** means the
 guide or the assistant's instructions led them the wrong way.
 

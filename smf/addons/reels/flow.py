@@ -188,7 +188,7 @@ def new(brand, video, name=None, say=print):
         part = work / "recording.part"
         shutil.copyfile(video, part)
         replace_patiently(part, copy)
-        rec = {"schema": 1, "brand": brand.id, "name": name, "original": video, "copy": str(copy),
+        rec = {"schema": 1, "brand": brand.id, "name": name, "original": video, "copy": str(copy), "file": "",
                "project": app.ask("newProject", "id"), "started": time.strftime("%Y-%m-%d %H:%M:%S")}
         save(brand, rec)                                # before anything else, so the project is never orphaned
         app.require(A.EDITOR_TOOLS)
@@ -616,6 +616,25 @@ def frame_sheet(video, picture, length):
     sheet.save(picture, quality=88)
 
 
+def _own_file(brand, rec):
+    """Where this Reel's finished video goes. The same place each time it is finished again, and never where another
+    video lies, or where another Reel in progress has its own or will want to."""
+    def at(name):
+        return brand.path("Output", "reels", name)
+    if rec.get("file"):
+        return at(rec["file"])
+    others = [load(brand, name) for name in names(brand) if name != rec["name"]]
+    claimed = {f.casefold() for o in others for f in (o["name"] + ".mp4", o.get("file") or "")}
+    file, n = rec["name"] + ".mp4", 2
+    # An earlier version kept no note of the file ("file" is not there at all), so its age has to say.
+    if "file" not in rec and "finished" in rec and file.casefold() not in claimed and os.path.isfile(at(file)) \
+            and os.path.getmtime(at(file)) > time.mktime(time.strptime(rec["started"], "%Y-%m-%d %H:%M:%S")):
+        return at(file)
+    while file.casefold() in claimed or os.path.lexists(at(file)):
+        file, n = "%s-%d.mp4" % (rec["name"], n), n + 1
+    return at(file)
+
+
 def finish(brand, rec, title, fixes="", say=print):
     _ready(rec, need_words=True, need_cut=True)
     said, title = _kept_text(rec), " ".join((title or "").split())
@@ -636,6 +655,7 @@ def finish(brand, rec, title, fixes="", say=print):
     with one_at_a_time() as busy:
         app.connect(say)
         _open_project(app, brand, rec)
+        out = _own_file(brand, rec)
         rec["finished"] = False
         save(brand, rec)
         clips = _clips(app)
@@ -663,7 +683,8 @@ def finish(brand, rec, title, fixes="", say=print):
         say("Exporting %s of video. This can take a few minutes..." % fmt_ts(length, 0))
         raw = A.movies() / brand.id / rec["name"] / "export.mp4"
         _export(app, raw, length, busy)
-        out = brand.path("Output", "reels", rec["name"] + ".mp4")
+        rec["file"] = os.path.basename(out)
+        save(brand, rec)                                # before it is written, so a stopped run finds its own file again
         loud, peak = level(str(raw), out, length)
         raw.unlink()
         picture = os.path.splitext(out)[0] + "-frames.jpg"

@@ -189,6 +189,9 @@ def do_approve(brand, a):
         M.set_status(brand, a.batch, no, "cut", seen=seen)
     approved = M.set_status(brand, a.batch, yes, "approved", seen=seen) if yes else []
     used, notes = {}, []
+    for e in data["scripts"]:                               # carry on from the scripts of this batch that already have an ending
+        if e["status"] not in ("pitched", "cut") and e["id"] not in yes:
+            choose_cta(brand, e["job"], e["speaker"], used)
     for e in approved:
         path = P.file_in_batch(brand, a.batch, e["script_file"])
         cta = choose_cta(brand, e["job"], e["speaker"], used)

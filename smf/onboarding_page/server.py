@@ -17,8 +17,10 @@ What it answers (all under /<code>/):
     GET  /<code>/api/questions    the eight questions (questions.json), in the skill's order
     GET  /<code>/api/fields       the v2 designs' questions: the 31 core fields and Go deeper (fields.json)
     GET  /<code>/api/session      the answers so far, the hand-off state, the result once there is one
-    POST /<code>/api/answer       {key, answer}   save one answer (checked for keys first)
+    POST /<code>/api/answer       {key, answer, seen}   save one answer (checked for keys first). `seen` is the stamp of the
+                                  stored answer it was built from: 409 with "stale" when another tab changed it since
     POST /<code>/api/clock        {timezone}   the browser's time zone, kept for a new brand only
+    POST /<code>/api/for-chat     {field, on}   this question will be answered in the chat, or not after all
     POST /<code>/api/finish       {via: "page" | "chat"}   the person is done; the agent takes over
     POST /<code>/api/open-folder  opens THIS session's brand folder in Finder or File Explorer (nothing else)
     GET  /<code>/sample           the first sample picture, only from inside that brand's folder
@@ -53,9 +55,9 @@ STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 
 
 class Refusal(Exception):
-    def __init__(self, message, status=400):
+    def __init__(self, message, status=400, stale=False):
         super().__init__(message)
-        self.message, self.status = message, status
+        self.message, self.status, self.stale = message, status, stale
 
 
 def create_app(code):
@@ -100,7 +102,7 @@ def create_app(code):
 
     @app.errorhandler(Refusal)
     def refused(e):
-        return jsonify({"error": e.message}), e.status
+        return jsonify(dict({"error": e.message}, **({"stale": True} if e.stale else {}))), e.status
 
     @app.errorhandler(S.SessionError)
     def session_problem(e):
@@ -193,6 +195,11 @@ def create_app(code):
                     raise Refusal("Your brand was changed in the chat while this page was open, so nothing was "
                                   "confirmed. Ask in the chat to open the page again: it shows what changed, and keeps "
                                   "your answers beside it.", 409)
+            # Several questions share one stored answer, and the page sends the whole of it. A tab that built it from an
+            # older copy (another tab confirmed something since) would wipe the rest, so it gets the latest first.
+            if "seen" in data and data["seen"] != S.answer_stamp(intake["answers"].get(key)):
+                raise Refusal("Your answers were changed in another tab, so nothing was saved from this one. Reload this "
+                              "page to see the latest.", 409, stale=True)
             # A file marked "don't use" since this page loaded (M3): nothing from it is saved back, even from
             # a stale screen.
             banned = {x.get("id") for x in ((intake["answers"].get("inventory") or {}).get("sources") or [])
@@ -200,11 +207,16 @@ def create_app(code):
             if banned and refs_from(answer, banned):
                 raise Refusal("Part of that came from a file you marked \"don't use\", so it wasn't saved. Reload "
                               "the page: that wording is gone, and you can answer in your own words.", 409)
+            if key == "voice_samples" and answer:       # taken out on purpose: it leaves the brand's own file too, once this is built
+                now = {x.get("text") for x in answer}
+                gone = [x.get("text") for x in intake["answers"].get(key) or [] if isinstance(x, dict) and x.get("restored")]
+                intake["samples_removed"] = [t for t in dict.fromkeys((intake.get("samples_removed") or []) + gone) if t not in now]
             intake["answers"][key] = answer
             skipped = [k for k in intake.get("skipped", []) if k != key]
             if (isinstance(answer, dict) and answer.get("status") == "skipped") or answer == []:
                 skipped.append(key)
             intake["skipped"] = skipped
+            intake["touched"] = True
             S.write_json(session["intake"], intake)
         return jsonify(view(session, intake))
 
@@ -229,6 +241,12 @@ def create_app(code):
             if rev < revs.get(fid, -1):
                 return jsonify({"ok": True, "stale": True})          # an older save arriving late: the newer one stands
             typing = intake.setdefault("typing", {})
+            # A page drawn before a file was marked "don't use" still shows its words, and typing carries no source.
+            key = next((f.get("key") for part in ("core", "deep", "extra") for f in S.fields().get(part) or [] if f["id"] == fid), None)
+            if snap is not None and "seen" in data and data["seen"] != S.answer_stamp(intake["answers"].get(key)) and any(
+                    x.get("dont_use") for x in (intake["answers"].get("inventory") or {}).get("sources") or [] if isinstance(x, dict)):
+                raise Refusal("This page was opened before a file was marked \"don't use\", so what you typed here wasn't kept. Copy "
+                              "your own words, then reload the page.", 409)
             revs[fid] = rev
             if problem:
                 if problem == secrets_check.MESSAGE:                 # what was kept before goes too: never resurrected
@@ -239,8 +257,27 @@ def create_app(code):
                 typing.pop(fid, None)
             else:
                 typing[fid] = snap
+                intake["touched"] = True
             S.write_json(session["intake"], intake)
         return jsonify({"ok": True})
+
+    @app.post("/<given>/api/for-chat")
+    def api_for_chat(given):
+        """{field, on}: they'd rather answer this one in the chat. Kept here, so the chat is told which."""
+        check_code(given)
+        data = body()
+        fid, on = data.get("field"), data.get("on")
+        if fid not in {f["id"] for part in ("core", "deep", "extra") for f in S.fields().get(part) or []} or not isinstance(on, bool):
+            raise Refusal("That did not arrive in the shape the onboarding page sends.")
+        with lock:
+            session = live_session()
+            intake = S.load_intake(session)
+            if intake.get("state") == "complete":
+                raise Refusal("Your answers are already with your AI assistant. Make any change in the chat.", 409)
+            intake["for_chat"] = [f for f in intake.get("for_chat") or [] if f != fid] + ([fid] if on else [])
+            intake["touched"] = True
+            S.write_json(session["intake"], intake)
+        return jsonify(view(session, intake))
 
     @app.post("/<given>/api/candidate")
     def api_candidate(given):
@@ -257,6 +294,7 @@ def create_app(code):
                 raise Refusal("Your answers are already with your AI assistant. Make any change in the chat.", 409)
             if not S.decide_candidate(intake, key, part, cid):
                 raise Refusal("That suggestion was already decided. The page has the latest now.", 409)
+            intake["touched"] = True
             S.write_json(session["intake"], intake)
         return jsonify(view(session, intake))
 
@@ -419,7 +457,7 @@ def create_app(code):
                 brand = brands.load(intake["brand"])
             except brands.BrandError:
                 raise Refusal("That folder can't be opened from here.", 403)
-        path = os.path.realpath(S.material_dir(brand))
+        path = os.path.realpath(S.material_dir(brand, intake))
         allowed = os.path.realpath(brand.home if brand is not None else S.tmp_dir())
         if os.path.commonpath([path, allowed]) != allowed:
             raise Refusal("That folder can't be opened from here.", 403)
@@ -539,14 +577,15 @@ def view(session, intake):
     """Everything the page needs, and nothing else (no file paths, no code)."""
     now = time.time()
     out = {"state": "complete" if intake.get("state") == "complete" else "in_progress",
-           "answers": intake.get("answers", {}), "skipped": intake.get("skipped", []),
+           "answers": intake.get("answers", {}), "stamps": {k: S.answer_stamp(a) for k, a in intake.get("answers", {}).items()},
+           "skipped": intake.get("skipped", []),
            "placeholders": S.placeholders(intake, S.asked_keys(session.get("layout"))),
            "nothing_confirmed": S.nothing_confirmed(intake), "followups": intake.get("followups") or {},
            "candidates": intake.get("candidates") or {}, "new_keys": intake.get("new_keys") or [],
-           "typing": intake.get("typing") or {}, "typing_rev": intake.get("typing_rev") or {},
+           "for_chat": intake.get("for_chat") or [], "typing": intake.get("typing") or {}, "typing_rev": intake.get("typing_rev") or {},
            "brand_changed": bool(intake.get("brand_changed")), "reopened": bool(intake.get("brand")),
            "via": intake.get("finished_via"), "consented": bool((intake.get("consent") or {}).get("recording")),
-           "result": None, "handoff": None}
+           "result": None, "handoff": None, "build": whats_next.BUILD_REQUEST.format(brand=S.setup_name(intake) or "my new brand")}
     if out["state"] == "complete":
         picked = session.get("picked_up")
         completed = intake.get("completed") or now
@@ -555,21 +594,22 @@ def view(session, intake):
             out["result"] = {k: r.get(k) for k in ("ok", "message", "steps", "brand")}
             out["result"]["has_sample"] = bool(r.get("demo_image"))
             out["result"]["has_summary"] = bool(r.get("summary"))
-            name = r.get("brand") or "my brand"
+            try:
+                brand = brands.load(r["brand"]) if r.get("brand") else None
+            except brands.BrandError:
+                brand = None
+            name = brand.name if brand else r.get("brand") or "my brand"
             out["result"]["say"] = {"first": whats_next.FIRST_REQUEST.format(brand=name),
                                     "month": whats_next.MONTH_REQUEST.format(brand=name)}
-            out["result"]["look_over"] = ""             # the review page is at this address only inside Mission Control
-            if r.get("ok") and r.get("brand") and S.in_app(session):
-                try:
-                    out["result"]["look_over"] = whats_next.to_look_over(brands.load(r["brand"]))
-                except brands.BrandError:
-                    pass
+            # the review page is at this address only inside Mission Control
+            out["result"]["look_over"] = whats_next.to_look_over(brand) if r.get("ok") and brand and S.in_app(session) else ""
+            out["result"]["open"] = brand.name if r.get("ok") and brand and S.in_app(session) else ""      # only a brand that is really there
             out["closing"] = intake.get("closing")
             out["reflected"] = bool(intake.get("reflection"))
             out["handoff"] = "finished"
         elif not picked:
-            # Nobody has picked the answers up. After a minute, say so honestly.
-            out["handoff"] = "backstop" if now - completed >= S.PICKUP_BACKSTOP else "waiting"
+            # Nobody has picked the answers up. After a minute, or at once when no AI opened this page, say so honestly.
+            out["handoff"] = "backstop" if session.get("from_app") or now - completed >= S.PICKUP_BACKSTOP else "waiting"
         else:
             out["handoff"] = "trouble" if now - picked >= S.BUILD_TIMEOUT else "building"
     return out
@@ -589,26 +629,40 @@ def _watch(server, code, every=0.5):
             return
 
 
-def serve(draft=None, brand=None, port=None, open_browser=True, layout=None, resume=False):
+def serve(draft=None, brand=None, port=None, open_browser=True, layout=None, resume=False, setup=None, from_app=False):
     """Start a session and run the page until it is stopped. Always on 127.0.0.1. `layout` picks
     a v2 design ("one-page" or "steps"); without it, today's page runs. `resume` carries on the latest
-    unfinished session instead: its answers exactly as they stand, in its own layout."""
+    unfinished session instead: its answers exactly as they stand, in its own layout. `setup` is the mark of the
+    setup to carry on with, whichever was open last."""
     from werkzeug.serving import make_server
 
-    if resume:
+    path = fresh = None
+    if setup:
+        path, intake = S.find_setup(setup)
+        brand = intake.get("brand")
+        if brand and S.brand_changed_since(intake, brands.load(brand, allow_invalid=True)):
+            fresh = S.reopen_intake(brands.load(brand), pending=intake)     # the chat changed the brand since: both, side by side
+        elif brand and S.apply_dont_use(intake, brands.load(brand, allow_invalid=True)):
+            fresh = intake
+    elif resume:
         earlier, intake = S.unfinished_session()
-        layout = earlier.get("layout")
+        layout, path = earlier.get("layout"), earlier["intake"]
     elif brand:                                     # add more (rev 13, M5): start from the brand's own answers
-        from smf import brands
-        intake = S.reopen_intake(brands.load(brand), draft)
+        # What they confirmed on an earlier page of this brand and never reached it is carried on with, in its own file.
+        at = brands.load(brand)
+        path, pending = S.pending_setup(at) or (None, None)
+        intake = S.reopen_intake(at, draft, pending)
+        fresh = intake if path else None
     else:
         intake = S.intake_from_draft(draft, brand)
     if layout == S.APP_LAYOUT:                      # before the earlier session is replaced
         holder = door.open_up()
         if holder != "us":
             raise S.SessionError(door.TAKEN[holder])
+    if fresh:
+        S.write_json(path, fresh)
     port = pick_port(port or DEFAULT_PORT)
-    session = S.new_session(port, intake, brand, layout=layout)
+    session = S.new_session(port, intake, brand, layout=layout, path=path, from_app=from_app)
     app = create_app(session["code"])
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
     server = make_server(HOST, port, app, threaded=True)

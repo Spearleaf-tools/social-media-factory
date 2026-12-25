@@ -561,6 +561,173 @@ class TestARebuiltEnvironmentGetsItsPackagesBack(unittest.TestCase):
             self.assertFalse(bootstrap.ensure_tier("uv", self.py, "core"))
         self.assertEqual(self.installs(), [])
 
+    def test_an_environment_that_lost_its_settings_file_is_rebuilt(self):
+        """Its Python still starts and says 3.12, but as the computer's own: every command then started itself again."""
+        self.make_env()
+        self.marked()
+        with mock.patch.object(bootstrap.subprocess, "check_output", return_value=b"outside\n"):
+            self.assertTrue(bootstrap.ensure_env("uv")[1])
+        asked = lambda venv: subprocess.check_output([sys.executable, "-c", bootstrap.ASK_PYTHON, venv]).decode().strip()  # noqa: E731
+        self.assertEqual(asked(sys.prefix), "%d.%d" % sys.version_info[:2])
+        self.assertEqual(asked(self.venv), "outside")
+
+    def test_force_really_reinstalls(self):
+        """uv leaves a package whose version is there alone, files missing or not, and the video programs had only a note."""
+        self.make_env()
+        self.marked()
+        self.assertTrue(bootstrap.ensure_tier("uv", self.py, "core", force=True))
+        self.assertIn("--reinstall", self.installs()[-1])
+        self.assertFalse(bootstrap.ensure_video_programs(self.py))
+        self.assertTrue(bootstrap.ensure_video_programs(self.py, force=True))
+        self.assertTrue(bootstrap.ensure_renderer(self.py, force=True))
+        self.assertIn("--force", self.ran[-1])
+
+    def test_a_repair_that_fails_keeps_what_worked_and_the_next_setup_carries_on(self):
+        """Everything --force replaces: the download fails, or the computer goes off in the middle."""
+        self.make_env()
+        lib = ("Lib",) if bootstrap.WINDOWS else ("lib", "python" + bootstrap.PYTHON_VERSION)
+        ffmpeg = Path(self.venv, *lib, "site-packages", "static_ffmpeg", "bin")
+        browser = Path(self.tmp.name, "cache", "chromium_headless_shell-1")
+        node, films = Path(bootstrap.node_dir(), bootstrap.node_platform()), Path(bootstrap.hyperframes_dir())
+        cli, entry = Path(bootstrap.hyperframes_cli()), Path(bootstrap.node_exe())
+        sha, archive = bootstrap.NODE_FILES[bootstrap.node_platform()][1], mock.MagicMock()
+        archive.__enter__.return_value.extractall = lambda target, **_kw: [
+            (p.parent.mkdir(parents=True, exist_ok=True), p.write_text("new", encoding="utf-8"))
+            for p in (entry, Path(bootstrap.npm_cli()))]
+
+        def fetch(_url, dest, _what):
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            Path(dest).write_bytes(b"x")
+        parts = {"video_programs": (lambda force: bootstrap.ensure_video_programs(self.py, force), ffmpeg, ffmpeg / "ffmpeg"),
+                 "renderer_for": (lambda force: bootstrap.ensure_renderer(self.py, force), browser, browser / "shell"),
+                 "node": (bootstrap.ensure_node, node, entry),
+                 "hyperframes": (bootstrap.ensure_hyperframes, films, cli)}
+        done = {"video_programs": "2026-01-01", "renderer": "2026-01-01", "renderer_for": bootstrap._renderer_pin(),
+                "node": {"version": bootstrap.NODE_VERSION}, "hyperframes": {"version": bootstrap.HYPERFRAMES_VERSION}}
+        for note, (ensure, folder, program) in parts.items():
+            for stop in (bootstrap.StepFailed("no internet"), KeyboardInterrupt(), "the power went"):
+                with self.subTest((note, str(stop))):
+                    for p in (entry, Path(bootstrap.npm_cli()), cli, ffmpeg / "ffmpeg", browser / "shell"):
+                        p.parent.mkdir(parents=True, exist_ok=True)
+                        p.write_text("old", encoding="utf-8")
+                    bootstrap.save_state(dict(done))
+
+                    def work(cmd, env_extra=None, what=""):
+                        if "--dry-run" in cmd:
+                            return "Chrome\n  Install location:    %s\n  Download url: x" % browser
+                        self.assertFalse(ffmpeg.is_dir() and note == "video_programs", "it would be believed and never fetched")
+                        if stop and note != "node":
+                            folder.mkdir(parents=True, exist_ok=True)
+                            (folder / "half").write_text("half", encoding="utf-8")
+                        if isinstance(stop, BaseException):
+                            raise stop
+                        program.parent.mkdir(parents=True, exist_ok=True)
+                        program.write_text("new", encoding="utf-8")
+                        return ""
+                    with mock.patch.object(bootstrap, "run", work), mock.patch.object(bootstrap, "_download", fetch), \
+                            mock.patch.object(bootstrap, "_sha", return_value=sha), \
+                            mock.patch.object(bootstrap.tarfile, "open", return_value=archive), \
+                            mock.patch.object(bootstrap.zipfile, "ZipFile", return_value=archive):
+                        if isinstance(stop, BaseException):
+                            with self.assertRaises(type(stop)):
+                                ensure(True)
+                            self.assertEqual(program.read_text(encoding="utf-8"), "old", "the one that worked is gone")
+                            self.assertFalse((folder / "half").exists())
+                        else:                                           # nothing gets to tidy up: as it lies on the disk
+                            os.replace(folder, bootstrap._aside(str(folder)))
+                            folder.mkdir()
+                            (folder / "half").write_text("half", encoding="utf-8")
+                            bootstrap.save_state(dict(done, **{note: ""}))
+                        stop = None
+                        self.assertTrue(ensure(False), "an ordinary setup said it was already here")
+                        self.assertEqual(program.read_text(encoding="utf-8"), "new")
+                        self.assertFalse(ensure(False))
+                    self.assertFalse(os.path.exists(bootstrap._aside(str(folder))))
+
+    def test_a_package_repair_that_is_stopped_is_done_again(self):
+        self.make_env()
+        self.marked()
+        with mock.patch.object(bootstrap, "run", side_effect=bootstrap.StepFailed("no internet")), \
+                self.assertRaises(bootstrap.StepFailed):
+            bootstrap.ensure_tier("uv", self.py, "core", force=True)
+        self.assertIn("core", bootstrap.load_state()["tiers"])               # uv downloads first: they still work
+        with mock.patch.object(bootstrap, "_really_installed", return_value=True):
+            self.assertTrue(bootstrap.ensure_tier("uv", self.py, "core"))
+            self.assertIn("--reinstall", self.installs()[-1])
+            self.assertFalse(bootstrap.ensure_tier("uv", self.py, "core"))
+
+    def test_a_video_setup_stopped_while_node_was_unpacking_finishes_the_next_time(self):
+        tag, fetched = bootstrap.node_platform(), []
+        node, npm = Path(bootstrap.node_exe(tag)), Path(bootstrap.npm_cli(tag))
+        node.parent.mkdir(parents=True)
+        node.write_text("half of it", encoding="utf-8")
+
+        def fetch(_url, dest, _what):
+            fetched.append(dest)
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            Path(dest).write_bytes(b"x")
+
+        def unpack(target, **_kw):
+            for program in (Path(target) / node.relative_to(Path(bootstrap.node_dir(), tag)),
+                            Path(target) / npm.relative_to(Path(bootstrap.node_dir(), tag))):
+                program.parent.mkdir(parents=True, exist_ok=True)
+                program.write_text("whole", encoding="utf-8")
+        archive = mock.MagicMock()
+        archive.__enter__.return_value.extractall = unpack
+        with mock.patch.object(bootstrap, "_download", fetch), mock.patch.object(bootstrap, "_sha", return_value=bootstrap.NODE_FILES[tag][1]), \
+                mock.patch.object(bootstrap.tarfile, "open", return_value=archive), mock.patch.object(bootstrap.zipfile, "ZipFile", return_value=archive):
+            self.assertTrue(bootstrap.ensure_node())
+            self.assertFalse(bootstrap.ensure_node())                           # and then it is left alone
+        self.assertEqual((len(fetched), npm.is_file()), (1, True))
+
+    def test_an_older_or_half_installed_title_renderer_is_not_already_here(self):
+        for path in (bootstrap.node_exe(), bootstrap.hyperframes_cli()):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            Path(path).write_text("x", encoding="utf-8")
+
+        def install(cmd, env_extra=None, what=""):
+            self.ran.append(cmd)
+            os.makedirs(os.path.dirname(bootstrap.hyperframes_cli()), exist_ok=True)
+            Path(bootstrap.hyperframes_cli()).write_text("x", encoding="utf-8")
+        for note in ({}, {"hyperframes": {"version": "0.8.0"}, "title_browser": "2026-01-01 09:00:00"}):
+            bootstrap.save_state(note)
+            with mock.patch.object(bootstrap, "run", install):
+                self.assertTrue(bootstrap.ensure_hyperframes(), note)
+                self.assertFalse(bootstrap.ensure_hyperframes())
+            self.assertEqual(bootstrap.load_state()["hyperframes"]["version"], bootstrap.HYPERFRAMES_VERSION)
+            self.assertNotIn("title_browser", bootstrap.load_state())           # its Chrome is looked at again too
+        self.assertEqual(len(self.ran), 2)
+
+    def test_a_folder_that_cannot_be_written_to_is_said_in_plain_words(self):
+        with mock.patch.object(bootstrap, "find_uv", return_value="uv"), \
+                mock.patch.object(bootstrap, "save_state", side_effect=PermissionError(13, "Permission denied")):
+            self.assertEqual(bootstrap.setup(["--no-open"]), 1)
+        self.assertIn("would not let it save its files in this folder (Permission denied)", "\n".join(self.said))
+
+    def test_a_blocked_download_of_the_installer_is_called_that(self):
+        def blocked(cmd, env_extra=None, what=""):
+            self.ran.append(cmd)
+            raise bootstrap.StepFailed("%s did not finish (exit 6)." % what)
+        with mock.patch.object(bootstrap, "WINDOWS", False), mock.patch.object(bootstrap, "run", blocked), \
+                self.assertRaises(bootstrap.StepFailed) as e:
+            bootstrap.install_uv()
+        self.assertIn("Downloading", str(e.exception))
+        self.assertEqual((len(self.ran), self.ran[0][0]), (1, "curl"))              # nothing is run that was not fetched
+
+    @unittest.skipIf(os.name == "nt", "the Mac and Linux script")
+    def test_the_first_run_script_says_a_blocked_download_in_plain_words(self):
+        kit, tools = Path(self.tmp.name, "kit"), Path(self.tmp.name, "tools")
+        (kit / "smf" / "install").mkdir(parents=True)
+        tools.mkdir()
+        shutil.copyfile(os.path.join(bootstrap.ROOT, "smf", "install", "first-run.sh"), kit / "smf" / "install" / "first-run.sh")
+        (tools / "curl").write_text("#!/bin/sh\nexit 6\n", encoding="utf-8")
+        os.chmod(tools / "curl", 0o755)
+        done = subprocess.run(["/bin/sh", str(kit / "smf" / "install" / "first-run.sh"), "--no-open"], capture_output=True, text=True,
+                              env={"PATH": "%s:/usr/bin:/bin" % tools}, timeout=60)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("The download was blocked or failed", done.stdout)
+        self.assertEqual(done.stderr, "")
+
     def test_setup_all_the_way_through_installs_again_after_a_rebuild(self):
         """The reviewer's scenario end to end: setup says it worked, and the packages are in."""
         self.make_env()

@@ -40,7 +40,7 @@ import tempfile
 import time
 import unicodedata
 
-from smf import bootstrap, brands
+from smf import bootstrap, brands, timers
 from smf.addons import shared_folder as SF
 from smf.posting import compliance as C
 from smf.posting import hand_posted as H
@@ -70,12 +70,14 @@ REVIEW = "0 FOR REVIEW - not approved yet"
 STEPS = {"scripts": "1 Scripts", "clips": "2 Short videos", "long": "3 Long videos", "posts": "4 Ready to post"}
 HOLDS = {REVIEW: "Waiting for a yes. Do not post or publish anything in here.",
          STEPS["scripts"]: "The approved words of each script, and the same words to read on camera (teleprompter).",
-         STEPS["clips"]: "Finished short videos. The .txt files with the same name are the words to post with them.",
+         STEPS["clips"]: "Finished short videos. Under each .txt file it says which video its words are for.",
          STEPS["long"]: "Finished long videos.",
          STEPS["posts"]: "One folder per approved post. Read README.txt first: it has the order to post in."}
+NAME_MAX = 90
 LONGEST = 190                       # leaves about 70 characters of Windows' 260 for where the folder sits there
 ROOM_TO_SPARE = 1 << 30             # a drive app keeps its own copy on this disk while it uploads
 NOT_FILES = {"desktop.ini", "thumbs.db", "icon\r"}
+_POST_FILE = re.compile(r"\d+\.\w+|(?:post|alt-text|first-comment|link)\.txt", re.IGNORECASE)  # export.py's names
 HERE = ("copied", "already", "version")
 STUCK = ("Quit %s from its own menu, open it again, wait until it says it is up to date, then do this again. It "
          "carries on where it stopped.")
@@ -99,6 +101,11 @@ def _n(n, one):
 
 # ----------------------------------------------------------------------------- which folder
 def _computer():
+    """This computer's own mark. Its network name is no mark: a Mac's can change when it joins another network."""
+    return timers.Computer().id
+
+
+def _network_name():
     return platform.node() or "this computer"
 
 
@@ -110,7 +117,10 @@ def _state(brand_id, home):
     if not isinstance(data, dict) or data.get("brand") != brand_id or not isinstance(data.get("computers"), dict):
         raise DeliverError("The note of where %s's work is delivered is not one of its own, so it was not used. Choose "
                            "the folder again with setup." % brand_id)
-    return data["computers"]
+    computers, me, was = data["computers"], _computer(), _network_name()
+    if me not in computers and isinstance(computers.get(was), dict):     # saved when a computer went by its name
+        computers[me] = dict(computers[was], earlier_name=was)
+    return computers
 
 
 def saved_folder(brand):
@@ -195,7 +205,8 @@ def warnings_for(brand, folder):
         if other == brand.id:
             continue
         try:
-            theirs = [c.get("folder") or "" for c in _state(other, os.path.join(brands.CLIENT_DIR, other)).values()]
+            theirs = dict.fromkeys(c.get("folder") or "" for c in
+                                   _state(other, os.path.join(brands.CLIENT_DIR, other)).values())
         except (StudioError, AttributeError):
             out.append("Could not read where %s's work is delivered, so nobody can say these two are kept apart." % other)
             continue
@@ -269,7 +280,8 @@ def choose_folder(brand, folder, even_so=False, confirm=False):
         raise DeliverError("A small test file could not be written there (%s). If someone else shared the folder, ask "
                            "them for permission to edit. Nothing was saved." % test.get("error", "it came back wrong"))
     computers = dict(_state(brand.id, brand.home))
-    computers[_computer()] = {"folder": folder, "chosen_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+    computers[_computer()] = dict(computers.get(_computer()) or {}, folder=folder,
+                                  chosen_at=time.strftime("%Y-%m-%d %H:%M:%S"))
     _save(os.path.join(brand.state_dir, STATE_FILE), {"brand": brand.id, "computers": computers})
     return True, lines + ["Saved for this computer. A small test file was written there and taken away again."]
 
@@ -281,7 +293,7 @@ def _save(path, data):
 # ----------------------------------------------------------------------------- what may be delivered
 class Plan(object):
     def __init__(self, brand):
-        self.brand, self.items, self.left_out, self.notes = brand, [], [], []
+        self.brand, self.items, self.left_out, self.notes, self.posts = brand, [], [], [], None
 
     def skip(self, what, why):
         self.left_out.append({"what": what, "why": why.rstrip(".")})
@@ -365,6 +377,11 @@ def _plan_clips(plan, recording, review):
             plan.notes.append("%s has no checked words to go with it." % v["file"])
 
 
+def _named(title, ending):
+    """A file name whose ending survives, however long the title is (`_safe_file` cuts the end off a long one)."""
+    return X.safe_name(title, NAME_MAX - len(os.path.splitext(ending)[0])) + ending
+
+
 def _plan_scripts(plan, batch, review):
     brand, step = plan.brand, STEPS["scripts"]
     for e in SM.load(brand, batch)["scripts"]:
@@ -387,7 +404,7 @@ def _plan_scripts(plan, batch, review):
         plan.file(step, [name + ".txt"], SP.file_in_batch(brand, batch, e["script_file"]), about)
         state, why = TP.state(brand, batch, e, B.parse(text))
         if state == "current":
-            plan.file(step, [name + " - teleprompter.txt"], SP.file_in_batch(brand, batch, e["teleprompter_file"]),
+            plan.file(step, [_named(name, " - teleprompter.txt")], SP.file_in_batch(brand, batch, e["teleprompter_file"]),
                       "the same words, to read on camera")
         else:
             plan.notes.append("%s goes without a teleprompter file. %s" % (name, why))
@@ -424,7 +441,7 @@ def _plan_long(plan, name, review, approved_by):
                   "NOT approved yet" if review else "%s said it is ready" % approved_by)
         credits = os.path.join(os.path.dirname(video), MO.CREDITS_FILE)
         if video == film and os.path.isfile(credits):
-            plan.file(STEPS["long"], [label + " - credits.txt"], credits, "who to credit for the footage")
+            plan.file(STEPS["long"], [_named(label, " - credits.txt")], credits, "who to credit for the footage")
     if not found:
         raise DeliverError("%s has no finished film or full two-camera edit called '%s'." % (brand.name, name))
 
@@ -446,38 +463,40 @@ def _plan_posts(plan, run):
     good = []
     for e in listed["posts"]:
         label = str(e.get("folder") or "")
-        problem, files = _post_files(brand, home, e, marks)
+        problem, files, when = _post_files(brand, home, e, marks)
         if problem:
             plan.skip(label or "a post", problem)
             continue
-        good.append(e)
+        day, _space, clock = when.partition(" ")
+        good.append(dict(e, date=day, time=clock))          # it may have been moved since the folder was saved
         for name, sha in files:
             plan.file(step, [label, name], os.path.join(home, label, name), "approved on the review page", sha)
     if good:
+        plan.posts = (run, good)
         plan.words(step, ["README.txt"], X._readme(brand, run, good), "the order to post in", "made for this delivery")
         plan.words(step, ["schedule.csv"], X._schedule_csv(brand, good), "the same order as a table", "made for this delivery",
                    "utf-8-sig")
 
 
 def _post_files(brand, home, e, marks):
-    """(why it may not go, None) or (None, [(file name, fingerprint it must have)])."""
+    """(why it may not go, None, "") or (None, [(file name, fingerprint it must have)], the time it is planned for now)."""
     folder, batch = str(e.get("folder") or ""), os.path.basename(str(e.get("batch") or ""))
     if not folder or folder != X.safe_name(folder):
-        return "its folder name in the list is not one the Factory makes", None
+        return "its folder name in the list is not one the Factory makes", None, ""
     try:
         posts, _meta = P.load_batch(brand.path("Output", "batches", batch), brand.id)
         post = next((p for p in posts if p.id == e.get("post_id")), None)
     except (OSError, ValueError, TypeError, AttributeError):
-        return "its batch could not be read as one of %s's, so nobody can say it is approved" % brand.name, None
+        return "its batch could not be read as one of %s's, so nobody can say it is approved" % brand.name, None, ""
     if post is None:
-        return "it is no longer in its batch", None
+        return "it is no longer in its batch", None, ""
     if (batch, post.id) in marks:
-        return "it is already recorded as put up by hand", None
+        return "it is already recorded as put up by hand", None, ""
     if post.status not in ("approved", "exported"):
-        return "it is marked '%s' now, so it is not one to post by hand" % post.status, None
+        return "it is marked '%s' now, so it is not one to post by hand" % post.status, None, ""
     digests = P.media_digests(post)
     if P.approval_sha(post, digests) != e.get("sha"):
-        return "the post or its pictures changed after it was saved to this folder", None
+        return "the post or its pictures changed after it was saved to this folder", None, ""
     files = [("%d%s" % (n, os.path.splitext(raw)[1].lower()), d) for n, (raw, d) in enumerate(zip(post.media_paths, digests), 1)]
     for name, text in (("post.txt", X.post_text(post)), ("alt-text.txt", post.alt_text),
                        ("first-comment.txt", post.first_comment), ("link.txt", post.link)):
@@ -486,13 +505,13 @@ def _post_files(brand, home, e, marks):
     for name, sha in files:
         path = os.path.join(home, folder, name)
         if not os.path.isfile(path) or V.sha256_of(path) != sha:
-            return "%s in its folder is not what was approved" % name, None
-    return None, files
+            return "%s in its folder is not what was approved" % name, None, ""
+    return None, files, post.scheduled_time_local or ""
 
 
 def _safe_file(name):
     stem, ext = os.path.splitext(name)
-    return X.safe_name(stem, 90) + re.sub(r"[^.A-Za-z0-9]", "", ext)
+    return X.safe_name(stem, NAME_MAX) + re.sub(r"[^.A-Za-z0-9]", "", ext)
 
 
 def make_plan(brand, clips=None, scripts=None, long_video=None, posts=None, into=None, review=False, approved_by=""):
@@ -550,27 +569,32 @@ def whats_there(brand):
 # ----------------------------------------------------------------------------- receipts
 def _receipts(brand):
     """Every delivery of this brand, oldest first. One that cannot be read stops the work: it is never "no delivery"."""
-    folder, out = os.path.join(brand.state_dir, RECEIPTS), []
-    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+    folder, out, me = os.path.join(brand.state_dir, RECEIPTS), [], _computer()
+    was = (_network_name(), (_state(brand.id, brand.home).get(me) or {}).get("earlier_name"))
+    # by the second, then "X.json" before "X 2.json", which is how `send` names two within one second
+    for name in sorted(os.listdir(folder), key=lambda n: (n[:17], len(n), n)) if os.path.isdir(folder) else []:
         if name.startswith(".") or not name.endswith(".json"):
             continue
         r = read_json(os.path.join(folder, name), "The receipt '%s'" % name)
         if not isinstance(r, dict) or r.get("brand") != brand.id or not isinstance(r.get("items"), list):
             raise DeliverError("The receipt '%s' is not one of %s's. Nothing was done. Look at it before going on."
                                % (name, brand.name))
+        if r.get("computer") in was:
+            r["computer"] = me
         out.append(r)
     return out
 
 
 def _delivered(receipts, folder):
-    """{name in the shared folder: item} of what the receipts say was put in THIS folder. The newest wins."""
+    """{name in the shared folder: item} of what the receipts say was put in THIS folder. The newest wins.
+    `delivered_at` is when it was copied; `sent` is the last delivery it was part of, by its place in `receipts`."""
     out = {}
-    for r in receipts:
+    for n, r in enumerate(receipts):
         if r["computer"] == _computer() and r["folder"] == folder:
             for i in r["items"]:
                 if i["outcome"] in HERE:
                     first = out.get(i["rel"], {}).get("delivered_at") if i["outcome"] == "already" else None
-                    out[i["rel"]] = dict(i, delivered_at=first or r["started_at"], into=r["into"])
+                    out[i["rel"]] = dict(i, delivered_at=first or r["started_at"], into=r["into"], sent=n)
     return out
 
 
@@ -579,26 +603,34 @@ def _list_text(brand, into, items):
              "These are copies. Changing or deleting one here does not change the original.", ""]
     mine = sorted((i for i in items.values() if i["into"] == into), key=lambda i: i["rel"])
     newest = {}
-    for i in sorted(mine, key=lambda i: i["delivered_at"]):
+    for i in sorted(mine, key=lambda i: i["sent"]):
         newest[i["asked"]] = i["rel"]
+
+    def now(place, name):
+        """What the newest file asked for under this name is called in the folder `place`."""
+        return newest.get("%s/%s" % (place, name), name).rsplit("/", 1)[-1]
     step = None
     for i in mine:
         parts = i["rel"].split("/")[1:]
         top = parts[0]
         if top != step:
-            lines += ["", top, "  " + HOLDS.get(top, ""), ""]
+            lines += ["", top, "  " + HOLDS.get(top, "").replace("README.txt", now("%s/%s" % (into, top), "README.txt")), ""]
             step = top
         lines.append("  %s  (%s, copied %s)" % ("/".join(parts[1:]), _size(i["size"]), i["delivered_at"][:10]))
-        lines.append("      %s" % i["about"])
-        if newest[i["asked"]] != i["rel"]:
-            lines.append("      OLDER. Use %s instead." % newest[i["asked"]].rsplit("/", 1)[-1])
+        about, use = i["about"], newest[i["asked"]]
+        if about.startswith("words for ") and use == i["rel"]:
+            about = "words for %s" % now(i["asked"].rpartition("/")[0], about[len("words for "):])
+        lines.append("      %s" % about)
+        if use != i["rel"]:
+            same_name = use.rsplit("/", 1)[-1] == parts[-1]                 # then it is their folders that differ
+            lines.append("      OLDER. Use %s instead." % "/".join(use.split("/")[-2 if same_name else -1:]))
     return "\n".join(lines) + "\n"
 
 
 # ----------------------------------------------------------------------------- preview and send
-def _place_jobs(plan, folder, known, scratch=None):
+def _place_jobs(items, folder, known, scratch=None):
     jobs = []
-    for n, i in enumerate(plan.items):
+    for n, i in enumerate(items):
         source = i.get("source")
         if scratch and source is None:
             source = os.path.join(scratch, str(n))
@@ -610,13 +642,55 @@ def _place_jobs(plan, folder, known, scratch=None):
     return jobs
 
 
+def _settle_posts(brand, plan, folder, known):
+    """A post's folder goes there whole. The README sends a person to "post.txt" and to the pictures by number, so
+    when something else already has one of those names, the whole post goes into "<its folder> (version 2)", and the
+    README and the table name the folders really used."""
+    left, placed = {}, {}
+    for i in plan.items:
+        if i["step"] == STEPS["posts"] and len(i["names"]) == 2:
+            i.setdefault("asked", i["rel"])
+            left.setdefault(i["asked"].rpartition("/")[0], []).append(i)
+    for n in range(1, 100):
+        if not left:
+            break
+        homes = {asked: asked + (" (version %d)" % n if n > 1 else "") for asked in left}
+        for asked, items in left.items():
+            placed[asked.rsplit("/", 1)[-1]] = homes[asked].rsplit("/", 1)[-1]
+            for i in items:
+                i["rel"] = "%s/%s" % (homes[asked], i["asked"].rsplit("/", 1)[-1])
+        tries = _place_jobs([i for items in left.values() for i in items], folder, known)
+        clash = {job["rel"].rpartition("/")[0] for job, said in SF.run(tries) if said.get("outcome") == "version"}
+        scans = [{"do": "scan", "root": folder, "rel": homes[asked]} for asked in left]
+        for asked, (_job, said) in zip(list(left), SF.run(scans)):
+            own = {i["rel"].rsplit("/", 1)[-1].casefold() for i in left[asked]}
+            if any(_POST_FILE.fullmatch(f) and f.casefold() not in own for f in said.get("files") or []):
+                clash.add(homes[asked])                     # a picture or a comment left from another version of it
+        left = {asked: items for asked, items in left.items() if homes[asked] in clash}
+    if plan.posts:
+        run, posts = plan.posts
+        posts = [dict(e, folder=placed.get(e["folder"], e["folder"])) for e in posts]
+        guides = {"README.txt": X._readme(brand, run, posts).encode("utf-8"),
+                  "schedule.csv": X._schedule_csv(brand, posts).encode("utf-8-sig")}
+        for i in plan.items:
+            if i["step"] == STEPS["posts"] and len(i["names"]) == 1:
+                data = guides[i["names"][0]]
+                i.update(data=data, size=len(data), sha256=hashlib.sha256(data).hexdigest())
+
+
+def _outcome(item, said):
+    """A copy that went into another folder than the one asked for is a new version, whatever its own name."""
+    out = said.get("outcome", "failed")
+    return "version" if out == "copied" and item.get("asked", item["rel"]) != item["rel"] else out
+
+
 def _open_folder(brand, plan, folder):
     """Stop unless the folder is there and its `into` folder is free or this brand's."""
     if SF.ask({"do": "look", "path": folder}).get("ok") is not True:
         raise DeliverError("The shared folder is not there right now (%s), so nothing was copied and nothing can be said "
                            "about what is in it. Open the app that keeps it in step, or choose the folder again with setup."
                            % folder)
-    said = SF.ask({"do": "read", "path": os.path.join(folder, plan.into, LIST_FILE)})
+    said = SF.ask({"do": "read", "root": folder, "rel": "%s/%s" % (plan.into, LIST_FILE)})
     if said.get("error"):
         raise DeliverError("The list in '%s' could not be read (%s), so nobody can say whose folder it is. Nothing was "
                            "copied." % (plan.into, said["error"]))
@@ -629,8 +703,10 @@ def _open_folder(brand, plan, folder):
 def preview(brand, plan, folder):
     """What sending would do, item by item. Fills in each item's outcome. Writes nothing."""
     _open_folder(brand, plan, folder)
-    for i, (_job, said) in zip(plan.items, SF.run(_place_jobs(plan, folder, _delivered(_receipts(brand), folder)))):
-        i["outcome"], i["to"] = said.get("outcome", "failed"), said.get("rel", i["rel"])
+    known = _delivered(_receipts(brand), folder)
+    _settle_posts(brand, plan, folder, known)
+    for i, (_job, said) in zip(plan.items, SF.run(_place_jobs(plan.items, folder, known))):
+        i["outcome"], i["to"] = _outcome(i, said), said.get("rel", i["rel"])
         i["why"] = said.get("error", "")
     return plan
 
@@ -666,11 +742,13 @@ def send(brand, plan, folder, say=None):
     try:
         preview(brand, plan, folder)
         _room(folder, sum(i["size"] for i in plan.items if i["outcome"] != "already"))
-        receipts = _receipts(brand)
+        receipts, computers = _receipts(brand), _state(brand.id, brand.home)
         known = _delivered(receipts, folder)
+        if (computers.get(_computer()) or {}).get("earlier_name"):       # kept, for when that name changes too
+            _save(os.path.join(brand.state_dir, STATE_FILE), {"brand": brand.id, "computers": computers})
         record = {"schema": 1, "brand": brand.id, "computer": _computer(), "folder": folder, "into": plan.into,
                   "for_review": plan.review, "started_at": time.strftime("%Y-%m-%d %H:%M:%S"), "state": "started",
-                  "items": [dict({k: i[k] for k in ("rel", "from", "size", "sha256", "about")}, asked=i["rel"],
+                  "items": [dict({k: i[k] for k in ("rel", "from", "size", "sha256", "about")}, asked=i.get("asked", i["rel"]),
                                  outcome="planned") for i in plan.items],
                   "left_out": plan.left_out}
         stem = os.path.join(brand.state_dir, RECEIPTS, "%s %s" % (time.strftime("%Y-%m-%d %H%M%S"), plan.into))
@@ -680,9 +758,10 @@ def send(brand, plan, folder, say=None):
         _save(path, record)
         try:
             with tempfile.TemporaryDirectory(prefix="smf-deliver-") as scratch:
-                jobs = _place_jobs(plan, folder, known, scratch)
+                jobs = _place_jobs(plan.items, folder, known, scratch)
                 for i, (_job, said) in zip(record["items"], SF.run(jobs, beat=beat)):
-                    i["outcome"], i["rel"] = said.get("outcome", "failed"), said.get("rel", i["rel"])
+                    i["outcome"] = _outcome(i, said)
+                    i["rel"] = said.get("rel", i["rel"])
                     if said.get("error"):
                         i["why"] = said["error"]
                     say("  %-14s %s%s" % ({"copied": "copied", "version": "new version", "already": "already there"}.get(
@@ -721,13 +800,14 @@ def check(brand, folder):
     receipts = _receipts(brand)
     items = _delivered(receipts, folder)
     lists = {}
-    for r in receipts:
+    for n, r in enumerate(receipts):
         if r["computer"] != _computer() or r["folder"] != folder:
             out["notes"].append("Not checked: the delivery '%s' of %s went to another folder or from another computer."
                                 % (r["into"], r["started_at"][:10]))
             continue
         lost = [i for i in r["items"] if i["outcome"] not in HERE
-                and not any(k["asked"] == i["asked"] and k["sha256"] == i["sha256"] for k in items.values())]
+                and not any(k["asked"] == i["asked"] and (k["sent"] > n or k["sha256"] == i["sha256"])
+                            for k in items.values())]
         if lost:
             out["notes"].append("The delivery '%s' of %s did not finish: %s never copied. Send it again; it carries on."
                                 % (r["into"], r["started_at"], _n(len(lost), "file")))
@@ -750,7 +830,7 @@ def check(brand, folder):
             left.remove(job["rel"])
         there = {unicodedata.normalize("NFC", rel).casefold() for rel in expected}
         for into in sorted({r.split("/")[0] for r in expected}):
-            said = SF.ask({"do": "scan", "path": os.path.join(folder, into)})
+            said = SF.ask({"do": "scan", "root": folder, "rel": into})
             if said.get("error") or said["unreadable"]:
                 out["notes"].append("Part of '%s' could not be looked through, so extra files there may be missed." % into)
             for f in said.get("files", []):
@@ -762,6 +842,11 @@ def check(brand, folder):
         out["unread"] += left
         out["notes"].append("The folder stopped answering part way, so this is not the whole picture. "
                             + STUCK % (_app(folder) or "the app that keeps it in step"))
+    gone = [rel for rel in out["missing"] if rel.split("/")[1] == REVIEW]
+    if gone:
+        out["missing"] = [rel for rel in out["missing"] if rel not in gone]
+        out["notes"].append("%s that went there for review: not there any more. That is fine if somebody took them away "
+                            "after looking." % _n(len(gone), "file"))
     return out
 
 

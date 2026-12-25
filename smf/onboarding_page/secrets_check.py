@@ -35,6 +35,12 @@ WHOLE_WEB_ADDRESS = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
 LONG_RUN = re.compile(r"[A-Za-z0-9_\-+/=.]{24,}")
 WEB_ADDRESS = re.compile(r"^(?:https?://|www\.)|\.(?:com|org|net|io|co|uk|us|shop|store|app)(?:/|$)", re.IGNORECASE)
 
+# "linktr.ee/bluedoorbakery2024", "blumen-mueller24.de/termin": a name, an ending made of letters, then a path or nothing.
+SITE_NAME = re.compile(r"^[A-Za-z0-9]?[a-z0-9-]*(?:\.[a-z0-9-]+)*\.[a-z]{2,24}(?:/|$)")
+# "the.blue.door.bakery.2024", "Mon-Fri/7am-3pm/Sat-8am-1pm": the pieces ordinary words and times are made of.
+WORD = re.compile(r"[A-Z]?[a-z]{1,15}$")
+TIME_OR_YEAR = re.compile(r"\d{1,4}(?:am|pm|st|nd|rd|th|h)?$")
+
 MESSAGE = "That looked like a password or key. I've deleted it. Keys go in your keys file, never here."
 
 
@@ -45,8 +51,15 @@ def _entropy(s):
     return -sum(n / len(s) * math.log2(n / len(s)) for n in counts.values())
 
 
+def _ordinary_words(run):
+    """Three or more words, times or years, joined by dots or dashes. A key mixes letters and digits inside its pieces."""
+    pieces = [p for p in re.split(r"[._\-/+=]+", run) if p]
+    return len(pieces) >= 3 and all(TIME_OR_YEAR.match(p) or (WORD.match(p) and (len(p) < 4 or re.search("[aeiouy]", p.lower())))
+                                    for p in pieces)
+
+
 def _random_looking(run):
-    if WEB_ADDRESS.search(run):
+    if WEB_ADDRESS.search(run) or SITE_NAME.match(run) or _ordinary_words(run):
         return False                                   # a long web address is not a key
     # Real keys carry digits; a long CamelCase word ("CustomerRelationshipManagement") does not.
     return bool(re.search(r"[0-9]", run)) and bool(re.search(r"[A-Za-z]", run)) and _entropy(run) >= 3.5

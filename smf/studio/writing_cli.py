@@ -136,8 +136,9 @@ def cli_plan(args):
             if s["cta_note"]:
                 print("Note: " + s["cta_note"])
                 break
-        for w in result["warnings"] + result["problems"]:
-            print("Note: " + w)
+        for w in result["warnings"] + result["problems"] + [_stale_line()]:
+            if w:
+                print("Note: " + w)
         if a.run:
             print("\nSaved into the run '%s'. Next: build a contract for each topic and platform." % a.run)
         else:
@@ -164,7 +165,8 @@ def cli_topics(args):
         parsers[name].add_argument("--run", required=True)
     parsers["add"].add_argument("--title", required=True)
     parsers["add"].add_argument("--source-ref", default="", help="where in the brand's own material this comes from")
-    parsers["add"].add_argument("--lane", default="evergreen", choices=topics_mod.LANES)
+    parsers["add"].add_argument("--lane", choices=topics_mod.LANES, help="default: evergreen")
+    parsers["add"].add_argument("--replaces", metavar="ID", help="the topic in this run that was sent back and that this reworks")
     parsers["add"].add_argument("--pillar", default="")
     parsers["add"].add_argument("--proof", nargs="*", default=[])
     parsers["add"].add_argument("--note", default="")
@@ -192,11 +194,19 @@ def cli_topics(args):
                 print("The run '%s' has no topics yet. Propose some from the planning inputs first." % a.run)
                 return 0
             for t in rows:
-                print("%-9s %-10s %s  <- %s" % (t.get("status"), t.get("lane"), t.get("title"),
-                                                t.get("source_ref") or "NO SOURCE"))
+                print("%-9s %-10s %s  <- %s  (id: %s)" % (t.get("status"), t.get("lane"), t.get("title"),
+                                                          t.get("source_ref") or "NO SOURCE", t.get("topic_id")))
+            return 0
+        if a.action == "add" and a.replaces:
+            topic, warnings = topics_mod.rework_topic(brand, a.run, a.replaces, {
+                "title": a.title.strip(), "source_ref": a.source_ref.strip(), "lane": a.lane, "pillar": a.pillar,
+                "proof_ids": a.proof, "note": a.note, "inspired_by": a.inspired_by})
+            print("Reworked: '%s' takes the place of %s in the run '%s' (proposed)." % (topic["title"], a.replaces, a.run))
+            for w in warnings:
+                print("Note: " + w)
             return 0
         if a.action == "add":
-            topic = topics_mod.new_topic(a.title, source_ref=a.source_ref, lane=a.lane, pillar=a.pillar,
+            topic = topics_mod.new_topic(a.title, source_ref=a.source_ref, lane=a.lane or "evergreen", pillar=a.pillar,
                                          proof_ids=a.proof, note=a.note, inspired_by=a.inspired_by)
             added, warnings = topics_mod.add_topics(brand, a.run, [topic])
             print("Added '%s' to the run '%s' as %s (proposed)." % (a.title, a.run, added[0]))
@@ -338,7 +348,7 @@ def cli_facts(args):
                                                                    "this fact (it has no number in it)"))
             return 0
         facts, notes = grounding.load_facts(brand)
-        if not facts:
+        if not facts and not notes:
             print("No verified facts yet. That is fine: posts simply will not state numbers until there are some.")
         for f in facts:
             print("%s  %s  (source: %s)" % (f["id"], f["claim"], f["source"]))
@@ -416,6 +426,8 @@ def cli_journal(args):
                     print("    Your AI asked: " + e["asked"])
                 for line in e["text"].splitlines():
                     print("    " + line)
+                for line in e["private_lines"]:
+                    print("    PRIVATE, kept out of planning and posts: " + line)
             return 0
         entry = journal_mod.set_private(brand, a.id, private=(a.action == "private"))
         print("%s is now %s." % (entry["id"], "private: it stays out of planning and posts" if entry["private"]

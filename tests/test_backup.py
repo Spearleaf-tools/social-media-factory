@@ -120,6 +120,82 @@ class Home(unittest.TestCase):
         with open(os.path.join(self.folder, "Brand", "notes.md"), encoding="utf-8") as f:
             self.assertEqual("mine\n", f.read(), "this computer's words are still here")
 
+    def test_every_kind_of_video_the_factory_takes_stays_behind(self):
+        from smf.video import montage
+        kinds = [e[1:] for e in montage.VIDEO_EXT] + ["Mts", "WMV", "Ogg"]
+        for ext in kinds:
+            self.write("Inputs/Footage/clip." + ext)
+        self.run_quiet(BK.give_home, "corner-bakery", self.home, True, PRIVATE)
+        self.assertEqual([p for p in self.held() if "/clip." in p], [])
+        self.write(".gitignore", "# Made by the Social Media Factory. This is one brand's private home.\n*.mp4\n")    # an older list
+        self.write("Inputs/Footage/more.m2ts")
+        self.run_quiet(BK.save, "corner-bakery", True, PRIVATE)
+        self.assertEqual([p for p in self.held() if "Footage" in p and not p.endswith((".md", ".json"))], [])
+
+    def test_keynote_goes_and_a_file_of_keys_does_not(self):
+        old = BK.IGNORE.replace("*.pem\n", "*.pem\n*.key\n") + "my-own-line\n"
+        self.write(".gitignore", old)
+        self.write("Inputs/Material/My workshop.key", "PK\x03\x04 slides")
+        self.write("Inputs/Material/Folder.key/Index.zip", "slides")
+        self.write("Inputs/server.key", "-----BEGIN something")
+        out = self.run_quiet(BK.give_home, "corner-bakery", self.home, True, PRIVATE)
+        held = self.held()
+        for name in ("Inputs/Material/My workshop.key", "Inputs/Material/Folder.key/Index.zip"):
+            self.assertIn(name, held)
+        self.assertNotIn("Inputs/server.key", held)
+        self.assertIn("Inputs/server.key", out)
+        with open(os.path.join(self.folder, ".gitignore"), encoding="utf-8") as f:
+            now = f.read()
+        self.assertIn("my-own-line", now)
+        self.assertNotIn("*.key", now)
+        self.assertIn("nothing waiting", self.run_quiet(BK.show))
+        self.write("Inputs/Material/Second.key", "PK made-up-key-1234567890")             # a known key inside is still refused
+        with mock.patch.dict(os.environ, {"APIFY_API_TOKEN": "made-up-key-1234567890"}), self.assertRaisesRegex(BK.BackupError, "Second.key"):
+            self.run_quiet(BK.save, "corner-bakery", True, PRIVATE)
+
+    def test_looking_changes_nothing_and_a_locked_list_stops_only_the_save(self):
+        self.run_quiet(BK.give_home, "corner-bakery", self.home, True, PRIVATE)
+        old = BK.IGNORE.replace("*.pem\n", "*.pem\n*.key\n")
+        self.write(".gitignore", old)
+        self.write("Inputs/Material/My workshop.key", "PK slides")
+        read = lambda: open(os.path.join(self.folder, ".gitignore"), encoding="utf-8").read()
+        with mock.patch.object(brands, "write_text_atomic", side_effect=PermissionError(13, "file locked")):
+            self.assertIn("2 change(s) not saved yet", self.run_quiet(BK.show))     # the list itself, and the Keynote file it hides
+            self.assertIn("Nothing was sent", self.run_quiet(BK.save, "corner-bakery", False, PRIVATE))
+            with self.assertRaisesRegex(BK.BackupError, "nothing was sent. file locked"):
+                self.run_quiet(BK.save, "corner-bakery", True, PRIVATE)
+        self.assertEqual(read(), old)
+        self.run_quiet(BK.save, "corner-bakery", True, PRIVATE)
+        self.assertIn("Inputs/Material/My workshop.key", self.held())
+        self.assertIn("nothing waiting", self.run_quiet(BK.show))
+
+    def test_two_computers_that_both_added_proof_are_told_what_to_do_and_lose_nothing(self):
+        from smf.studio import proof
+        titles = lambda: [r["title"] for r in proof.items(brands.load("corner-bakery"))]
+        proof.add(brands.load("corner-bakery"), "fact", "Shared", source="till")
+        self.run_quiet(BK.give_home, "corner-bakery", self.home, True, PRIVATE)
+        other = os.path.join(self.tmp, "Other")
+        os.makedirs(other)
+        with mock.patch.object(brands, "CLIENT_DIR", other):
+            self.run_quiet(BK.bring, "corner-bakery", self.home, True, PRIVATE)
+            proof.add(brands.load("corner-bakery"), "fact", "Theirs", source="till")
+            self.run_quiet(BK.save, "corner-bakery", True, PRIVATE)
+        proof.add(brands.load("corner-bakery"), "fact", "Mine", source="till")
+        with self.assertRaisesRegex(BK.BackupError, "Two computers, one list"):
+            self.run_quiet(BK.save, "corner-bakery", True, PRIVATE)
+        self.assertEqual(titles(), ["Shared", "Mine"])
+        with open(os.path.join(keys.ROOT, ".claude", "skills", "save-brand", "SKILL.md"), encoding="utf-8") as f:
+            self.assertIn("## Two computers, one list", f.read())
+        here = lambda *a: subprocess.run(["git", "-c", "user.name=x", "-c", "user.email=x@localhost"] + list(a), cwd=self.folder, capture_output=True)
+        shutil.copyfile(os.path.join(self.folder, "Studio", "registry.db"), os.path.join(self.folder, "Studio", "registry-this-computer.db"))
+        for step in (["merge", "origin/main"], ["checkout", "--theirs", "Studio/registry.db"], ["add", "Studio"], ["commit", "--no-edit"]):
+            here(*step)
+        self.assertEqual(titles(), ["Shared", "Theirs"])
+        proof.add(brands.load("corner-bakery"), "fact", "Mine", source="till")
+        self.run_quiet(BK.save, "corner-bakery", True, PRIVATE)
+        self.assertIn("Studio/registry-this-computer.db", self.held())
+        self.assertEqual(titles(), ["Shared", "Theirs", "Mine"])
+
     def test_a_brand_the_factory_repo_keeps_is_refused(self):
         with mock.patch.object(BK, "_kept_by_the_factory", return_value=True):
             with self.assertRaisesRegex(BK.BackupError, "shared with everybody"):

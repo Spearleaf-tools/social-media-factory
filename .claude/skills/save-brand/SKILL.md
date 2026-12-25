@@ -36,7 +36,8 @@ Before anything is made, tell them:
 - **What the home will hold:** everything in the brand's folder except what's listed next. That is their settings,
   their own words, the material files they gave during onboarding (also any they marked "don't use"), their photos and
   proof, the brand summary, and finished posts and pictures.
-- **What never goes:** video, sound, any file over 50 MB, the thinking journal and the keys file.
+- **What never goes:** video, sound, any file over 50 MB, the thinking journal, the keys file, and any other file whose
+  name says it holds a key. Keynote presentations do go, although their names end in `.key` too.
 
 Making the empty home (step 1) is the first step that touches the internet, so get their yes before it. The preview
 in step 2 only names the address: say what would be saved in your own words, from the list above.
@@ -53,6 +54,22 @@ thinking journal are never in the home. Those belong in their own cloud storage.
 
 If it says another computer changed the same lines, nothing was lost. Compare the two versions with the person, ask
 which words are right, and only then join them.
+
+## Two computers, one list
+
+The proof library and the record of written posts are one file, `Studio/registry.db`. When two computers both added to it,
+the save stops and says so. Nothing is lost. Tell them that, and join the two like this, inside `Client/<brand>`:
+
+1. Copy `Studio/registry.db` to `Studio/registry-this-computer.db`. That copy stays, and is saved with the rest.
+2. `git merge origin/main` stops on that one file. If it names others too, settle those with the person first.
+3. `git checkout --theirs Studio/registry.db`, then `git add Studio`, then `git commit --no-edit`. The brand now has the
+   other computer's list.
+4. Read the `proof` and `posts_written` tables in the copy (SQLite). Show the person each proof item the brand's list
+   doesn't have, and add it with `factory.py proof add`, word for word. It gets a new number, so change the old number
+   wherever a post or script made on this computer names it.
+5. Save again as above.
+
+From then on, have them save on one computer before they work on the other.
 
 ## The private library
 

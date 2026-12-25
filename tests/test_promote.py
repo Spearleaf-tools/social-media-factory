@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import os
+import shutil
 import sys
 import unittest
 from collections import Counter
@@ -26,6 +27,7 @@ from smf.posting import accounts as A                                     # noqa
 from smf.posting import posting_cli                                       # noqa: E402
 from smf.posting import promote as PR                                     # noqa: E402
 from smf.posting import results as R                                      # noqa: E402
+from smf.posting import send as SEND                                      # noqa: E402
 from smf.posting import shorts as SH                                      # noqa: E402
 from smf.posting import state as S                                        # noqa: E402
 from smf.studio import posts as P                                         # noqa: E402
@@ -103,6 +105,19 @@ class TestOffMeansOff(LoopCase):
         self.assertIs(answer["enabled"], False)
         self.assertEqual(self.service.requests, [])
 
+    def test_a_saved_wave_waits_while_testing_is_off_whichever_command_sends_it(self):
+        self.drop_clip()
+        plan = PR.plan_test_wave(self.bakery, save=True, today=TODAY)
+        approve_batch(self.bakery, plan["batch"])
+        off = brands.update("maple-and-main", {"video": {"test_and_promote": False}})
+        for confirm in (False, True):
+            with self.assertRaises(SEND.SendError) as cm:
+                SEND.schedule_batch(off, plan["batch"], self.provider(confirm), confirm=confirm)
+            self.assertIn("switched off", str(cm.exception))
+        self.assertEqual(self.service.accepted, [])
+        on = brands.update("maple-and-main", {"video": {"test_and_promote": True}})
+        self.assertEqual(SEND.schedule_batch(on, plan["batch"], self.provider(True), confirm=True)["counts"], {"sent": 3})
+
     def test_only_the_exact_setting_turns_it_on(self):
         import copy
         for almost in ("true", 1, "yes", None, [True]):                  # a hand-edited file could say any of these
@@ -147,6 +162,44 @@ class TestTheTestWave(LoopCase):
         self.drop_clip("walnut loaf", {v: "Walnut. " + w for v, w in VERSIONS.items()})
         third = PR.plan_test_wave(self.bakery, save=True, today=TODAY)
         self.assertEqual([w["day"] for w in third["waves"]], ["2030-01-04"])    # after the days already taken
+
+    def test_versions_never_share_a_minute_even_with_one_late_posting_time(self):
+        late = brands.update("maple-and-main", {"accounts": {"posting_windows": ["22:00"]}})
+        for n in range(2, PR.MAX_VERSIONS + 1):
+            times = [local for local, _iso in PR._wave_times(late, "2030-01-02", n, 1)]
+            self.assertEqual(len(set(times)), n, times)
+            self.assertEqual({t[:10] for t in times}, {"2030-01-02"})
+
+    def test_versions_keep_apart_on_the_night_the_clocks_change_and_from_what_is_planned(self):
+        night = brands.update("maple-and-main", {"accounts": {"posting_windows": ["02:30", "03:30"], "timezone": "America/New_York"}})
+        times = PR._wave_times(night, "2030-03-10", 2, 0)
+        self.assertEqual(len({iso for _local, iso in times}), 2, times)
+        plain = brands.update("maple-and-main", {"accounts": {"posting_windows": ["10:00"], "timezone": "America/New_York"}})
+        drop_video(plain.path("Inputs", "Edited"), "class day.mp4", "Saturday class, flour everywhere.")
+        short = next(p for p in SH.plan_shorts(plain, save=True, today=TODAY)["posts"] if p.platform == "tiktok")
+        self.drop_clip()
+        wave = PR.plan_test_wave(plain, save=True, today=TODAY)
+        times = {p.scheduled_time_iso for p in wave["posts"]}
+        self.assertEqual((len(times), short.scheduled_time_iso in times), (3, False))
+        drop_video(plain.path("Inputs", "Edited"), "scoring.mp4", "Making a clean cut.")      # and the other way round
+        later = SH.plan_shorts(plain, today=TODAY, per_day={"tiktok": 2})["posts"]
+        self.assertFalse(times & {p.scheduled_time_iso for p in later if p.platform == "tiktok"})
+
+    @unittest.skipIf(os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() == 0, "needs a file this account cannot read")
+    def test_one_copy_that_cannot_be_read_is_named_and_the_other_clips_go_on(self):
+        self.drop_clip("rye loaf")
+        self.drop_clip("wheat", {v: "Wheat. " + w for v, w in VERSIONS.items()})
+        here = Path(self.bakery.path("Inputs", "Edited"))
+        outside = Path(self.tmp.name, "Cloud")
+        shutil.copytree(here, outside)
+        cloud = brands.update("maple-and-main", {"video": {"inbox_folder": str(outside)}})
+        locked = here / "rye loaf__warm.mp4"
+        locked.chmod(0)
+        self.addCleanup(lambda: locked.exists() and locked.chmod(0o600))
+        for save in (False, True):
+            plan = PR.plan_test_wave(cloud, save=save, today=TODAY)
+            self.assertEqual([w["clip"] for w in plan["waves"]], ["wheat"])
+            self.assertEqual([(n["clip"], "could not be read" in n["why"]) for n in plan["needs_a_look"]], [("rye loaf", True)])
 
     def test_a_clip_that_is_not_ready_takes_no_day(self):
         self.drop_clip("a same words", {"one": "The very same words.", "two": "The very same words."})

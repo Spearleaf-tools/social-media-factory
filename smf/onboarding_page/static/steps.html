@@ -78,8 +78,11 @@ button.menu { display:none; }
 #closing:empty { display:none; }
 #closing { align-self:stretch; display:flex; flex-direction:column; gap:12px; border:2px solid var(--ink); border-radius:var(--r); padding:18px 20px; }
 #closing .small { font-size:15px; color:var(--ink); }
+.sampled { margin:0; display:flex; flex-direction:column; gap:8px; }
+.sampled img { max-width:min(320px, 100%); border:1px solid var(--line); border-radius:var(--r); }
 #closing a.main { display:inline-flex; align-items:center; min-height:44px; padding:6px 16px; border-radius:999px; background:var(--ink); color:var(--paper); font-size:14px; text-decoration:none; }
 #closing a.main:hover { background:var(--ink2); }
+#closing a.button { display:inline-flex; align-items:center; min-height:44px; padding:6px 16px; border:1.5px solid var(--ink); border-radius:999px; color:var(--ink); font-size:14px; text-decoration:none; }
 #closing a { font-weight:700; text-underline-offset:3px; }
 
 /* one question */
@@ -325,7 +328,7 @@ footer.foot .bar { padding-top:14px; padding-bottom:20px; }
     V.bringBack(f);
     $("back").onclick = function () { back(f); };
     if ($("park")) { $("park").onclick = function () { V.parkStrategy(true).then(function () { show(V.stepIn(listFor(f), f, 1) || "finish"); }); }; }
-    var h = document.querySelector("h2.ask"); if (h) { h.focus(); }
+    var h = document.querySelector("h2.ask"); if (h) { window.scrollTo(0, 0); h.focus(); }   // the bar at the top would hide it: a page scrolled down thinks it is in view
     refresh();
   }
   function next(f) {
@@ -372,7 +375,8 @@ footer.foot .bar { padding-top:14px; padding-bottom:20px; }
     document.querySelectorAll("[data-to]").forEach(function (b) {
       b.onclick = function () { showFrom(b.hasAttribute("data-better") ? "better" : "route", V.fieldById(b.getAttribute("data-to"))); };
     });
-    $("finish-page").focus();
+    window.scrollTo(0, 0);
+    $("finish-page").focus({ preventScroll: true });
     refresh();
   }
 

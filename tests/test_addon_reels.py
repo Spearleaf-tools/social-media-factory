@@ -647,6 +647,60 @@ class TestOneAtATimeAndOnlyOurOwn(ReelsCase):
         self.stopped("another project open", "remove", "--name", "rye", "--confirm")
         self.assertEqual(self.edits.projects["theirs"]["clips"], [{"id": "c", "a": 0.0, "b": 9.0}])
 
+    def test_a_name_used_again_never_replaces_the_finished_video_of_the_earlier_one(self):
+        self.finished_without_video_tools()
+        self.started()
+        self.ok("cut", "--keep", "4-14")
+        self.ok("finish", "--title", "Why our rye takes so long")
+        first = self.tmp / "Client" / "maple-and-main" / "Output" / "reels" / "rye.mp4"
+        self.ok("finish", "--title", "Why our rye takes so long")
+        self.assertEqual([p.name for p in first.parent.glob("*.mp4")], ["rye.mp4"], "finished again, it is still one file")
+        # a record from an earlier version has no note of its file
+        rec = json.loads(Path(F.record_path(self.brand, "rye")).read_text(encoding="utf-8"))
+        del rec["file"]
+        Path(F.record_path(self.brand, "rye")).write_text(json.dumps(dict(rec, started="2026-01-01 08:00:00")), encoding="utf-8")
+        self.ok("finish", "--title", "Why our rye takes so long")
+        self.assertEqual([p.name for p in first.parent.glob("*.mp4")], ["rye.mp4"])
+
+        first.write_bytes(b"Monday's finished Reel")
+        os.utime(first, (1, 1))
+        self.ok("remove", "--name", "rye", "--confirm")
+        self.started()
+        self.ok("cut", "--keep", "4-10")
+        self.assertIn("rye-2.mp4", self.ok("finish", "--title", "Why our rye takes so long"))
+        self.assertEqual(first.read_bytes(), b"Monday's finished Reel")
+
+    def test_two_reels_in_progress_never_get_one_file(self):
+        folder = self.tmp / "Client" / "maple-and-main" / "Output" / "reels"
+        for noted in (True, False):                             # as this version starts them, and an earlier one
+            with self.subTest(noted=noted):
+                shutil.rmtree(folder, ignore_errors=True)
+                folder.mkdir(parents=True)
+                (folder / "rye.mp4").write_bytes(b"an earlier Reel")
+                os.utime(folder / "rye.mp4", (1, 1))
+                reels = [dict({"brand": self.brand.id, "name": n, "started": "2020-01-01 00:00:00", "finished": False},
+                              **({"file": ""} if noted else {})) for n in ("rye", "rye-2")]
+                for rec in reels:
+                    F.save(self.brand, rec)
+                for rec in reels:
+                    out = Path(F._own_file(self.brand, rec))
+                    self.assertFalse(out.exists())
+                    out.write_bytes(rec["name"].encode())
+                    rec["file"] = out.name
+                    F.save(self.brand, rec)
+                self.assertEqual({p.name: p.read_bytes() for p in folder.iterdir()},
+                                 {"rye.mp4": b"an earlier Reel", "rye-3.mp4": b"rye", "rye-2.mp4": b"rye-2"})
+
+    def test_a_file_of_a_reel_that_was_taken_away_is_not_taken_for_ones_own(self):
+        self.finished_without_video_tools()
+        self.started()
+        rec = F.load(self.brand, "rye")
+        out = Path(F._own_file(self.brand, rec))
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"made by another Reel since this one began")
+        os.utime(out, (4e9, 4e9))
+        self.assertEqual(Path(F._own_file(self.brand, rec)).name, "rye-2.mp4")
+
     def test_remove_asks_first_and_leaves_a_renamed_project(self):
         self.ok("new", "--video", str(self.video), "--name", "rye")
         self.assertIn("Nothing has been deleted", self.ok("remove", "--name", "rye"))

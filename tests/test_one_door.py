@@ -33,10 +33,10 @@ from smf import cli                                                       # noqa
 from smf.board_all import door                                            # noqa: E402
 from smf.onboarding_page import session as S, summary, voice, whats_next  # noqa: E402
 from tests.posting_fakes import SendCase                                  # noqa: E402
-from tests.test_onboarding import FAKE_AUDIO, FakeElevenLabs              # noqa: E402
+from tests.test_onboarding import FAKE_AUDIO, FakeElevenLabs, kept_by              # noqa: E402
 
 needs_flask = unittest.skipUnless(importlib.util.find_spec("flask"), "Flask is installed by `python factory.py setup`")
-DRAFT = {"answers": {"name": {"value": "Corner Oven", "source": "draft"}}}
+DRAFT = {"answers": {"name": {"value": "Maple & Main Bakery", "source": "draft"}}}
 
 
 def said(*args):
@@ -144,7 +144,7 @@ class TestOnboardingInsideMissionControl(DoorCase):
         self.assertNotIn(":%d/" % session["port"], words)
 
         self.assertEqual(self.ask("POST", self.inside("api/answer"), {"key": "name", "answer": {
-            "value": "Corner Oven", "status": "confirmed", "source": "typed", "tapped": True}},
+            "value": "Maple & Main Bakery", "status": "confirmed", "source": "typed", "tapped": True}},
             Origin="http://127.0.0.1:%d" % self.port)[0], 200)
         self.assertEqual(S.load_intake(session)["answers"]["name"]["status"], "confirmed")
         self.assertEqual(S.wait(limit=0, sleep=lambda s: None)[0], "still answering")
@@ -154,7 +154,7 @@ class TestOnboardingInsideMissionControl(DoorCase):
         self.assertEqual(S.wait(limit=0, sleep=lambda s: None)[0], "still looking")
         result = lambda: json.loads(self.ask("GET", self.inside("api/session"))[1])["result"]
         self.assertEqual(result()["look_over"], "")                            # set-up left no post behind, so none is offered
-        self.assertIn("maple-and-main, plan my next 30 days", result()["say"]["month"])
+        self.assertIn("Maple & Main Bakery, plan my next 30 days", result()["say"]["month"])
         self.batch(self.bakery, [self.post(self.bakery, approved=False, status="lint_pass")])
         self.assertEqual(result()["look_over"], "Look over your first post")
         self.assertEqual(self.ask("GET", "/b/maple-and-main/")[0], 200)        # and that is where the button goes
@@ -178,7 +178,10 @@ class TestOnboardingInsideMissionControl(DoorCase):
         self.assertEqual(self.ask("GET", self.inside(), Host="evil.example")[0], 403)
         self.assertEqual(self.ask("POST", self.inside("api/finish"), "via=page",
                                   Content_Type="application/x-www-form-urlencoded")[0], 415)
-        for path in ("/setup/", "/setup/wrong-code/", "/setup/wrong-code/api/session", "/setup/wrong-code/api/open"):
+        self.assertIn("<html", self.ask("GET", "/setup/")[1])                     # the bare address is a page too, not code
+        status, body, _heads = self.ask("GET", "/setup/wrong-code/")            # an old tab: it is told where the setups are, and no more
+        self.assertEqual((status, "is not open" in body, session["code"] in body), (404, True, False))
+        for path in ("/setup/wrong-code/api/session", "/setup/wrong-code/api/open"):
             status, body, _heads = self.ask("GET", path)
             self.assertEqual((status, json.loads(body)["error"]), (404, "There is nothing at that address."), path)
         self.assertEqual(S.load_intake(session)["state"], "in_progress")
@@ -416,6 +419,7 @@ class TestTheSummaryInsideTheApp(DoorCase):
         _session, runner, _out = self.onboard()
         self.finish()
         self.assertEqual(self.ask("GET", self.inside("summary"))[0], 409)          # not before the brand is built
+        kept_by("maple-and-main")
         S.set_result({"version": 1, "ok": True, "message": "Ready.", "brand": "maple-and-main", "summary": "x"})
         status, _body, heads = self.ask("GET", self.inside("summary"))
         self.assertEqual((status, heads["Location"]), (302, "/summary/maple-and-main/"))
@@ -501,9 +505,9 @@ class TestReviewAndBoardInsideTheApp(DoorCase):
             code, words = said(*args)
         return code, words, [c[0][0] for c in browser.call_args_list]
 
-    def test_review_opens_only_the_batch_it_was_asked_for_in_the_mission_control_already_open(self):
+    def test_review_opens_what_was_asked_for_or_all_that_waits_in_the_mission_control_already_open(self):
         base = "/b/maple-and-main/batch/"
-        for args, at, ids in (((), "week%202%20%C3%A9.json/", ["p1"]), (("week 1.json",), "week%201.json/", ["p0"]),
+        for args, at, ids in (((), "week%201.json%7Cweek%202%20%C3%A9.json/", ["p0", "p1"]), (("week 1.json",), "week%201.json/", ["p0"]),
                               (("week 1.json", "week 2 é.json"), "week%201.json%7Cweek%202%20%C3%A9.json/", ["p0", "p1"])):
             code, words, where = self.opened("review", "--brand", "maple-and-main", *args)
             self.assertEqual((code, where), (0, ["http://127.0.0.1:%d%s%s" % (self.port, base, at)]))
@@ -644,10 +648,11 @@ class TestOnlyOurOwnFilesCanRun(DoorCase):
             for rest, status, kw in (("api/listen?q=what_you_do", 403, heard), ("api/consent", 200, {"json": {"recording": True}}),
                                      ("api/listen?q=what_you_do", 200, heard),
                                      ("api/answer", 400, {"json": {"key": self.WORDS, "answer": self.WORDS}}),
-                                     ("api/answer", 200, {"json": {"key": "name", "answer": name}}),
+                                     ("api/answer", 200, {"json": {"key": "what_you_do", "answer": name}}),
                                      ("api/typing", 200, {"json": {"field": "name", "rev": 1, "snap": {"inputs": {"f-name-value": self.WORDS}}}}),
                                      ("api/finish", 200, {"json": {"via": "page"}}), (self.WORDS, 404, {"json": {}})):
                 self.assertFalse(self.look("POST", setup + quote(rest, safe="/?="), status, **kw), rest)
+        kept_by("maple-and-main")
         S.set_result({"version": 1, "ok": True, "brand": "maple-and-main", "message": self.WORDS,
                       "demo_image": self.bakery.path("Output", "visuals", "words.png")})
 

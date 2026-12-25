@@ -73,7 +73,7 @@ Work on **one video at a time**: finish it before starting the next. The app can
 `factory.py reels status --brand <id>` shows every video in progress. With several, add `--name <name>` to
 each step. To choose takes again from the beginning: `factory.py reels remove --brand <id> --name <name>`
 shows what would go; with `--confirm`, on their yes, it deletes only the project and the copy this tool made.
-Then start at step 1.
+Then start at step 1. A finished video from before stays, and the new one is saved beside it as `<name>-2`.
 
 ## Choosing takes
 

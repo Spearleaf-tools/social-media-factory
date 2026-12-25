@@ -33,9 +33,25 @@ on each network. Running it twice never duplicates anything. Tell them where the
 way they would find it, and offer to open it. Then say: "Once they're up, tell me which ones and
 send me their links, and I'll keep track of how they do" (see check-results, `by-hand.md`).
 
+### A finished video, posted by hand
+
+For a finished clip or any other video, when they have no scheduling service. Costs nothing.
+
+1. For each video, and each network they want it on (one the brand posts on), add it as a post. `--draft` is the text
+   file with its words; a clip that was delivered has one beside it, in the brand's video inbox:
+   `factory.py posts add --brand <id> --batch <batch> --identity <identity> --platform instagram --draft "<words file>" --media "<video file>" --media-type reel`
+   Use `--media-type reel` for Instagram and Facebook. Leave it out for the other networks. Fix what it says is wrong.
+2. `factory.py posts schedule --brand <id> --batch <batch> --start <YYYY-MM-DD>` gives each one a day.
+3. They look at them and say yes in **review**. An OK on the page of finished videos is not that yes: this one
+   covers the words too.
+4. `factory.py export --brand <id>` puts each approved one in the ready-to-post folder, the video and its words together.
+
 ## B. Scheduling
 
-**First time only: link the accounts.**
+**First time only: switch scheduling on, then link the accounts.** Every new brand starts with no scheduling
+service, and adding the Metricool key does not change that. Once they have agreed to the cost, save
+`{"accounts": {"provider": "metricool"}}` in a small file under `.factory/tmp/` and run
+`factory.py update-brand --brand <id> --answers <that file>`. It needs no key and sends nothing. Then link:
 `factory.py accounts --brand <id>` lists the brands in their Metricool account and which
 networks each has connected. Ask which one is **this** brand. Then ask which voice posts where,
 and save it: `factory.py accounts --brand <id> --provider-brand-id <id from the list> --map person=instagram,linkedin --map company=facebook --confirm`.
@@ -54,7 +70,9 @@ so, bring those posts in first, so nothing goes out twice: `older-posts.md` in t
    picture missing or not cleared for publishing; an account not linked or not connected; **it
    already went out, or is already booked, on that account**, with the day and the place. That last one
    is the person's decision, and so is every line marked LOOKS LIKE: ask about each one before
-   you go on (`older-posts.md`).
+   you go on (`older-posts.md`). Read out every line that says WILL NOT BE SENT too: the preview names
+   what they approved that scheduling cannot pass on. SAME TIME means another post is booked on that account at that
+   very minute: ask whether that is meant, or give one of them another time.
 2. Fix what they want fixed (an expired time means re-planning the days with
    `factory.py posts schedule`; a changed post means another look in **review**).
 3. When they say yes to what you described: the same command with `--confirm`. For a first run
@@ -70,6 +88,7 @@ not. Then preview and send again. This is what makes a double post impossible.
 
 Finished videos go in the brand's video inbox (by default the Edited folder inside the brand's
 Inputs; any folder can be set in the brand's settings, including one inside a synced drive).
+This part needs a scheduling service. Without one, use "A finished video, posted by hand" above.
 **List that folder as it is now, every time you plan.** Editors add and replace files, so never plan from
 an earlier list or from memory.
 A description sits next to each video as a text file with the same name; add the platform to the
@@ -81,7 +100,7 @@ video's transcript, in the brand's voice, with the same no-inventing rule, and s
 `factory.py shorts --brand <id>` previews a plan: one short per day per account, carrying on
 after whatever is already booked, never the same video on two accounts on the same day. Long
 horizontal videos are routed as YouTube videos, never as shorts. `--per-day tiktok=3` raises one
-platform. `--save` writes the plan as a batch, which goes through **review** like everything
+platform; when a day has more shorts than posting times, they go out at least an hour apart. `--save` writes the plan as a batch, which goes through **review** like everything
 else, then `factory.py shorts --brand <id> --send <batch>` previews the send and `--confirm`
 sends it.
 
@@ -102,7 +121,7 @@ a clip** to one TikTok account, staggered, waits a day for results, picks the wi
 it shows you (a minimum number of views, then views per hour, then saves and shares), and
 schedules the winner to the brand's other accounts. Each step previews first and needs its own
 yes: `factory.py promote --brand <id> --step test`, later `--step results`, `--step decide`,
-`--step winners`.
+`--step winners`. When the setting is switched off, batches it saved earlier are held, whichever command sends them.
 
 Say this plainly before they turn it on: **it posts the same clip several times on purpose.**
 That is the point, and it is not for everyone. Each version needs its own description so results
@@ -127,8 +146,10 @@ analytics can say which post a visit came from. It is there when they review the
   https:// is left alone.
 - **They do not want it:** set `accounts.tag_website_links` to `false` in the brand's settings. Posts already made
   keep their tags.
-- **A scheduled post does not send the separate link field.** It only goes into a ready-to-post folder. For
-  scheduling, put the link in the words or the first comment.
+- **A scheduled post does not send the separate link field, or the alt text of a picture.** They only go into a
+  ready-to-post folder. For scheduling, put the link in the words or the first comment, and add the alt text on the
+  network once the post is out.
+- **Stories are scheduled on Instagram only.** A story for another network is held: post it by hand.
 
 What the tags show: check-results, `website-visits.md`.
 
@@ -141,6 +162,7 @@ published it.
 
 - They ask where they are, what is going out this week, or whether anything is stuck: read `where-am-i.md`.
 - They posted before the Factory, or something is held because it already went out: read `older-posts.md`.
-- They want a scheduled post taken back or moved, or already deleted it in Metricool: read `change-a-post.md`.
+- They want a scheduled post taken back or moved, a post saved to put up by hand moved to another day, or already
+  deleted one in Metricool: read `change-a-post.md`.
 - They want the same first comment on every post, or on posts already scheduled: read `first-comment.md`.
 - TikTok is involved (a send, a preview, test-and-promote or its results): read `tiktok-findings.md`.

@@ -16,6 +16,7 @@ import sys
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -23,6 +24,7 @@ sys.path.insert(0, str(ROOT))
 from smf import brands, cli                                               # noqa: E402
 from smf.board_all import path as PA                                     # noqa: E402
 from smf.posting import channels as CH                                    # noqa: E402
+from smf.posting import finished as FIN                                   # noqa: E402
 from smf.posting import overview as O                                     # noqa: E402
 from smf.posting.ledger import Ledger                                     # noqa: E402
 from smf.posting.send import UNCLEAR_NOTE                                 # noqa: E402
@@ -227,6 +229,61 @@ class TestABrandMidWay(OverviewCase):
         self.assertEqual(written("cold", when=LAST_WEEK)["code"], "make-clips")  # and so does a recording
         self.assertNotIn("not written", written("cold", "rye", "flat", "steam")["sentence"])
 
+    def plan_week(self, run, *ids):
+        self.write(self.cafe, ("Studio", "runs", run, "topics.json"), {"brand": "corner-cafe", "run": run, "topics": [
+            {"topic_id": i, "title": i, "status": "approved"} for i in ids]})
+
+    def test_a_topic_that_comes_back_is_offered_again_after_the_first_was_written(self):
+        def step(name, when):
+            os.makedirs(self.cafe.path("Output", "batches"), exist_ok=True)
+            for old in os.listdir(self.cafe.path("Output", "batches")):
+                os.unlink(self.cafe.path("Output", "batches", old))
+            self.batch(self.cafe, [self.post(self.cafe, pid="p-%d" % n, when=when, approved=False, status="exported", topic_id="seasick",
+                                             scheduled_time_local=when[:10] + " 10:00") for n in range(2)], name)
+            return self.look(self.cafe)["next_step"]["sentence"]
+
+        self.plan_week("2029-12-week4", "seasick")
+        self.assertNotIn("not written", step("december.json", LAST_WEEK))        # one run, one batch: done, as before
+        self.plan_week("2030-01-week2", "seasick", "tides")
+        self.assertIn("2 approved topics in '2030-01-week2' are not written yet", step("december.json", LAST_WEEK))
+        self.assertIn("1 approved topic in '2029-12-week4' is not written yet", step("spare.json", "2030-01-09T15:00:00Z"))
+        self.assertIn("1 approved topic in '2029-12-week4' is not written yet", step("2030-01-week2.json", LAST_WEEK))
+        self.batch(self.cafe, [self.post(self.cafe, pid="t", approved=False, status="exported", topic_id="tides")], "tides.json")
+        self.batch(self.cafe, [self.post(self.cafe, pid="s", approved=False, status="exported", topic_id="seasick")], "2029-12-week4.json")
+        self.assertNotIn("not written", self.look(self.cafe)["next_step"]["sentence"])
+
+    def test_a_booked_week_never_hides_what_waits_on_the_person(self):
+        self.batch(self.cafe, [self.post(self.cafe, when=IN_3_DAYS, approved=False, status="exported")])
+        self.assertEqual(self.code(self.cafe), "all-set")
+
+        def scripts(status):
+            self.write(self.cafe, ("Studio", "scripts", "october", "manifest.json"), {
+                "brand": "corner-cafe", "batch": "october", "scripts": [{"id": "S1", "status": status}]})
+            return self.look(self.cafe)["next_step"]
+
+        step = scripts("pitched")
+        self.assertEqual(step["code"], "approve-scripts")
+        self.assertIn("due Friday 4 Jan", step["sentence"])                       # what is booked is still said
+        self.assertNotIn("All set", step["sentence"])
+        step = scripts("approved")                                                # the Factory's own work, so nothing waits on them
+        self.assertEqual(step["code"], "all-set")
+        self.assertIn("approved and not written yet", step["sentence"])
+
+    def test_topics_still_to_choose_and_finished_videos_are_said_too(self):
+        self.batch(self.cafe, [self.post(self.cafe, when=IN_3_DAYS, approved=False, status="exported", topic_id="rye")])
+        self.write(self.cafe, ("Studio", "runs", "2030-01-week1", "topics.json"), {"brand": "corner-cafe", "run": "2030-01-week1", "topics": [
+            {"topic_id": "rye", "title": "Rye", "status": "approved"}, {"topic_id": "flat", "title": "Flat", "status": "proposed"}]})
+        self.assertEqual(self.code(self.cafe), "approve-topics")
+        os.unlink(self.cafe.path("Studio", "runs", "2030-01-week1", "topics.json"))
+        os.makedirs(self.cafe.path("Inputs", "Recordings", "shop talk"))
+        rel = "Output/clips/shop talk/variants/A1-rye__v1.mp4"
+        self.write(self.cafe, tuple(rel.split("/")), "a video")
+        clip = {"clip": "A1", "version": "v1", "file": "A1-rye__v1.mp4", "from": rel, "sha256": "abc", "outcome": "delivered"}
+        with mock.patch.object(O.VD, "_earlier", return_value=[{"videos": [clip]}]):
+            self.assertEqual(self.code(self.cafe), "check-videos")
+            FIN.add(self.cafe, rel, "abc", FIN.OK)
+            self.assertNotEqual(self.code(self.cafe), "check-videos")
+
     def test_a_step_that_cannot_be_read_is_could_not_check_never_done(self):
         self.write(self.cafe, ("Studio", "topic-bank.json"), "{ not a topic list")
         self.batch(self.cafe, [self.post(self.cafe, pid="s", approved=False, status="scheduled")])
@@ -390,22 +447,23 @@ class TestItIsSaidInAppWords(OverviewCase):
     def test_an_account_nobody_has_linked(self):
         self.batch(self.bakery, [self.post(self.bakery, when=IN_3_DAYS, platform="twitter", media=[])])
         step = self.look()["next_step"]
-        home = PA.next_step(**step)
+        home = PA.next_step(**step, brand="Rye Room")
         self.assertEqual((step["code"], home["sentence"], home["say"]), ("link-accounts",
-                         "Your X account isn't linked yet, so posts can't go there.", "Help me link my X account."))
+                         "Your X account isn't linked yet, so posts can't go there.",
+                         "For Rye Room, help me link my X account. Take me through it one step at a time."))
 
     def test_two_voices_on_one_network_are_told_apart_and_an_account_that_dropped_out_keeps_its_reason(self):
         person, company = (i["id"] for i in self.BAKERY_ANSWERS["identities"][:2])
         answers = brand_answers(self.BAKERY_ANSWERS, targets=[target(company, "twitter", 301), target(person, "twitter", None)])
         brand = brands.create("side-street", "Side Street", answers)
         who = brand.identity(person)["display_name"]
-        home = PA.next_step(**self.look(brand)["next_step"])
+        home = PA.next_step(**self.look(brand)["next_step"], brand=brand.name)
         self.assertEqual((home["sentence"], home["say"]), ("Your X account for %s isn't linked yet, so posts can't go there." % who,
-                                                           "Help me link my X account."))
+                                                           "For Side Street, help me link my X account. Take me through it one step at a time."))
         answers = brand_answers(self.BAKERY_ANSWERS, targets=[dict(target(person, "twitter", 302), connected=False)])
-        home = PA.next_step(**self.look(brands.create("back-lane", "Back Lane", answers))["next_step"])
+        home = PA.next_step(**self.look(brands.create("back-lane", "Back Lane", answers))["next_step"], brand="Back Lane")
         self.assertTrue(home["sentence"].startswith("The X account for %s is not connected." % who), home["sentence"])
-        self.assertEqual(home["say"], "Help me link my accounts.")
+        self.assertEqual(home["say"], PA.ask("link", "Back Lane"))
 
     def test_a_refused_post_and_the_details_under_each_step(self):
         post = self.post(self.bakery, when=IN_3_DAYS, text="No rye today.")

@@ -27,8 +27,10 @@ import subprocess
 from smf import brands, keys
 from smf.studio import craft_library
 
+REGISTRY = "Studio/registry.db"         # the proof library and what was written: one file, so git can't join two of it
 BIG = 50 * 1024 * 1024                  # GitHub warns from 50 MB and refuses at 100
-MEDIA = ("mp4", "mov", "m4v", "webm", "mkv", "avi", "mp3", "wav", "m4a", "aif", "aiff", "aac", "flac", "raw")
+MEDIA = ("mp4", "mov", "m4v", "webm", "mkv", "avi", "mts", "m2ts", "mpg", "mpeg", "wmv", "3gp", "mxf", "flv", "mp3", "wav", "m4a", "aif",
+         "aiff", "aac", "flac", "ogg", "opus", "wma", "raw")
 IGNORE = """# Made by the Social Media Factory. This is one brand's private home.
 # Video and sound are too large for it: keep those in your own cloud storage.
 %s
@@ -37,7 +39,6 @@ keys.env
 .env
 .env.*
 *.pem
-*.key
 # The thinking journal stays on its owner's computer.
 Brand/journal.md
 Brand/journal.md.saving
@@ -124,16 +125,52 @@ def _kept_by_the_factory(brand_id):
     return ok and bool(said.strip())
 
 
+def _ignore_now(folder):
+    """What the home's list should say when that differs from what it says, else None. One made by an earlier version keeps
+    its lines, and whatever its owner added, with what that version did not have yet. It left every Keynote file out
+    (*.key): that line goes. Changes nothing itself: only a confirmed save writes it."""
+    path = os.path.join(folder, ".gitignore")
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            had = f.read()
+    except (OSError, ValueError):
+        return None
+    if not had.startswith(IGNORE.split("\n", 1)[0]):              # somebody's own list
+        return None
+    lines = had.replace("*.pem\n*.key\n", "*.pem\n").splitlines()
+    missing = [x for x in IGNORE.splitlines() if x not in lines and not x.startswith("#")]
+    now = "\n".join(lines + missing) + "\n"
+    return now if now != had else None
+
+
+def _a_key_file(path):
+    """A file ending in .key that is not a Keynote presentation (which is a zip file, or a folder)."""
+    if not path.lower().endswith(".key"):
+        return False
+    try:
+        with open(path, "rb") as f:
+            return f.read(2) != b"PK"
+    except OSError:                                     # locked just now: left for the next save rather than sent unseen
+        return True
+
+
 def _changes(folder):
-    """(files to save, files too big, files taken away), by path inside the folder."""
+    """(files to save, files too big, files taken away), by path inside the folder. Video and sound are in none of them."""
     said = _must(["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"], folder,
                  "The brand's home could not be read.")
+    rows = [row[3:] for row in said.split("\0") if row]
+    if _ignore_now(folder):                             # Keynote files the older list hides, which the next save takes
+        rows += [p for p in _git(["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", "*.key", "*.key/*"],
+                                 folder)[1].split("\0") if p]
     save, big, gone = [], [], []
-    for row in filter(None, said.split("\0")):
-        path = row[3:]
+    for path in rows:
         full = os.path.join(folder, path)
         if not os.path.lexists(full):
             gone.append(path)
+        elif os.path.splitext(path)[1][1:].lower() in MEDIA:
+            continue
+        elif os.path.isfile(full) and _a_key_file(full):
+            print("Left out, because its name says it holds a key: %s." % path)
         elif os.path.isfile(full) and os.path.getsize(full) > BIG:
             big.append(path)
         else:
@@ -210,6 +247,12 @@ def save(brand_id, confirm=False, public=anyone_can_read):
     folder = folder_of(brand_id)
     if not has_home(folder):
         raise BackupError("This brand has no private home yet, so its work is only on this computer.")
+    if confirm and _ignore_now(folder):
+        try:
+            brands.write_text_atomic(os.path.join(folder, ".gitignore"), _ignore_now(folder), newline="\n")
+        except OSError as e:
+            raise BackupError("The brand's list of what stays behind could not be brought up to date, so nothing was sent. %s"
+                              % (e.strerror or e))
     files, big, gone = _changes(folder)
     leaking = _files_with_a_key(folder, files)
     if leaking:
@@ -227,7 +270,13 @@ def save(brand_id, confirm=False, public=anyone_can_read):
         _must(["fetch", "-q", "origin", "main"], folder, "The home could not be read.")
         who = ["-c", "user.name=Social Media Factory", "-c", "user.email=factory@localhost"]
         if not _git(who + ["merge", "-q", "--no-edit", "origin/main"], folder)[0]:
+            both = _git(["diff", "--name-only", "--diff-filter=U"], folder)[1].split("\n")
             _git(["merge", "--abort"], folder)
+            if REGISTRY in both:
+                raise BackupError("Another computer added proof or posts to this brand too, and that list (%s) can't be joined by "
+                                  "itself. Nothing is lost: this computer has its own list and the home has the other one, but "
+                                  "today's work is not in the home yet. The steps to join them are in the save-brand skill, under "
+                                  "\"Two computers, one list\". Until then, add proof and posts on one computer only." % REGISTRY)
             raise BackupError("Another computer changed the same lines of the same files. Your work is saved on this computer "
                               "and nothing was overwritten, but it is not in the home yet. The two versions need joining by hand.")
     _must(["push", "-q", "-u", "origin", "main"], folder, "Saved on this computer, but it did not reach the home.")
@@ -296,7 +345,7 @@ def main(argv):
         return show()
     try:
         library = a.brand == craft_library.FOLDER           # not a brand, but it needs a home the same way
-        if not library and brands.slugify(a.brand) != a.brand:
+        if not library and not brands.BRAND_ID.match(a.brand):
             raise BackupError("'%s' is not a brand id." % a.brand)
         if a.source:
             return bring(a.brand, a.source, a.confirm)

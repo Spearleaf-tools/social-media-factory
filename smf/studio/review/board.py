@@ -1,7 +1,8 @@
 """board.py - everything one brand is making, on one page, read straight from its files.
 
     from smf.studio.review import board
-    board.board(brand)                          every piece of work, sorted into stages
+    board.board(brand)                          every piece of work, sorted into stages (the page gets it through
+                                                mission.board_details, which puts what Home counts under "Waiting on you")
     board.script(brand, "week 1", "01")         one script's exact words, and its teleprompter text
     board.decide(brand, "week 1", "01", rev, "approve")     a person's yes, no, "I filmed this" or undo
     board.edit(brand, "week 1", "01", rev, {"line-1": {"say": "..."}})      their own change to the words
@@ -64,7 +65,7 @@ from smf.video import variants as VV
 from smf.youtube import video as Y
 
 STAGES = (("ideas", "Ideas and topics"), ("making", "Being written or made"), ("yours", "Waiting on you"),
-          ("ready", "Ready to film or send"), ("made", "Filmed or made"),
+          ("ready", "Ready to make or send"), ("made", "Filmed or made"),
           ("scheduled", "Scheduled, or saved to post by hand"), ("out", "Out"))
 KINDS = (("post", "post", "Posts"), ("script", "script", "Scripts"), ("clips", "clips", "Clips from recordings"),
          ("youtube", "YouTube video", "YouTube videos"), ("film", "film", "Films"),
@@ -140,7 +141,8 @@ def _posts(brand, o, bad, now, in_review):
             state += ": " + O._words(p.feedback)
         if key == "waiting_review" and p.status == "draft":
             state += ", with something to fix first"
-        when = O._when(p.scheduled_time_iso)
+        by_hand = marks.get((batch, p.id)) if key == "posted" else None
+        when = O._when((by_hand or {}).get("published_at") or p.scheduled_time_iso)     # put up by hand: the day it really went up
         detail = ", ".join(x for x in (O.NETWORK_NAMES.get(p.platform, p.platform), O._say(when, tz) if when else "", "batch " + os.path.splitext(batch)[0]) if x)
         out.append(_item("post", O._words(p.text), stage, state, detail, topic_id=p.topic_id,
                          link="/#" + quote(p.id, safe="") if batch in in_review else "", ref="%s|%s" % (batch, p.id)))

@@ -29,9 +29,11 @@ from __future__ import annotations
 import os
 import re
 
+from smf import brands
 from smf.research import store
 from smf.research.demand_report import _pillar_hints
 from smf.scripts.validate import subject_words
+from smf.studio import grounding
 from smf.studio.files import own_lines, read_text, relative, text_files
 from smf.youtube import YouTubeError
 from smf.youtube import questions as YQ
@@ -41,13 +43,25 @@ SHOWN = 40                          # how many are printed and handed on; questi
 NO_COUNTS = "NO SEARCH COUNTS"
 OWN, SEARCH, LISTENING, KEYWORDS = "your own customers", "Google", "listening", "keyword file"
 
-_SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
+_SENTENCE = re.compile(r"(?<=[.!?\u061f])\s+|(?<=[\u3002\uff01\uff1f])|\n+")
+ASKS = ("?", "\uff1f", "\u061f", "\u037e")         # the question mark in Latin, Chinese and Japanese, Arabic, and Greek letters
 
 
 def _asked_in(text):
     """The question sentences in one post, as written."""
-    found = [s.strip() for s in _SENTENCE.split(str(text or "")) if s.strip().endswith("?")]
-    return [s for s in found if 3 <= len(s.split()) <= 30]
+    found = [s.strip() for s in _SENTENCE.split(str(text or "")) if s.strip().endswith(ASKS)]
+    return [s for s in found if 3 <= len(s.split()) <= 30 or (grounding.UNSPACED.search(s) and 5 <= len(s) <= 120)]
+
+
+def _other_alphabet(text):
+    """The YouTube question rules know Latin letters only. A question in other letters is judged without them."""
+    return bool(grounding.OTHER_ALPHABET.search(grounding.fold(text)))
+
+
+def _group(text, settings):
+    if _other_alphabet(text):
+        return "other letters:" + " ".join(re.findall(r"[^\W_]+", grounding.fold(text)))
+    return YQ.group_key(text, settings)
 
 
 def _row(question, source, place, volume=None, estimated=False):
@@ -58,11 +72,11 @@ def _row(question, source, place, volume=None, estimated=False):
 def _own(brand):
     asked = (brand.data.get("audience") or {}).get("questions_they_ask") or []
     rows = [_row(q, OWN, "audience.questions_they_ask[%d]" % i) for i, q in enumerate(asked)
-            if str(q).strip() and "TODO" not in str(q)]
+            if str(q).strip() and not brands.TODO.search(str(q))]
     for path in text_files(brand.path("Inputs", "Questions")):
         rel = relative(brand, path)
         text, _cut = read_text(path)
-        rows += [_row(line.lstrip("-*• ").strip(), OWN, rel) for line in own_lines(brand, rel, text) if line.endswith("?")]
+        rows += [_row(line.lstrip("-*• ").strip(), OWN, rel) for line in own_lines(brand, rel, text) if line.endswith(ASKS)]
     return rows
 
 
@@ -109,7 +123,7 @@ def _subject(brand, searched):
         parts += [o.get("name"), o.get("what")]
     words = set()
     for text in parts + list(searched):
-        if text and "TODO" not in str(text):
+        if text and not brands.TODO.search(str(text)):
             words |= subject_words(str(text))
     return words
 
@@ -122,14 +136,16 @@ def build(brand, rows, subject, settings=None):
         flags, notes = YQ.triage(text, brand, settings)
         if r["source"] != KEYWORDS:                 # a person's or Google's whole sentence is not a broken phrase
             flags = [f for f in flags if f != "cut_off"]
-        if not text.endswith("?") and YQ.family_of(text) == "other":
+        if _other_alphabet(text):
+            flags = [f for f in flags if f != "too_thin"]
+        if not text.endswith(ASKS) and YQ.family_of(text) == "other":
             why = "not a question"
         elif flags:
             why = "; ".join(YQ.FLAG_WORDS[f] for f in flags)
         elif not own and subject and not subject_words(text) & subject:
             why = "off topic: it shares no word with how this brand describes itself or with what was searched for"
         else:
-            groups.setdefault(YQ.group_key(text, settings), []).append(dict(r, notes=notes))
+            groups.setdefault(_group(text, settings), []).append(dict(r, notes=notes))
             continue
         dropped.append({"question": text, "source": r["source"], "why": why})
 
@@ -214,6 +230,8 @@ def make(brand, keyword_files=None, today=None):
     usable question was found."""
     brand = store.as_brand(brand)
     files = [str(p) for p in keyword_files or []]
+    for path in files:
+        store.refuse_another_brands(brand, path)
     try:
         settings = YQ.load_settings(brand)
         keywords, _per_file = YQ.ingest(files) if files else ([], [])

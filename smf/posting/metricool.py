@@ -186,7 +186,7 @@ class Metricool(PostingProvider):
             published = p.get("publicationDate")
             out.append({"id": str(p.get("id", "")), "text": p.get("text") or "",
                         "first_comment": p.get("firstCommentText") or "",
-                        "network": ",".join(x.get("network", "") for x in providers),
+                        "network": ",".join(str(x.get("network") or "") for x in providers),
                         "when": published.get("dateTime", "") if isinstance(published, dict) else "",
                         "timezone": (published.get("timezone") or "") if isinstance(published, dict) else "",
                         "status": ",".join(sorted({str(x.get("status", "")) for x in providers})),

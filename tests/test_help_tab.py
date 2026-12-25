@@ -20,12 +20,14 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import urljoin
 
+from smf.board_all import path as PA
+from tests import example_board
+
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "smf" / "board_all" / "web"
 SKILLS = ROOT / ".claude" / "skills"
 STYLES = json.loads((ROOT / "smf" / "scripts" / "script_types.json").read_text(encoding="utf-8"))
 CATALOGUE = json.loads((ROOT / "smf" / "content_catalogue.json").read_text(encoding="utf-8"))
-SHOWN = ("talk", "voice and cutaways", "screen show", "asked", "prop or place", "react")
 
 needs_flask = unittest.skipUnless(importlib.util.find_spec("flask"), "Flask is installed by `python factory.py setup`")
 
@@ -137,30 +139,70 @@ class TestWhatItLists(HelpCase):
         for i in items:
             self.assertTrue(i["when"] and i["needs"] and i["gives"] and i["prompt"], i["id"])
 
-    def test_every_feature_is_there(self):
-        table = json.loads((ROOT / "smf" / "features.json").read_text(encoding="utf-8"))["features"]
-        self.assertEqual(sorted(i["name"] for s in self.data()["features"] for i in s["items"]),
-                         sorted(f["name"] for f in table if f.get("built")))
+    def test_every_skill_and_feature_is_there_and_each_skill_has_its_step(self):
+        table = json.loads((ROOT / "smf" / "features.json").read_text(encoding="utf-8"))
+        groups = self.data()["skills"]
+        cards = [s for g in groups for s in g["skills"]]
+        self.assertEqual(sorted(s["id"] for s in cards), sorted(p.parent.name for p in SKILLS.glob("*/SKILL.md")))
+        self.assertEqual(sorted(i["name"] for s in cards for i in s["gives"]), sorted(f["name"] for f in table["features"] if f.get("built")))
+        self.assertEqual([g["id"] for g in groups], [s["id"] for s in table["sections"] if s["id"] != "addons"],
+                         "a skill has no step: give it a row in smf/features.json, and an add-on's row a \"step\"")
+        for s in cards:
+            self.assertTrue(s["what"] and s["phrases"], s["id"])
+            self.assertIn("the %s skill" % s["id"], s["say"])
+
+    def test_a_skill_added_a_minute_ago_has_its_card(self):
+        heads = {"loaf-photos": "description: >\n  Take a photo of each loaf. Use when the person says\n  \"photograph the rye\" or \"loaf photos\".",
+                 "rye-notes": 'description: "Write about rye: slowly. Use it when they say \\"rye notes\\"."\nmetadata:\n  step: write', "empty": "", "odd": "metadata:\n  step: nowhere"}
+        with tempfile.TemporaryDirectory() as d:
+            for name, head in heads.items():
+                (Path(d) / name).mkdir()
+                (Path(d) / name / "SKILL.md").write_text("---\nname: %s\n%s\n---\n\nstep: post\n" % (name, head), encoding="utf-8")
+            (Path(d) / "notes.txt").write_text("not a skill", encoding="utf-8")
+            with mock.patch.object(self.H.G, "SKILLS", d):
+                got = {g["id"]: {s["id"]: s for s in g["skills"]} for g in self.data()["skills"]}
+        self.assertEqual({k: sorted(v) for k, v in got.items()}, {"new": ["empty", "loaf-photos", "odd"], "write": ["rye-notes"]})
+        loaf, rye = got["new"]["loaf-photos"], got["write"]["rye-notes"]
+        self.assertEqual((loaf["name"], loaf["what"], loaf["phrases"]), ("Loaf photos", "Take a photo of each loaf.", ["photograph the rye", "loaf photos"]))
+        self.assertEqual((rye["what"], rye["phrases"]), ("Write about rye: slowly.", ["rye notes"]))
 
     def test_the_big_asks_are_sentences_their_skills_answer_and_the_30_days_lead(self):
         starters = self.data()["starters"]
-        self.assertEqual(starters[0]["say"], "Plan my next 30 days of content.")
-        for s in starters + [{"skill": "start", "say": "What can you do?"},
-                             {"skill": "write-scripts", "say": "What kinds of videos can I make?"},
-                             {"skill": "write-scripts", "say": "Write me some video scripts, filmed as Talk."}]:
+        self.assertIn("plan my next 30 days of content", starters[0]["say"])
+        for s in starters + [x for x in self.data()["looks"] if x["group"] == "none" and not x.get("later")] + [{"skill": "start", "say": PA.ASKS["can"]}, {"skill": "write-scripts", "say": PA.ASKS["kinds"]}]:
+            self.assertIn("[brand]", s["say"])
             head = (SKILLS / s["skill"] / "SKILL.md").read_text(encoding="utf-8").split("---", 2)[1].lower()
             known = [q.strip("?. ") for q in re.findall(r'"([^"]+)"', head)]
             self.assertTrue([q for q in known if len(q) > 8 and q in s["say"].lower()], s["say"])
 
-    def test_the_six_styles_have_a_full_sample_and_the_rest_are_listed(self):
+    def test_every_content_style_is_there_with_a_full_sample_and_a_sentence_of_its_own(self):
         d = self.data()
-        self.assertEqual(tuple(d["sample"]), SHOWN)
+        looks = {g: [x for x in d["looks"] if x["group"] == g] for g in ("film", "none", "shape")}
+        self.assertEqual(sorted(x["id"] for x in looks["film"]), sorted(s["name"] for s in STYLES["styles"]))       # a style added there needs its sample here
+        self.assertEqual([x["name"] for x in looks["none"]], ["AI two-person answer", "AI narrator over pictures", "Kinetic text"])
+        self.assertLessEqual({x["id"] for x in looks["shape"]}, {s["name"] for s in STYLES["shapes"]})
+        self.assertEqual(sum(map(len, looks.values())), len(d["looks"]))
         self.assertEqual([d[k] for k in ("styles", "shapes", "jobs")], [STYLES[k] for k in ("styles", "shapes", "jobs")])
-        for name, s in d["sample"].items():
-            self.assertIn(name, [x["name"] for x in d["styles"]])
-            self.assertTrue(s["editor"])
-            for line in s["lines"]:
-                self.assertTrue(line["says"] and line["you"] and line["on_screen"], name)
+        asks = [x.get("say") or x.get("as") for x in d["looks"] if not x.get("later")]
+        self.assertTrue(all(asks))
+        self.assertEqual(len(set(asks)), len(asks))
+        for x in d["looks"]:
+            self.assertTrue(x["editor"] and x["film"] and x["edit"] and (x["group"] == "film" or (x["name"] and x["for"] and x["you"])), x["id"])
+        for x in d["looks"] + [dict(d["blend"], id="blend")]:
+            for line in x["lines"]:
+                self.assertTrue(all(line[k] for k in ("tag", "role", "says", "does", "screen")), x["id"])
+
+    def test_a_reaction_video_is_called_that_and_goes_original_then_verdict(self):
+        [react] = [s for s in STYLES["styles"] if s["name"] == "react"]               # saved batches hold the short name
+        self.assertEqual(react["label"], "reaction videos")
+        [look] = [x for x in self.data()["looks"] if x["id"] == "react"]
+        self.assertEqual([line["role"] for line in look["lines"]][:2], ["the original", "verdict"])
+
+    def test_every_mix_adds_up_to_what_its_sentence_asks_for(self):
+        number = {1: "one", 2: "two", 3: "three", 5: "five", 6: "six"}
+        for m in self.data()["mixes"]:
+            for _name, n in m["parts"]:
+                self.assertIn(number[n], m["say"].lower(), m["name"])
 
     def test_a_video_shows_only_when_the_tours_file_has_a_real_link(self):
         stop = {"id": "a", "screen": "home", "title": "Home", "text": "", "say": "", "video": ""}
@@ -194,7 +236,7 @@ class TestThePageDrawsIt(HelpCase):
         if not node:
             self.skipTest("Node isn't installed here")
         if snapshot is None:                                # the tour's example: made up, and the same on every computer
-            snapshot = self.client.get("/api/tour").get_json()["example"]["snapshot"]
+            snapshot = example_board.build()["example"]["snapshot"]
         given = {"web": str(WEB), "hash": "#" + tab, "steps": steps,
                  "answers": {"api/snapshot": snapshot, "api/help": self.data(stops)}}
         out = subprocess.run([node, str(ROOT / "tests" / "mini_page.js")], input=json.dumps(given),
@@ -205,13 +247,27 @@ class TestThePageDrawsIt(HelpCase):
     def draw(self, tab="help", stops=None):
         return self.run_page([], tab, stops)[0]
 
+    def test_plan_has_what_you_can_make_and_the_styles_and_help_has_the_answers(self):
+        make, styles, skills, stuck = (self.draw(tab)["html"] for tab in ("make", "styles", "skills", "help"))
+        view = lambda page, k: page.split('data-help-view="%s"' % k)[1].split("data-help-view=")[0]
+        for page, k in ((make, "make"), (styles, "styles"), (skills, "skills")):
+            self.assertEqual(re.findall(r'<a href="#(\w+)" data-help-tab', view(page, k)), ["make", "styles", "skills"])
+            self.assertIn('<div class="eyebrow">Plan</div>', view(page, k))
+        self.assertEqual(sorted(re.findall(r'data-skill="([\w-]+)"', view(skills, "skills"))), sorted(p.parent.name for p in SKILLS.glob("*/SKILL.md")))
+        answers = self.data()["answers"]
+        for a in answers:
+            self.assertIn(html.escape(a["q"]).replace("&#x27;", "&#39;"), view(stuck, "help"))
+            self.assertTrue(a["say"], a["q"])
+        self.assertNotIn("Start with these", view(stuck, "help"))
+
     def test_it_fills_the_shells_box_and_the_inner_tabs_follow_the_address(self):
-        seen = self.run_page(["#make", "refresh", "#styles", "#videos", "#pipeline", "#help"])
-        self.assertEqual([s["open"] for s in seen], [["help"], ["make"], ["make"], ["styles"], ["help"], None, ["help"]])
-        self.assertEqual([s["current"] for s in seen], ["#help", "#make", "#make", "#styles", "#help", None, "#help"])
-        self.assertEqual({s["bar"] for s in seen}, {"#help", "#pipeline"})
-        self.assertEqual([s["help_hidden"] for s in seen], [False] * 5 + [True, False])
-        self.assertEqual([s["main_hidden"] for s in seen], [True] * 5 + [False, True])
+        seen = self.run_page(["#make", "refresh", "#styles", "#skills", "#videos", "#pipeline", "#help"])
+        self.assertEqual([s["open"] for s in seen], [["help"], ["make"], ["make"], ["styles"], ["skills"], ["help"], None, ["help"]])
+        self.assertEqual([s.get("current") for s in seen], [None, "#make", "#make", "#styles", "#skills", None, None, None])
+        self.assertEqual([s["bar"] for s in seen], ["#help", "#make", "#make", "#make", "#make", "#help", "#pipeline", "#help"])
+        self.assertEqual(self.run_page(["#plan"], "make")[1]["bar"], "#make")            # the saved topics have no tab, and are still under Plan
+        self.assertEqual([s["help_hidden"] for s in seen], [False] * 6 + [True, False])
+        self.assertEqual([s["main_hidden"] for s in seen], [True] * 6 + [False, True])
         for s in seen:
             self.assertNotIn("coming here", s["html"])
             self.assertNotIn("Loading", s["html"])
@@ -220,11 +276,11 @@ class TestThePageDrawsIt(HelpCase):
 
     def test_copy_uses_the_one_notice(self):
         seen = self.run_page(["copy"], "make")[1]
-        self.assertEqual(seen["copied"], ["Plan my next 30 days of content."])
+        self.assertEqual(seen["copied"], [PA.ask("plan", example_board.NAME)])
         self.assertIn("Copied. Paste it into your AI's chat. Nothing starts until you do.", seen["toast"])
 
     def test_every_kind_of_content_is_drawn_with_its_sentence_and_a_copy_button(self):
-        name = self.client.get("/api/tour").get_json()["example"]["snapshot"]["clients"][0]["name"]
+        name = example_board.build()["example"]["snapshot"]["clients"][0]["name"]
         page = self.draw("make")
         self.assertIn("Each week is planned on its own, so the four weeks can open in a similar way.", page["html"])
         self.assertEqual(page["open"], ["make"])
@@ -232,19 +288,23 @@ class TestThePageDrawsIt(HelpCase):
         said = [html.unescape(re.sub(r"<[^>]+>", "", s)) for s in re.findall(r'<p class="say-line">(.*?)</p>', page["html"])]
         for i in CATALOGUE["items"]:
             self.assertIn(i["prompt"].replace("[brand]", name), said, i["id"])
-        self.assertEqual(len(said), page["html"].count("data-say="))
+        d = self.data()                                     # each layout and each other kind of video has a small one, with no box
+        self.assertEqual(len(said) + len(d["ideas"]) + len(STYLES["shapes"]) - sum(x["group"] == "shape" for x in d["looks"]), page["html"].count("data-say="))
+        self.assertIn('<a href="#plan">See your plan', page["html"])
 
     def test_with_no_brand_of_their_own_a_sentence_names_no_brand(self):
-        snapshot = dict(self.client.get("/api/tour").get_json()["example"]["snapshot"], own=False)
+        snapshot = dict(example_board.build()["example"]["snapshot"], own=False)
         page = self.run_page([], "make", snapshot=snapshot)[0]["html"]
         self.assertIn("For my brand, write a LinkedIn post", page)
         self.assertNotIn(snapshot["clients"][0]["name"], page)
 
     def test_the_styles_are_drawn_and_every_sample_says_it_is_an_example(self):
         page = self.draw("styles")["html"]
-        self.assertEqual(page.count('<svg class="shot"'), 6)
-        self.assertEqual(page.count("Read the example script, for a made-up bakery"), 6)
-        for x in STYLES["styles"] + STYLES["shapes"] + STYLES["jobs"]:
+        looks = self.data()["looks"]
+        self.assertEqual(page.count('<svg class="shot"'), 2 * len(looks))                # a drawing for each, small at the top and large beside its words
+        self.assertEqual(len(re.findall("(?:Read the example script|See the example questions), for a made-up bakery", page)), len(looks) + 1)      # and the blend
+        self.assertIn("<h3>Reaction videos</h3>", page)
+        for x in STYLES["styles"] + [x for x in looks if x["group"] != "film"] + STYLES["jobs"]:
             self.assertIn(html.escape(x["for"]).replace("&#x27;", "&#39;"), page, x["name"])
 
     def test_the_videos_tab_is_there_only_when_there_is_a_video(self):

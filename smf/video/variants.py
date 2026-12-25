@@ -68,14 +68,14 @@ import tempfile
 import time
 
 from smf.video import cutlist, edit_rules, gate, overlays, sounds
-from smf.video.fine_cut import probe_fps
-from smf.video.common import (Transcript, VideoError, as_brand, fmt_ts, has_audio, locate, output_dir,
-                              probe_duration, probe_shape, programs, read_json, resolve, run, words_in_clip,
-                              write_json_atomic)
+from smf.video.common import (TRANSCRIPT_FILE, Transcript, VideoError, as_brand, fmt_ts, has_audio, locate, outrun, output_dir,
+                              probe_duration, probe_fps, probe_shape, programs, read_json, resolve, run,
+                              transcriptions_dir, words_in_clip, write_json_atomic)
 from smf.brands import replace_patiently
 
 MANIFEST_FILE = "manifest.json"
 LOG_FILE = "variant-log.json"
+SIGNED_FILE = "sign-offs.json"   # beside the cut list: what each signed-off clip was when it was signed
 VERSION_MARK = "__"            # the same mark the posting tools read: <clip>__<version>.mp4
 MAX_VERSIONS = 6
 MIN_AXES_APART = 3
@@ -199,7 +199,8 @@ def sha256_of(path):
 
 # ----------------------------------------------------------------------------- the clip report
 def load_report(brand, recording, which="auto"):
-    """(report, folder, kind): the fine cuts when there are any, otherwise the rough cuts."""
+    """(report, folder, kind): the fine cuts when there are any, otherwise the rough cuts. Clips made again from two
+    cameras have no fine cut, so then it is the rough cuts that count."""
     for kind in (["fine", "rough"] if which == "auto" else [which]):
         folder = output_dir(brand, recording, kind)
         path = os.path.join(folder, "%s-cut-report.json" % kind)
@@ -208,25 +209,172 @@ def load_report(brand, recording, which="auto"):
             if report.get("brand") not in (None, brand.id):
                 raise VideoError("The cut report in this folder belongs to '%s', not to %s. Nothing was done."
                                  % (report.get("brand"), brand.name))
+            if which == "auto" and kind == "fine" and outrun(brand, recording, report) and _rough_only(brand, recording):
+                continue
             return report, folder, kind
     raise VideoError("There are no finished clips for '%s' yet. Make the rough cuts (and fine cuts) first." % recording)
 
 
-def current_sign_off(brand, recording, report, clip):
-    """Who signed this clip off, read NOW. The clip report only knows what the cut list said on
-    the day the clip was cut, and a sign-off is normally written into the cut list afterwards,
-    once somebody has watched the clip. So the cut list is read again; the report is the fallback."""
-    written = str(clip.get("signed_off") or "").strip()
+def _rough_only(brand, recording):
+    return bool(read_json(output_dir(brand, recording, "rough", "rough-cut-report.json"), "The rough-cut report").get("made_with"))
+
+
+def _cut_list_now(brand, recording, report):
     path = resolve(brand, recording, report.get("cut_list"))
-    if not path:
-        return written
     try:
-        for body in cutlist.load(path).bodies:
-            if body.key == str(clip.get("body") or "").upper() and body.signed_off.strip():
-                return body.signed_off.strip()
+        return cutlist.load(path) if path else None
     except VideoError:
-        pass
-    return written
+        return None
+
+
+def gate_now(brand, recording, report, clip_id):
+    """The strictest gate this clip has TODAY, in the cut report or the cut list, or "" when neither knows it. A clip
+    marked DROP after its versions were planned or made must not go out."""
+    cut_list = _cut_list_now(brand, recording, report)
+    said = [c.gate for c in cut_list.clips() if c.id == clip_id] if cut_list else []
+    said += [gate.DROP if c.get("status") == "skipped-drop" else str(c.get("gate") or "").upper()
+             for c in report.get("clips", []) if c.get("id") == clip_id]
+    return next((g for g in (gate.DROP, gate.HOLD, cutlist.SHIP) if g in said), "")
+
+
+def _said_in(brand, recording, report, pieces):
+    """The words the transcript has TODAY for these stretches, or None when it cannot be read."""
+    try:
+        words, _kept_out = clip_words({"pieces": pieces}, Transcript.load(brand, recording), float(report.get("offset") or 0.0))
+    except VideoError:
+        return None
+    return " ".join(w["word"] for w in words)
+
+
+def _saved_after(stamp, *paths):
+    """Was one of these files saved after the moment a record was written? No moment, or no file, says nothing."""
+    try:
+        then = time.mktime(time.strptime(stamp, "%Y-%m-%d %H:%M:%S")) + 1
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return any(os.path.getmtime(p) > then for p in paths if p and os.path.isfile(p))
+
+
+def _footage_bytes(brand, recording, report, clip):
+    """How large the footage was when this clip was cut. A report from before that was kept: how large it is, unless the
+    footage was saved after the cut was made; then -1, which no later cut can match."""
+    if "source_bytes" in report:
+        return report["source_bytes"]
+    source, cut = resolve(brand, recording, report.get("source")), output_dir(brand, recording, str(report.get("kind")), clip.get("file") or "")
+    if not source or not os.path.isfile(cut):
+        return None
+    return os.path.getsize(source) if os.path.getmtime(source) <= os.path.getmtime(cut) else -1
+
+
+def _as_watched(brand, recording, report, clip):
+    """What somebody who signs this clip off has watched. None is "not known", and is never held against them."""
+    return {"kind": report.get("kind"), "mark": clip.get("mark"), "pieces": clip.get("pieces"),
+            "words": _said_in(brand, recording, report, clip.get("pieces")),
+            "footage_bytes": _footage_bytes(brand, recording, report, clip),
+            **{k: " ".join(str(clip.get(k) or "").split()) for k in ("on_screen_text", "lower_third", "disclaimer")}}
+
+
+def _only_tightened(then, now, clip, passage):
+    """Is this fine cut the rough cut they watched, with nothing but pauses and fillers out? It has to be made from that
+    very cut, lie inside it, and hold its words in their order; and `passage`, what the transcript says today for the
+    stretch they watched, has to be what it said then, or a caption was corrected since."""
+    if clip.get("retakes") or then.get("mark") != clip.get("rough_mark") or None in (then.get("words"), now.get("words")):
+        return False
+    inside = all(any(a - 1.0 <= x and y <= b + 1.0 for a, b in then.get("pieces") or []) for x, y in now.get("pieces") or [])
+    watched = iter(then["words"].split())
+    return passage == then["words"] and inside and all(word in watched for word in now["words"].split())
+
+
+def _still_as_watched(then, now, clip, passage=None):
+    if [k for k in ("footage_bytes", "on_screen_text", "lower_third", "disclaimer")
+            if None not in (then.get(k), now.get(k)) and then[k] != now[k]]:
+        return False
+    if (then.get("kind"), now.get("kind")) == ("rough", "fine"):
+        return _only_tightened(then, now, clip, passage)
+    if None not in (then.get("words"), now.get("words")) and then["words"] != now["words"]:
+        return False
+    a, b = then.get("pieces") or [], now.get("pieces") or []
+    return len(a) == len(b) and all(abs(x - y) <= 0.05 for p, q in zip(a, b) for x, y in zip(p, q))
+
+
+def _newest_cut(brand, recording, clip_id):
+    """(report, clip) of the cut that is there to watch now: the fine cut, or the rough cut made again after it."""
+    for kind in ("fine", "rough"):
+        try:
+            report, _folder, _kind = load_report(brand, recording, kind)
+        except VideoError:
+            continue
+        clip = next((c for c in report.get("clips", []) if c.get("id") == clip_id and c.get("status") == "ok"), None)
+        if clip and not (kind == "fine" and clip_id in outrun(brand, recording, report)):
+            return report, clip
+    return None, None
+
+
+def _what_was_watched(brand, recording, written, cid):
+    """The clip a sign-off that was never seen before is a yes to, or None when nothing tells."""
+    plan = load_manifest(brand, recording) if os.path.isfile(manifest_path(brand, recording)) else {"clips": []}
+    planned = next((c for c in plan["clips"] if c["id"] == cid), None)
+    log = [e for e in load_log(brand, recording) if e.get("clip") == cid and e.get("status") == "ok"]
+
+    def of_the_plan(when):
+        kind, clip = str(plan.get("made_from")), planned["report_entry"]
+        report = load_report(brand, recording, kind)[0]
+        seen = _as_watched(brand, recording, dict(report, offset=plan.get("offset")), clip)
+        words, cut = os.path.join(transcriptions_dir(brand, recording), TRANSCRIPT_FILE), output_dir(brand, recording, kind, clip["file"])
+        # Saved again since, and nothing kept what was in it then: that cannot be shown to be what they said yes to.
+        return dict(seen, words="(saved again since)") if _saved_after(when, words, cut) else seen
+    prints = {v["fingerprint"] for v in planned["versions"]} if planned else set()
+    # An earlier version of these tools used it without keeping what it was for: it was for the plan it was used with.
+    used = [e.get("made_at") for e in log if not e.get("preview") and e.get("signed_off") == written and e.get("fingerprint") in prints]
+    if planned and (used or planned.get("signed_off") == written):
+        return of_the_plan(used[0] if used else plan.get("planned_at"))
+    previews = [e for e in log if e.get("preview")]                 # made for this person to watch, so that is what they watched
+    if previews:
+        last = max(previews, key=lambda e: str(e.get("made_at") or ""))
+        if last.get("shown"):
+            return last["shown"]
+        if last.get("fingerprint") in prints:
+            return of_the_plan(last.get("made_at"))
+    report, clip = _newest_cut(brand, recording, cid)
+    return _as_watched(brand, recording, report, clip) if clip else None
+
+
+def current_sign_off(brand, recording, report, clip, keep=False):
+    """Who signed this clip off, read NOW, or "". A sign-off is normally written into the cut list once somebody has
+    watched the clip, so the cut list is what counts; the report is for a cut list that is gone.
+
+    It is a yes to what they watched: the last preview, or else the cut that is there now. Whoever makes something of it
+    keeps what that was (`keep`); reading alone writes nothing. Once the cut, the words, the text on it or the footage is
+    not what they watched, the clip waits again until a new sign-off is written."""
+    written = str(clip.get("signed_off") or "").strip()
+    cut_list = _cut_list_now(brand, recording, report)
+    body = next((b for b in cut_list.bodies if b.key == str(clip.get("body") or "").upper()), None) if cut_list else None
+    if body:
+        written = body.signed_off.strip()
+    if not written:
+        return ""
+    cid, path, kept = str(clip.get("id")), output_dir(brand, recording, SIGNED_FILE), {}
+    if os.path.isfile(path):
+        kept = read_json(path, "The record of what was signed off for '%s'" % recording)
+    now, then = _as_watched(brand, recording, report, clip), kept.get(cid) or {}
+    if then.get("sign_off") != written:
+        then = {"sign_off": written, "clip": _what_was_watched(brand, recording, written, cid) or now}
+        if keep:
+            write_json_atomic(path, dict(kept, **{cid: then}))
+    passage = _said_in(brand, recording, report, then["clip"].get("pieces"))
+    return written if _still_as_watched(then["clip"], now, clip, passage) else ""
+
+
+def keep_sign_offs(brand, recording):
+    """Called before the clips are cut again. A sign-off written so far is a yes to the clip as it is until now, and a new
+    cut must not be taken for the one they watched."""
+    try:
+        report, _folder, _kind = load_report(brand, recording)
+    except VideoError:
+        return                                                      # nothing was cut yet
+    for clip in report.get("clips", []):
+        if clip.get("status") == "ok":
+            current_sign_off(brand, recording, report, clip, keep=True)
 
 
 def speaker_policy(brand, transcript, report):
@@ -529,6 +677,12 @@ def plan_variants(brand, recording, clip_ids=None, n=3, seed="", no_text_in_foot
         raise VideoError("There is no clip called %s in the %s cuts. The clips are: %s."
                          % (", ".join(sorted(wanted - known)), kind, ", ".join(sorted(known)) or "none"))
 
+    behind = sorted(outrun(brand, recording, report)) if which == "auto" and kind == "fine" else []
+    behind = [c for c in behind if wanted is None or c.upper() in wanted]
+    if behind:
+        raise VideoError("The rough cut of %s was made again after the fine cut, so the fine cut still shows the old one. Make "
+                         "the fine cut again first, or add --which rough to use the new rough cut as it is." % ", ".join(behind))
+
     look = overlays.look_for(brand)                                 # a brand with no colours stops here, in plain words
     clips, refused = [], []
     for clip in report.get("clips", []):
@@ -540,6 +694,9 @@ def plan_variants(brand, recording, clip_ids=None, n=3, seed="", no_text_in_foot
             refused.append({"id": cid, "why": "it has no finished %s cut to work from" % kind})
             continue
         status, gate_reasons = _gate_of(clip, rules, brand)
+        today = gate_now(brand, recording, report, cid)
+        if today in (gate.HOLD, gate.DROP) and gate.stricter(status, today) != status:
+            status, gate_reasons = today, ["the cut list now marks it %s" % today]
         if status == gate.DROP:
             refused.append({"id": cid, "why": "; ".join(gate_reasons) or "it is marked DROP: this brand never publishes it"})
             continue
@@ -592,7 +749,6 @@ def plan_variants(brand, recording, clip_ids=None, n=3, seed="", no_text_in_foot
         text_note = overlays.check_words(clip.get("on_screen_text"))
         if text_note:
             notes.append(text_note)
-
         if cid.upper() in centre_on:
             framing = {"found": True, "x": centre_on[cid.upper()], "y": 0.0, "h": 0.0, "seen_in": 0, "looked_at": 0,
                        "by": "a person", "note": ""}
@@ -616,7 +772,17 @@ def plan_variants(brand, recording, clip_ids=None, n=3, seed="", no_text_in_foot
         elif designed:
             notes.append("%s has designed graphics, and they are left off because that was asked for." % cid)
 
-        signed = current_sign_off(brand, recording, report, clip)
+        opens = (motion or {}).get("opens")                         # a graphic with the card's words replaces card and credit
+        try:
+            overlays.check_letters(look, "" if text_note or opens else str(clip.get("on_screen_text") or ""),
+                                   "" if opens else str(clip.get("lower_third") or ""), " ".join(w["word"] for w in printed))
+        except ImportError:
+            pass                                                    # nothing to draw with yet; the same check runs at render
+        except overlays.OverlayError as e:
+            refused.append({"id": cid, "why": str(e).rstrip(".")})
+            continue
+
+        signed = current_sign_off(brand, recording, report, clip, keep=True)
         # A designed graphic is drawn for the whole frame, so every version of such a clip is full frame.
         # With the format the same for all, the library still keeps every two MIN_AXES_APART dials apart.
         library = None
@@ -630,7 +796,7 @@ def plan_variants(brand, recording, clip_ids=None, n=3, seed="", no_text_in_foot
                                        "duration": float(clip.get("actual_duration") or length), "shape": shape},
                  "report_entry": clip, "gate": status, "needs_disclaimer": status == gate.HOLD,
                  "disclaimer": disclaimer if status == gate.HOLD else "", "disclaimer_where": where,
-                 "sign_off_by": sign_off_by,
+                 "sign_off_by": sign_off_by, "source_sha256": sha256_of(source),
                  "signed_off": signed, "may_be_delivered": status != gate.HOLD or bool(signed),
                  "on_screen_text": "" if text_note else " ".join(str(clip.get("on_screen_text") or "").split()),
                  "lower_third": " ".join(str(clip.get("lower_third") or "").split()),
@@ -666,6 +832,7 @@ def plan_variants(brand, recording, clip_ids=None, n=3, seed="", no_text_in_foot
                               "  (waiting for sign-off by %s)" % (sign_off_by or "a named person")))
     if not clips:
         why = "; ".join("%s: %s" % (r["id"], r["why"]) for r in refused) or "there are no clips in the report"
+        _withdraw(brand, recording, {r["id"] for r in refused})
         raise VideoError("No versions could be planned (%s)." % why)
 
     manifest = {"schema": 1, "kind": "variants", "brand": brand.id, "recording": recording, "made_from": kind,
@@ -683,13 +850,81 @@ def plan_variants(brand, recording, clip_ids=None, n=3, seed="", no_text_in_foot
     if clip_ids and os.path.isfile(path):                           # planning one clip again keeps the others' plans
         try:
             old = read_json(path, "The earlier plan")
-            fresh = {c["id"]: c for c in clips}
+            fresh, gone = {c["id"]: c for c in clips}, {r["id"] for r in refused}
             if old.get("brand") == brand.id and old.get("made_from") == kind:
-                saved = dict(manifest, clips=[fresh.pop(c["id"], c) for c in old.get("clips", [])] + list(fresh.values()))
+                saved = dict(manifest, clips=[fresh.pop(c["id"], c) for c in old.get("clips", []) if c["id"] not in gone]
+                             + list(fresh.values()))
         except VideoError:
             pass
     write_json_atomic(path, saved)
     return manifest                                                 # what THIS run planned; the file holds everything
+
+
+def _withdraw(brand, recording, ids):
+    """Take clips that were just refused out of the plan, so an earlier plan for them cannot still be made or delivered."""
+    if os.path.isfile(manifest_path(brand, recording)):
+        old = load_manifest(brand, recording)
+        write_json_atomic(manifest_path(brand, recording), dict(old, clips=[c for c in old["clips"] if c["id"] not in ids]))
+
+
+# ----------------------------------------------------------------------------- is a finished file still the right one
+def _mark(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
+
+
+def _words_mark(printed):
+    return _mark([[w["word"], w["start"], w["end"]] for w in printed])
+
+
+def made_of(source, printed, look):
+    """What goes into a version besides its plan: the clip's own file, the words printed on it, the brand's look."""
+    colours = [getattr(look, k) for k in ("card_bg", "card_fg", "tag_bg", "tag_fg", "canvas_bg", "canvas_fg", "accent_on_plate")]
+    fonts = {role: os.path.basename(p) for role, p in look.faces.paths.items()}
+    return {"clip": sha256_of(source), "words": _words_mark(printed), "look": _mark([colours, fonts])}
+
+
+def _cannot_tell(entry, transcript, source):
+    """True for a version from before `made_of` was kept whose cut or transcript was saved after it was made. Its record
+    cannot show that they are still the same, so it is made again. A project that was only copied is made again once."""
+    return not entry.get("made_of") and _saved_after(entry.get("made_at"), transcript.path, source)
+
+
+def cut_again(brand, recording, report, clip):
+    """Why a planned clip is not the clip that is there now, or "". The plan holds the words, the text and the sign-off of
+    ONE cut, so nothing is made or delivered from it once that clip has been cut again to something else."""
+    why = "it was cut again after its versions were planned. Plan it again first"
+    planned, now = clip["report_entry"], next((c for c in report.get("clips", []) if c.get("id") == clip["id"]), None)
+    if now and (now.get("status") != "ok" or any((now.get(k) or "") != (planned.get(k) or "") for k in
+                                                 ("file", "pieces", "on_screen_text", "lower_third", "disclaimer"))):
+        return why
+    source = resolve(brand, recording, clip["source"]["file"])
+    if clip.get("source_sha256"):
+        return why if source and sha256_of(source) != clip["source_sha256"] else ""
+    # A plan from before that was kept: a cut made since then carries a mark the plan does not know.
+    return why if now and any(k in now and k not in planned for k in ("mark", "rough_mark")) else ""
+
+
+def out_of_date(brand, recording, manifest, report, clip, version, entry, transcript, policy):
+    """Why a finished file is not the version that is planned now, in plain words, or "". What an older record does not
+    say is not held against it."""
+    if entry.get("fingerprint") != version["fingerprint"]:
+        return "it was planned again after it was made. Make it again"
+    if manifest.get("made_from") == "fine" and clip["id"] in outrun(brand, recording, report):
+        return "its rough cut was made again after it was planned. Make the fine cut, the plan and the version again"
+    old = cut_again(brand, recording, report, clip)
+    if old:
+        return old
+    was, source = entry.get("made_of"), resolve(brand, recording, clip["source"]["file"])
+    if _cannot_tell(entry, transcript, source):
+        return ("its cut or its transcript was saved after it was made, and its record is too old to show that nothing changed. "
+                "Make it again")
+    if not was or not source:
+        return ""
+    if was["clip"] != sha256_of(source):
+        return "the clip it is made from was cut again. Make it again"
+    words, _kept_out = clip_words(clip["report_entry"], transcript, float(manifest.get("offset") or 0.0), policy)
+    return "" if was["words"] == _words_mark(overlays.printable_words(words)[0]) else \
+        "the transcript was corrected after it was made. Make it again"
 
 
 # ----------------------------------------------------------------------------- building the render
@@ -1000,8 +1235,9 @@ def _may_render(clip, signed, preview):
     who = clip.get("sign_off_by") or "the person named in the brand's settings"
     if preview:
         return "preview", "waiting for sign-off by %s" % who
-    return "wait", ("%s is on HOLD and %s has not signed it off, so it cannot be made for posting. Make a preview "
-                    "for them to watch, then write their sign-off into the cut list." % (clip["id"], who))
+    return "wait", ("%s is on HOLD and %s has not signed it off as it is now, so it cannot be made for posting. Make a "
+                    "preview for them to watch, then write their sign-off, with the date and time, into the cut list."
+                    % (clip["id"], who))
 
 
 def render_variants(brand, recording, clip_ids=None, versions=None, preview=False, again=False, say=None,
@@ -1035,7 +1271,12 @@ def render_variants(brand, recording, clip_ids=None, versions=None, preview=Fals
     for clip in manifest["clips"]:
         if wanted is not None and clip["id"].upper() not in wanted:
             continue
-        signed = current_sign_off(brand, recording, report, clip["report_entry"])
+        old = cut_again(brand, recording, report, clip)
+        if old:                                                     # its captions and its sign-off belong to the cut before
+            result["failed"].append({"clip": clip["id"], "version": "", "why": old})
+            say("%s  was not made: %s." % (clip["id"], old))
+            continue
+        signed = current_sign_off(brand, recording, report, clip["report_entry"], keep=True)
         what, why = _may_render(clip, signed, preview)
         if what == "wait":
             result["waiting"].append({"clip": clip["id"], "why": why})
@@ -1053,6 +1294,7 @@ def render_variants(brand, recording, clip_ids=None, versions=None, preview=Fals
         except _CannotStart as e:
             result["failed"].append({"clip": clip["id"], "version": "", "why": str(e)})
             continue
+        now = made_of(source, printed, look)
 
         for v in clip["versions"]:
             if only_versions is not None and v["version"].lower() not in only_versions:
@@ -1061,7 +1303,8 @@ def render_variants(brand, recording, clip_ids=None, versions=None, preview=Fals
             key = (clip["id"], v["version"], as_preview)
             before = logged.get(key)
             if (not again and before and before.get("status") == "ok" and before.get("fingerprint") == v["fingerprint"]
-                    and os.path.isfile(final)):
+                    and os.path.isfile(final) and before.get("made_of", now) == now
+                    and not _cannot_tell(before, transcript, source)):
                 result["already"].append(locate(brand, final))
                 say("%s %s  already made" % (clip["id"], v["version"]))
                 continue
@@ -1073,7 +1316,8 @@ def render_variants(brand, recording, clip_ids=None, versions=None, preview=Fals
                 break
             entry = _render_one(brand, ff, clip, v, source, shape, length, fps, printed, left_out, look, final,
                                 as_preview, signed, keep_scratch, graphics)
-            _save_log(brand, recording, [entry])
+            shown = {"shown": _as_watched(brand, recording, report, clip["report_entry"])} if as_preview else {}
+            _save_log(brand, recording, [dict(entry, made_of=now, **shown)])
             if entry["status"] == "ok":
                 result["made"].append(entry["file"])
                 say("%s %s  %s  %s%s" % (clip["id"], v["version"], v["recipe"]["id"], fmt_ts(entry["duration"]),
@@ -1226,7 +1470,8 @@ def status(brand, recording):
     previews = {(e["clip"], e["version"]) for e in finished if e.get("preview")}
     rows = []
     for clip in manifest["clips"]:
-        signed = current_sign_off(brand, recording, report, clip["report_entry"])
+        now = next((c for c in report.get("clips", []) if c.get("id") == clip["id"] and c.get("status") == "ok"), None)
+        signed = current_sign_off(brand, recording, report, now or clip["report_entry"])
         names = [v["version"] for v in clip["versions"]]
         rows.append({"clip": clip["id"], "gate": clip["gate"], "signed_off": signed,
                      "sign_off_by": clip.get("sign_off_by", ""),

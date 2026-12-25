@@ -79,7 +79,9 @@ class ClaimsCase(SendCase):
     def check(self, packet, *rows, brand=None):
         brand = brand or self.clinic
         path = os.path.join(self.tmp.name, "verdicts.json")
+        named = {c["id"].split("-")[0]: c["id"] for c in packet["claims"]}          # "C1" here is that claim's whole name
         rows = [dict({"claim": "C%d" % n, "why": "It was read in full."}, **r) for n, r in enumerate(rows, 1)]
+        rows = [dict(r, claim=named.get(r["claim"], r["claim"])) for r in rows]
         Path(path).write_text(json.dumps({"verdicts": rows}), encoding="utf-8")
         return CC.check(brand, packet["name"], path)
 
@@ -237,7 +239,7 @@ class TestQuotes(ClaimsCase):
 
     def test_every_claim_needs_a_verdict_and_what_is_listed_against_it_an_answer(self):
         packet = self.draft("Icing the knee helps most runners. Strength work protects the knee.")
-        self.assertIn("C1 was skipped", self.check(packet, {"claim": "C2", "verdict": "not on record"})[0][0])
+        self.assertRegex(self.check(packet, {"claim": "C2", "verdict": "not on record"})[0][0], r"C1-\w+ was skipped")
         said = self.check(packet, {"verdict": "supported", "why": "", "for": [self.quote("Icing the knee for ten minutes helps most runners.")]},
                           {"verdict": "not on record"})[0]
         self.assertTrue(any("listed against it" in p for p in said), said)
@@ -409,8 +411,9 @@ class TestTheCommand(ClaimsCase):
         self.assertEqual(rc, 0, said)
         packet = Path(re.search(r"write the verdicts: (.+)", said).group(1)).read_text(encoding="utf-8")
         self.assertIn("NOT OURS", packet)
+        claim = re.search(r"C1-\w{4}", packet).group(0)
         verdicts = Path(self.tmp.name, "v.json")
-        verdicts.write_text(json.dumps({"verdicts": [{"claim": "C1", "verdict": "contradicted", "why": "They stopped saying it.",
+        verdicts.write_text(json.dumps({"verdicts": [{"claim": claim, "verdict": "contradicted", "why": "They stopped saying it.",
                                                       "against": [self.quote("Icing the knee does not help most runners.")]}]}), encoding="utf-8")
         rc, said = self.cli("check", *b, "--packet", "posts-week-1", "--verdicts", str(verdicts))
         self.assertEqual(rc, 1)

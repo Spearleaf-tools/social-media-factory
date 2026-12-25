@@ -99,6 +99,9 @@ Show them the options with their scores and say what each score is made of (leng
 phrase, a gap worth closing, being specific). **The score sorts. They choose:**
 `factory.py youtube titles --brand <id> --video <id> --choose <number>`
 
+`--drop <number>` takes an option off the list: when there are five and they want another, or when one no
+longer fits the plan (a title that counts 5 signs, and a structure with three parts).
+
 ## 4. Thumbnails: draw two or three, LOOK at them small, they pick
 
 One subject, three to five words, one contrast. The words ADD to the title; they never repeat it.
@@ -346,6 +349,7 @@ If they have a keyword export from any tool (a CSV), it becomes a slate:
    Phrases asking the same thing are grouped into one video. Each group is tiered: **film**,
    **batch** (several in one sitting), **text** (answer in writing, never film) or **parked**
    (flagged, with the reason). The search phrase is never edited, at any step.
+   Run it again whenever they have a newer export: whatever was already decided stays on the slate.
 2. Tell them to open the review page ("in your brand's Strategy folder, under youtube-questions"),
    approve, park, or give a phrase its own video, then press **Save decisions to a file** and tell
    you where it saved.

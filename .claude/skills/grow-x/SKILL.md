@@ -26,7 +26,7 @@ proof (a screenshot, a result), file it first with `factory.py proof add --brand
 3. Take each idea through **the ordinary route**: plan-content, then write-posts. Use a run named for
    the day (`x-YYYY-MM-DD`), source `journal:<entry id>`, the idea's proof id, and `--platform twitter`.
    Their yes on each topic still counts. Keep `--run` and `--topic` on `posts add`, or the idea will
-   show as unused.
+   show as unused. Give each topic a title no earlier one has: the title is how a post is traced to its idea.
 4. Put a blank line between short paragraphs. No link in the post; a link goes in the first reply.
 5. `factory.py x check --brand <id> --batch <batch>` catches X's traps: its own character count,
    a full stop glued to the next word, links, odd line breaks. `--allow-link` only when they chose a

@@ -56,7 +56,8 @@ browser by itself, and is started again if it stops.
 3. Give them the address to bookmark. `factory.py boards --always show` says whether it is on.
 
 To turn it off: `factory.py boards --always off --confirm`. After updating the Factory, turn it off and
-on again so the new version is the one running. When it is not always on, `factory.py boards --stop` and then
+on again so the new version is the one running. After an update in a new folder, do this in the
+new folder: it finds the old folder's job. Remove the app icon from the old folder first. When it is not always on, `factory.py boards --stop` and then
 opening it again does the same. Until then, onboarding and the review page may say it is from before the update. On Windows a plain black window may stay open while it
 runs; closing it stops the page. This has not been tried on a real Windows computer.
 

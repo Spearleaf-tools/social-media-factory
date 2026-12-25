@@ -17,6 +17,7 @@ accent. No media is ever kept.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -277,6 +278,46 @@ class TestThePlan(VariantCase):
             self.plan(clip_ids=["Z9"])
         self.assertIn("A1, B1", str(cm.exception))
 
+    def test_a_clip_refused_in_a_new_plan_leaves_the_old_plan(self):
+        self.plan()
+        self.bakery_clips[0]["gate"] = "DROP"
+        self.write_report(self.bakery, self.bakery_clips)
+        self.plan(clip_ids=["A1", "B1"])
+        self.assertEqual([c["id"] for c in V.load_manifest(self.bakery, REC)["clips"]], ["B1"])
+        self.bakery_clips[1]["gate"] = "DROP"
+        self.write_report(self.bakery, self.bakery_clips)
+        with self.assertRaises(VideoError):
+            self.plan(clip_ids=["B1"])
+        self.assertEqual(V.load_manifest(self.bakery, REC)["clips"], [])
+
+    def rough_report(self, **extra):
+        clip = self.bakery_clips[0]
+        segments = [{"cut": p, "duration": round(p[1] - p[0], 3), "part": "parts/x.mp4"} for p in clip["pieces"]]
+        folder = common.output_dir(self.bakery, REC, "rough")
+        os.makedirs(folder, exist_ok=True)
+        Path(folder, clip["file"]).write_bytes(b"newer")
+        cut = {"id": "A1", "status": "ok", "file": clip["file"], "segments": segments}
+        report = {"brand": self.bakery.id, "source": "Inputs/Recordings/%s/talk.mp4" % REC, "clips": [dict(clip, **cut)],
+                  "shape": {"orientation": "horizontal", "width": 1280, "height": 720}}
+        common.write_json_atomic(os.path.join(folder, "rough-cut-report.json"), dict(report, **extra))
+        return cut
+
+    def test_an_old_fine_cut_is_never_used_after_the_rough_cut_was_made_again(self):
+        cut = self.rough_report()
+        self.assertEqual(self.plan()["made_from"], "fine")                  # reports from before the marks, nothing changed
+        self.rough_report(clips=[dict(self.bakery_clips[0], **dict(cut, mark="new"))])
+        with self.assertRaises(VideoError) as cm:
+            self.plan()
+        self.assertIn("A1", str(cm.exception))
+        self.assertEqual([c["id"] for c in self.plan(clip_ids=["B1"])["clips"]], ["B1"])     # its own rough cut is untouched
+        self.assertEqual(self.plan(clip_ids=["A1"], which="rough")["made_from"], "rough")
+        self.bakery_clips[0]["rough_mark"] = "new"                          # fine cut again
+        self.write_report(self.bakery, self.bakery_clips)
+        self.assertEqual(self.plan()["made_from"], "fine")
+        self.rough_report(made_with="two cameras")
+        made = self.plan()
+        self.assertEqual((made["made_from"], made["clips"][0]["source"]["file"].split("/")[-2]), ("rough", "rough"))
+
     def test_words_on_screen_that_the_brands_rules_would_stop_make_the_clip_stricter_never_looser(self):
         clips = [dict(self.clinic_clips[0], on_screen_text="Shockwave for sore knees"),
                  dict(self.clinic_clips[0], id="C1", on_screen_text="This cures runners knee")]
@@ -439,6 +480,214 @@ class TestAClipOnHold(VariantCase):
         rows = {r["clip"]: r for r in V.status(self.clinic, REC)}
         self.assertTrue(rows["B1"]["may_be_delivered"])
 
+    def signer(self):
+        report, _f, _k = V.load_report(self.clinic, REC)
+        return V.current_sign_off(self.clinic, REC, report, report["clips"][1])
+
+    def test_a_sign_off_is_a_yes_to_that_clip_and_ends_when_the_clip_changes(self):
+        clip = self.clinic_clips[1]
+        for change in ({"on_screen_text": "Safe for every single knee"}, {"lower_third": "Dr Tomas Okafor"}, {"disclaimer": "Shorter."},
+                       {"pieces": [[clip["pieces"][0][0], clip["pieces"][0][1] - 0.5]]}):
+            who = "Tomas Okafor, %s" % sorted(change)[0]
+            before = dict(clip)
+            self.sign_off(self.clinic, who=who)
+            self.assertEqual(self.signer(), who)
+            V.keep_sign_offs(self.clinic, REC)                              # what every cutting tool does before it cuts
+            clip.update(change)
+            self.sign_off(self.clinic, who=who)
+            self.assertEqual(self.signer(), "", change)
+            self.assertFalse(self.plan(self.clinic)["clips"][1]["may_be_delivered"])
+            self.sign_off(self.clinic, who=who + ", watched again")
+            self.assertEqual(self.signer(), who + ", watched again")
+            clip.clear()
+            clip.update(before)
+
+    def test_a_sign_off_used_before_this_was_kept_is_held_to_the_clip_it_was_used_for(self):
+        self.sign_off(self.clinic)
+        self.plan(self.clinic)
+        kept = common.output_dir(self.clinic, REC, V.SIGNED_FILE)
+        os.remove(kept)                                                     # as an older version left it
+        self.assertEqual(self.signer(), "Tomas Okafor, 14 September 2026")  # nothing changed: the yes still stands
+        self.assertFalse(os.path.exists(kept))                              # and only looking keeps nothing
+        self.clinic_clips[1]["on_screen_text"] = "Safe for every single knee"
+        self.sign_off(self.clinic)
+        self.assertEqual(self.signer(), "")
+
+    # Every order of cutting, planning, watching, signing and using. `recut` writes the cut list first, as a person does.
+    def recut(self, who, **change):
+        if os.path.isfile(common.output_dir(self.clinic, REC, common.CUT_LIST_FILE)):
+            self.sign(who)
+        V.keep_sign_offs(self.clinic, REC)                                  # what every cutting tool does before it cuts
+        self.clinic_clips[1].update(change)
+        if change:
+            Path(common.output_dir(self.clinic, REC, "fine", self.clinic_clips[1]["file"])).write_bytes(repr(change).encode())
+        self.sign_off(self.clinic, who=who)
+
+    def sign(self, who):
+        """Only the sign-off line of the cut list changes."""
+        path = common.output_dir(self.clinic, REC, common.CUT_LIST_FILE)
+        cl = cutlist.load(path)
+        cl.bodies[0].signed_off = who
+        common.write_text_atomic(path, cutlist.write(cl))
+
+    def planned_signer(self):
+        return next(c for c in self.plan(self.clinic)["clips"] if c["id"] == "B1")["signed_off"]
+
+    def previewed(self):
+        m = V.load_manifest(self.clinic, REC)
+        clip = next(c for c in m["clips"] if c["id"] == "B1")
+        report, _f, _k = V.load_report(self.clinic, REC)
+        V._save_log(self.clinic, REC, [{"clip": "B1", "version": "v1", "preview": True, "status": "ok", "made_at": "2026-12-25 01:00:00",
+                                        "fingerprint": clip["versions"][0]["fingerprint"],
+                                        "shown": V._as_watched(self.clinic, REC, report, clip["report_entry"])}])
+
+    SHORTER = property(lambda self: [[self.clinic_clips[1]["pieces"][0][0], self.clinic_clips[1]["pieces"][0][1] - 0.6]])
+
+    @unittest.skipUnless(TV.HAS_VIDEO, TV.NEEDS_VIDEO)
+    def test_a_clip_cut_again_is_never_made_or_delivered_from_the_old_plan(self):
+        self.recut("Tomas Friday")
+        m = self.plan(self.clinic, n=1)
+        TestDelivery.pretend_made(self, self.clinic, m)
+        self.assertEqual([v["clip"] for v in DL.deliver(self.clinic, REC, dry_run=True)["videos"]], ["A1", "B1"])
+        source = common.output_dir(self.clinic, REC, "fine", self.clinic_clips[1]["file"])
+        with mock.patch.object(V, "_footage", return_value=(source, {}, 9.0, 25.0, [], 0)):
+            same = V.render_variants(self.clinic, REC)                      # unchanged finished work is left alone
+        self.assertEqual((len(same["already"]), same["failed"], same["waiting"]), (2, [], []))
+        for change in ({"pieces": self.SHORTER}, {"on_screen_text": "Safe for every single knee"}):
+            before = dict(self.clinic_clips[1])
+            self.recut("Tomas Friday", **change)
+            with mock.patch.object(V, "_render_one") as made:
+                result = V.render_variants(self.clinic, REC, clip_ids=["B1"], preview=True)
+            made.assert_not_called()
+            self.assertEqual(result["already"], [])
+            self.assertIn("cut again", result["failed"][0]["why"])
+            refused = DL.deliver(self.clinic, REC, clip_ids=["B1"], watched_by=TOMAS, dry_run=True)
+            self.assertEqual((refused["videos"], bool(refused["refused"])), ([], True))
+            self.assertEqual(self.planned_signer(), "")                     # planned again: Friday's yes was to the other cut
+            self.recut("Tomas Friday", **before)
+            self.assertEqual(self.planned_signer(), "Tomas Friday")
+
+    @unittest.skipUnless(TV.HAS_VIDEO, TV.NEEDS_VIDEO)
+    def test_new_footage_with_the_same_times_needs_a_new_plan_too(self):
+        self.recut("Tomas Friday")
+        self.plan(self.clinic, n=1)
+        Path(common.output_dir(self.clinic, REC, "fine", self.clinic_clips[1]["file"])).write_bytes(b"other footage")
+        with mock.patch.object(V, "_render_one") as made:
+            self.assertIn("cut again", V.render_variants(self.clinic, REC, clip_ids=["B1"])["failed"][0]["why"])
+        made.assert_not_called()
+
+    def test_looking_never_changes_what_a_sign_off_is_worth(self):
+        self.recut("Tomas Friday")
+        self.plan(self.clinic)
+        self.recut("Tomas Friday", pieces=self.SHORTER)
+        self.sign("Tomas Saturday")                                         # they watched the new cut
+        before = {n: Path(common.output_dir(self.clinic, REC), n).read_bytes()
+                  for n in self.everything_under(common.output_dir(self.clinic, REC))}
+        self.assertEqual({r["clip"]: r["signed_off"] for r in V.status(self.clinic, REC)}["B1"], "Tomas Saturday")
+        DL.deliver(self.clinic, REC, dry_run=True)
+        self.assertEqual({n: Path(common.output_dir(self.clinic, REC), n).read_bytes()
+                          for n in self.everything_under(common.output_dir(self.clinic, REC))}, before)
+        self.assertEqual(self.planned_signer(), "Tomas Saturday")
+
+    def test_signed_then_cut_again_before_anything_used_it(self):
+        self.recut("")
+        self.sign("Tomas Friday")
+        self.recut("Tomas Friday")                                          # the same cut once more: still what they watched
+        self.assertEqual(self.planned_signer(), "Tomas Friday")
+        self.recut("")
+        self.sign("Tomas Saturday")
+        self.recut("Tomas Saturday", pieces=self.SHORTER)
+        self.assertEqual(self.planned_signer(), "")
+        self.recut("Tomas Sunday", on_screen_text="Safe for every single knee")     # signed before that cut was there to watch
+        self.assertEqual(self.planned_signer(), "")
+        self.sign("Tomas Monday")
+        self.assertEqual(self.planned_signer(), "Tomas Monday")
+
+    def test_after_a_preview_the_yes_is_to_that_preview(self):
+        self.recut("")
+        self.plan(self.clinic)
+        self.previewed()
+        self.sign("Tomas Friday")
+        self.assertEqual(self.planned_signer(), "Tomas Friday")
+        self.recut("Tomas Friday", pieces=self.SHORTER)
+        self.sign("Tomas Saturday")                                         # nobody has shown them the new cut
+        self.assertEqual(self.planned_signer(), "")
+        self.previewed()
+        self.sign("Tomas Sunday")
+        self.assertEqual(self.planned_signer(), "Tomas Sunday")
+        self.record(self.clinic, [dict(w, word="Shockwaves" if w["word"] == "Shockwave" else w["word"]) for w in self.t_clinic.words])
+        self.assertEqual(self.planned_signer(), "")                         # the captions they read are not these
+
+    def test_a_yes_to_a_rough_cut_holds_for_that_cut_with_its_pauses_out(self):
+        said = "so um it is"
+        rough = {"kind": "rough", "mark": "one", "pieces": [[1.0, 9.0]], "words": said, "on_screen_text": "a", "lower_third": "",
+                 "disclaimer": "", "footage_bytes": 5}
+        fine = dict(rough, kind="fine", mark=None, pieces=[[1.0, 3.0], [5.0, 9.0]], words="so it is")
+        self.assertTrue(V._still_as_watched(rough, fine, {"rough_mark": "one"}, said))
+        self.assertFalse(V._still_as_watched(rough, fine, {"rough_mark": "one"}, "so um it isn't"))         # corrected since
+        for now, clip in ((fine, {"rough_mark": "two"}), (fine, {"rough_mark": "one", "retakes": [{"n": 1}]}),
+                          (dict(fine, on_screen_text="b"), {"rough_mark": "one"}), (dict(fine, kind="rough"), {}),
+                          (dict(fine, words="it so is"), {"rough_mark": "one"}), (dict(fine, words="so it is not"), {"rough_mark": "one"}),
+                          (dict(fine, pieces=[[1.0, 3.0], [12.0, 14.0]]), {"rough_mark": "one"}), (dict(fine, words=None), {"rough_mark": "one"})):
+            self.assertFalse(V._still_as_watched(rough, now, clip, said), (now, clip))
+
+    def test_a_caption_corrected_after_the_rough_cut_was_signed_ends_the_yes(self):
+        self.sign_off(self.clinic, who="Tomas Friday")
+        clip, fine = self.clinic_clips[1], common.output_dir(self.clinic, REC, "fine", "fine-cut-report.json")
+        report = common.read_json(fine, "The report")
+        cut = dict(clip, segments=[{"cut": p, "part": "a.mov"} for p in clip["pieces"]])
+        cut["mark"] = common.cut_mark(cut)
+        rough = common.output_dir(self.clinic, REC, "rough")
+        os.makedirs(rough)
+        Path(rough, clip["file"]).write_bytes(b"rough")
+        common.write_json_atomic(os.path.join(rough, "rough-cut-report.json"), dict(report, kind="rough", clips=[cut]))
+        os.remove(fine)
+        signer = lambda: self.plan(self.clinic, clip_ids=["B1"])["clips"][0]["signed_off"]       # noqa: E731
+        self.assertEqual(signer(), "Tomas Friday")
+        common.write_json_atomic(fine, dict(report, clips=[report["clips"][0], dict(clip, rough_mark=cut["mark"])]))
+        self.assertEqual(signer(), "Tomas Friday")                          # the same cut with its pauses out
+        self.record(self.clinic, [dict(w, word="always" if w["word"] == "not" else w["word"]) for w in self.t_clinic.words])
+        self.assertEqual(signer(), "")
+
+    def test_a_sign_off_written_after_a_preview_is_a_yes_to_that_preview(self):
+        self.plan(self.clinic)
+        fingerprint = V.load_manifest(self.clinic, REC)["clips"][1]["versions"][0]["fingerprint"]
+        V._save_log(self.clinic, REC, [{"clip": "B1", "version": "v1", "preview": True, "status": "ok", "fingerprint": fingerprint}])
+        self.clinic_clips[1]["on_screen_text"] = "Safe for every single knee"          # changed after they watched, before it was used
+        self.sign_off(self.clinic)
+        self.assertEqual(self.signer(), "")
+
+    def test_an_older_sign_off_does_not_cover_words_or_footage_saved_since(self):
+        self.sign_off(self.clinic)
+        self.plan(self.clinic)
+        signed = "Tomas Okafor, 14 September 2026"
+        plan = V.load_manifest(self.clinic, REC)
+        words = Transcript.load(self.clinic, REC).path
+        cut = common.output_dir(self.clinic, REC, "fine", self.clinic_clips[1]["file"])
+        kept = common.output_dir(self.clinic, REC, V.SIGNED_FILE)
+        common.write_json_atomic(V.manifest_path(self.clinic, REC), dict(plan, planned_at="2025-01-01 00:00:00"))
+        for changed in (words, cut):
+            os.remove(kept) if os.path.exists(kept) else None               # as an older version left it
+            for path in (words, cut):
+                os.utime(path, (1704067200, 1704067200))
+            self.assertEqual(self.signer(), signed)
+            os.utime(changed)
+            self.assertEqual(self.signer(), "", changed)
+        # the footage itself replaced, then cut again at the same times by these tools
+        os.utime(cut, (1704067200, 1704067200))
+        master = os.path.join(common.recording_dir(self.clinic, REC), "talk.mp4")
+        Path(master).write_bytes(b"corrected footage")
+        V.keep_sign_offs(self.clinic, REC)
+        self.assertEqual(self.signer(), signed)                             # not cut again yet: still what they watched
+        path = os.path.join(os.path.dirname(cut), "fine-cut-report.json")
+        common.write_json_atomic(path, dict(common.read_json(path, "The report"), source_bytes=os.path.getsize(master)))
+        self.assertEqual(self.signer(), "")
+
+    def test_a_sign_off_taken_out_of_the_cut_list_is_gone(self):
+        self.clinic_clips[1]["signed_off"] = "Tomas Okafor"
+        self.sign_off(self.clinic, who="")
+        self.assertEqual(self.signer(), "")
+
     @draws
     def test_the_band_is_recognised_in_a_frame_and_missed_when_it_is_not_there(self):
         from PIL import Image, ImageDraw
@@ -540,6 +789,39 @@ class TestCaptionsAndTextOnScreen(VariantCase):
         rect = made.layer("captions").rect
         self.assertTrue(box[0] <= rect[0] and rect[2] <= box[2] and box[1] <= rect[1] and rect[3] <= box[3])
         self.assertEqual(Image.open(os.path.join(self.scratch, "c-blank.png")).getchannel("A").getbbox(), None)
+
+    @draws
+    def test_letters_the_font_does_not_have_are_an_error_and_emoji_are_left_out(self):
+        look = O.look_for(self.bakery)
+        self.assertEqual(O.drawable(look, "display", "Fresh \U0001f389 bread \u2764\ufe0f\U0001f44d\U0001f3fd", "x"), "Fresh bread \u2764")
+        for fine in ("Cr\u00e8me br\u00fbl\u00e9e, \u017b\u00f3\u0142\u0107, \u0130zmir, B\u00e1nh m\u00ec", "\u0425\u043b\u0435\u0431 1\u00bd",
+                     "\u03c8\u03c9\u03bc\u03af"):
+            self.assertEqual(O.drawable(look, "display", fine, "x"), fine)
+            self.assertTrue(O.hook_card(look, fine).width)              # the card changes font for letters its own does not have
+        for boxes in ("\u3053\u3093\u306b\u3061\u306f", "\u9762\u5305", "\ube75"):
+            with self.assertRaises(O.OverlayError) as cm:
+                O.caption_strip(look, ["bread", boxes], 0)
+            self.assertIn("Add a font", str(cm.exception))
+        with self.assertRaises(O.OverlayError) as cm:
+            O.third_tag(look, "\u05dc\u05d7\u05dd")
+        self.assertIn("right to left", str(cm.exception))
+        for sign in "\u2266\uff05\U0001f389":                               # "at most 12" must not turn into "12"
+            with self.assertRaises(O.OverlayError):
+                O.disclaimer_band(look, "Valid for ages %s 12." % sign)
+        with self.assertRaises(O.OverlayError):
+            O.hook_card(look, "Ages \u2266 12 only")
+        self.assertIsNone(O.ink_box(O.caption_strip(look, ["\U0001f389"], 0)))
+        words = [{"word": w, "start": i * 0.4, "end": i * 0.4 + 0.3} for i, w in enumerate("fresh bread today".split())]
+        for fmt in O.FORMATS:
+            made = O.compose(look, fmt, self.tmp.name, on_screen_text="\U0001f389", lower_third="\U0001f35e", duration=3.0,
+                             lines=O.caption_lines(words))
+            self.assertEqual([layer.kind for layer in made.layers], ["captions"])
+        self.assertTrue(O.preview_stamp(look, "\u5c71\u7530").width)
+        self.bakery_clips[0]["on_screen_text"] = "\u30d1\u30f3 \u306f \u7f8e\u5473\u3057\u3044"
+        self.write_report(self.bakery, self.bakery_clips)
+        plan = self.plan()
+        self.assertEqual([c["id"] for c in plan["clips"]], ["B1"])
+        self.assertIn("Add a font", plan["refused"][0]["why"])
 
     def test_the_timeline_covers_the_clip_exactly_and_a_line_comes_down_at_the_join(self):
         words = self.words()
@@ -774,6 +1056,21 @@ class TestDescriptions(VariantCase):
         self.assertEqual(drifted["sourcing"], "blocked")
         self.assertTrue(any("cleared without one" in p for p in drifted["problems"]))
 
+    def test_a_disclaimer_in_any_alphabet_is_really_looked_for(self):
+        plain = "When loading alone is not enough, shockwave is something to ask about."
+        for text in ("Это общие сведения, а не медицинский совет.", "これは一般的な情報であり、医療上の助言ではありません。",
+                     "यह सामान्य जानकारी है, चिकित्सा सलाह नहीं।"):
+            self.assertFalse(D.opens_with(plain, text))
+            self.assertTrue(D.opens_with(text + "\n\n" + plain, text))
+            self.clinic = brands.update("stride-physio", {"compliance": {"disclaimer": text, "disclaimer_on_screen": False}})
+            self.clinic_clips[1]["disclaimer"] = text
+            self.write_report(self.clinic, self.clinic_clips)
+            self.plan(self.clinic, clip_ids=["B1"], n=1)
+            for words, missing in ((plain, True), (text + "\n\n" + plain, False)):
+                D.save_store(self.clinic, REC, [{"clip": "B1", "version": "v1", "platform": "tiktok", "text": words}])
+                found = D.check_descriptions(self.clinic, REC)["descriptions"][0]["problems"]
+                self.assertEqual(any("must carry the brand's disclaimer" in p for p in found), missing, (text, found))
+
     def test_a_claim_found_nowhere_is_unverified_and_the_brands_rules_still_block(self):
         odd = self.verdict("Sourdough was invented in ancient Egypt by accident.")
         self.assertEqual(odd["sourcing"], "unverified")
@@ -947,6 +1244,14 @@ class TestDelivery(VariantCase):
         third = DL.deliver(self.bakery, REC, clip_ids=["A1"], versions=["v1"])
         self.assertEqual([v["outcome"] for v in third["videos"]], ["different"])
         self.assertEqual(video.read_bytes(), b"something a person put here")
+        for dry in (["--dry-run"], []):
+            with mock.patch("builtins.print") as said:
+                code = variants_cli.cli_variants(["deliver", "--brand", "maple-and-main", "--recording", REC, "--clip", "A1",
+                                                  "--version", "v1"] + dry)
+            told = "\n".join(str(c.args[0]) for c in said.call_args_list if c.args)
+            self.assertEqual(code, 1, dry)
+            self.assertIn("1 not delivered", told)
+            self.assertIn("still holds a different video under this name: A1-why-loaves-come-out-dense__v1.mp4", told)
         self.assertEqual(words.read_text(encoding="utf-8"), "words a person edited")
         dry = DL.deliver(self.bakery, REC, clip_ids=["B1"], dry_run=True)
         self.assertEqual({v["outcome"] for v in dry["videos"]}, {"would be delivered"})
@@ -988,6 +1293,57 @@ class TestDelivery(VariantCase):
         with self.assertRaises(VideoError):
             DL.deliver(self.bakery, REC, clip_ids=["Z9"])
 
+    def test_a_file_made_before_its_plan_was_changed_is_not_the_new_edit(self):
+        self.pretend_made(self.bakery, self.manifest)
+        self.bakery_clips[0]["on_screen_text"] = "Your oven is not broken"
+        self.write_report(self.bakery, self.bakery_clips)
+        self.plan(n=2)
+        for dry in (True, False):
+            record = DL.deliver(self.bakery, REC, watched_by="Ava Lindqvist", dry_run=dry)
+            self.assertEqual({v["clip"] for v in record["videos"]}, {"B1"})
+            self.assertTrue(all("planned again after it was made" in r["why"] for r in record["refused"]), record["refused"])
+
+    def test_a_file_whose_clip_or_captions_changed_since_is_refused_and_an_older_record_is_not(self):
+        self.pretend_made(self.bakery, self.manifest)
+        log, transcript = V.load_log(self.bakery, REC), Transcript.load(self.bakery, REC)
+        report, folder, _k = V.load_report(self.bakery, REC)
+        policy = V.speaker_policy(self.bakery, transcript, report)
+        for e in log:
+            clip = next(c for c in self.manifest["clips"] if c["id"] == e["clip"])
+            words = V.clip_words(clip["report_entry"], transcript, 0.0, policy)[0]
+            e["made_of"] = {"clip": V.sha256_of(os.path.join(folder, clip["report_entry"]["file"])),
+                            "words": V._words_mark(O.printable_words(words)[0]), "look": ""}
+        V._save_log(self.bakery, REC, log)
+        self.assertEqual(DL.deliver(self.bakery, REC, dry_run=True)["refused"], [])
+        Path(folder, self.bakery_clips[1]["file"]).write_bytes(b"cut again")
+        words = [dict(w, word="underbaked" if w["word"].startswith("underproofed") else w["word"]) for w in transcript.words]
+        self.record(self.bakery, words)
+        why = {r["clip"]: r["why"] for r in DL.deliver(self.bakery, REC, dry_run=True)["refused"]}
+        self.assertIn("transcript was corrected", why["A1"])
+        self.assertIn("cut again", why["B1"])
+        V._save_log(self.bakery, REC, [{k: v for k, v in e.items() if k != "made_of"} for e in log])
+        plan = V.load_manifest(self.bakery, REC)                            # nor did an older plan keep which file it was for
+        common.write_json_atomic(V.manifest_path(self.bakery, REC), dict(plan, clips=[
+            {k: v for k, v in c.items() if k != "source_sha256"} for c in plan["clips"]]))
+        self.assertEqual(DL.deliver(self.bakery, REC, dry_run=True)["refused"], [])
+
+    def test_a_clip_marked_drop_today_is_never_delivered(self):
+        self.pretend_made(self.bakery, self.manifest)
+        t = self.t_bakery
+        a0, a1 = TV.when(t, "Most dense loaves"), TV.when(t, "not the clock.", 0, AVA)
+        cl = TV.good_cut_list(t)
+        cl.bodies[0].hooks = [cutlist.Hook(1, a0[0], a1[1], "Most dense loaves are simply underproofed")]
+        path = common.output_dir(self.bakery, REC, common.CUT_LIST_FILE)
+        for word, out in (("SHIP", {"A1", "B1"}), ("DROP", {"B1"}), ("HOLD", {"B1"})):
+            cl.bodies[0].gate = word
+            common.write_text_atomic(path, cutlist.write(cl))
+            self.write_report(self.bakery, self.bakery_clips, cut_list=common.locate(self.bakery, path))
+            record = DL.deliver(self.bakery, REC, dry_run=True)
+            self.assertEqual({v["clip"] for v in record["videos"]}, out, word)
+        cl.bodies[0].gate = "DROP"
+        common.write_text_atomic(path, cutlist.write(cl))
+        self.assertEqual([r["id"] for r in self.plan()["refused"]], ["A1"])
+
     def test_blocked_words_are_never_written_and_unverified_ones_only_on_a_persons_say_so(self):
         self.pretend_made(self.bakery, self.manifest)
         D.save_store(self.bakery, REC, [
@@ -998,7 +1354,31 @@ class TestDelivery(VariantCase):
         self.assertTrue(all(w["outcome"].startswith("not written") for w in record["words"]))
         record = DL.deliver(self.bakery, REC, clip_ids=["A1"], allow_unverified_words=True)
         self.assertEqual(sorted(n for n in os.listdir(self.inbox) if n.endswith(".txt")), ["A1-why-loaves-come-out-dense__v2.tiktok.txt"])
-        self.assertTrue(next(w for w in record["words"] if w["version"] == "v2")["let_through_by_a_person"])
+        let = next(w for w in record["words"] if w["version"] == "v2")
+        self.assertTrue(let["let_through_by_a_person"])
+        words = "Sourdough was invented in ancient Egypt by accident."
+        self.assertEqual(let["text_sha256"], hashlib.sha256(words.encode("utf-8")).hexdigest())
+
+    def test_an_inbox_inside_the_brands_folder_is_made_when_it_is_missing(self):
+        import shutil
+        self.pretend_made(self.bakery, self.manifest)
+        shutil.rmtree(self.bakery.path("Inputs", "Edited"), ignore_errors=True)
+        self.assertEqual({v["outcome"] for v in DL.deliver(self.bakery, REC, dry_run=True)["videos"]}, {"would be delivered"})
+        self.assertFalse(os.path.exists(self.bakery.path("Inputs", "Edited")))       # a dry run makes nothing
+        self.assertEqual({v["outcome"] for v in DL.deliver(self.bakery, REC)["videos"]}, {"delivered"})
+
+    def test_an_inbox_linked_into_another_brands_folder_is_refused_and_nothing_is_made_there(self):
+        self.pretend_made(self.bakery, self.manifest)
+        try:
+            os.symlink(self.clinic.home, self.bakery.path("Link"), target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("this computer does not let a test make links")
+        self.bakery = brands.update("maple-and-main", {"video": {"inbox_folder": "Link/new"}})
+        for dry in (True, False):
+            with self.assertRaises(VideoError) as cm:
+                DL.deliver(self.bakery, REC, dry_run=dry)
+            self.assertIn("another brand", str(cm.exception))
+        self.assertFalse(os.path.exists(self.clinic.path("new")))
 
     def test_the_inbox_is_the_brands_own_and_never_another_brands(self):
         self.pretend_made(self.bakery, self.manifest)
@@ -1403,6 +1783,24 @@ class TestWithRealVideo(RealClipsCase):
         plan["clips"][0]["versions"][0]["fingerprint"] = "the plan changed"    # a finished file that no longer matches it
         common.write_json_atomic(V.manifest_path(self.bakery, REC), plan)
         self.assertEqual(V.render_variants(self.bakery, REC)["made"], first["made"])
+        t = Transcript.load(self.bakery, REC)                               # a misheard word is put right
+        self.record(self.bakery, [dict(w, word="wheat" if w["word"] == "flour" else w["word"]) for w in t.words])
+        self.assertEqual(V.render_variants(self.bakery, REC)["made"], first["made"])
+        self.assertEqual(V.render_variants(self.bakery, REC)["already"], first["made"])
+        log = V.load_log(self.bakery, REC)                                  # a record from before that was kept
+        V._save_log(self.bakery, REC, [{k: v for k, v in e.items() if k != "made_of"} for e in log])
+        self.assertEqual(V.render_variants(self.bakery, REC)["already"], first["made"])
+        cut = os.path.join(common.output_dir(self.bakery, REC, "fine"), self.bakery_clips[1]["file"])
+        for changed in (Transcript.load(self.bakery, REC).path, cut):       # saved later than a record that cannot tell what it held
+            V._save_log(self.bakery, REC, [dict({k: v for k, v in e.items() if k != "made_of"}, made_at="2025-01-01 00:00:00") for e in log])
+            for other in (Transcript.load(self.bakery, REC).path, cut):
+                os.utime(other, (1704067200, 1704067200))
+            self.assertEqual(V.render_variants(self.bakery, REC)["already"], first["made"])
+            self.assertEqual(DL.deliver(self.bakery, REC, watched_by="Ava", dry_run=True)["refused"], [])
+            os.utime(changed)
+            self.assertIn("too old to show", DL.deliver(self.bakery, REC, watched_by="Ava", dry_run=True)["refused"][0]["why"])
+            self.assertEqual(V.render_variants(self.bakery, REC)["made"], first["made"])
+            self.assertEqual(V.render_variants(self.bakery, REC)["already"], first["made"])      # once, and never again
         with open(path, "r+b") as f:
             f.truncate(2000)
         self.assertIn("changed since it was made", VF.verify(self.bakery, REC, hear=lambda p: [])["versions"][0]["problems"][0])

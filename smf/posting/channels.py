@@ -56,10 +56,10 @@ def last_result(brand):
     return state_file(brand).read()["last"]
 
 
-def _read(provider, pbid, start, end, tz, sleep):
+def _read(work, sleep):
     for attempt in range(1, TRIES + 1):
         try:
-            return R._calendar(provider, pbid, start, end, tz)
+            return work()
         except ProviderError as e:
             if attempt == TRIES or e.kind not in ("network", "server"):
                 raise
@@ -88,9 +88,9 @@ def _problem(entry, when, now):
 def check(brand, provider, now=None, sleep=time.sleep):
     """Look at every account once. Returns the result that is also saved; see the module notes."""
     R._require_provider_matches(brand, provider)
-    accounts = R._accounts(brand)
-    if not accounts:
+    if not R._accounts(brand):
         raise R.ResultsError("%s has no accounts linked yet, so there is nothing to check." % brand.name)
+    accounts, left = _read(lambda: R.readable_accounts(brand, provider), sleep)
     utc = R._utc_now(now)
     local = utc.astimezone(ZoneInfo(brand.timezone)).replace(tzinfo=None)
     tomorrow = local.date() + timedelta(days=1)
@@ -98,13 +98,15 @@ def check(brand, provider, now=None, sleep=time.sleep):
     connected = {(t["identity"], t["platform"]) for t in brand.targets(connected_only=True)}
     out = {"brand": brand.id, "name": brand.name, "checked_at": utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
            "checked_local": local.strftime("%Y-%m-%d %H:%M"), "posts": 0, "problems": [], "channels": [],
-           "could_not_read": [], "calendar": []}          # "calendar" is what the page of all brands shows
+           "could_not_read": [{"provider_brand_id": pbid, "channels": "%s as '%s'" % (platform, identity), "why": why}
+                              for pbid, platform, identity, why in left],
+           "calendar": []}                                # what the page of all brands shows
     for pbid, platforms in sorted(accounts.items()):
         names = {p: "%s as '%s'" % (p, i) for p, i in platforms.items()}
         everything = " and ".join(names[p] for p in sorted(names))
         try:
-            entries = _read(provider, pbid, local - timedelta(days=BACK_DAYS), local + timedelta(days=AHEAD_DAYS),
-                            brand.timezone, sleep)
+            entries = _read(lambda pbid=pbid: R._calendar(provider, pbid, local - timedelta(days=BACK_DAYS), local + timedelta(
+                days=AHEAD_DAYS), brand.timezone), sleep)
         except ProviderError as e:
             out["could_not_read"].append({"provider_brand_id": pbid, "channels": everything, "why": str(e)})
             continue

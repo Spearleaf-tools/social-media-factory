@@ -252,6 +252,26 @@ class TestATitleIsCheckedAgainstItsOwnBrand(YouTubeCase):
         self.assertEqual(problems, [], "a year used as a label is not a fact about the world")
         self.assertTrue(any("year" in w for w in warnings))
 
+    def test_minutes_are_a_promise_only_when_they_are_the_videos_own(self):
+        for title, n in (("Dough in under 8 minutes", 8), ("A 5-minute guide to rye", 5), ("Shaping a loaf (6 min)", 6),
+                         ("Learn sourdough in the next 5 minutes", 5), ("Rye, a 12 minutes video", 12),
+                         ("Rye in the next 9 minutes (a 4-minute video)", 4),
+                         ("Should you wait 5 minutes before you slice bread?", None), ("Lose 20 minutes a day", None),
+                         ("Wait 5 min before you slice", None), ("Give it 1 minute first", None)):
+            self.assertEqual(T.promised_minutes(title), n, title)
+        for title in ("Learn sourdough in the next 5 minutes", "Learn sourdough, a 5-minute video"):
+            self.assertIn("promises 5 minutes and the plan is 20", " ".join(T.check_title(self.bakery, title, length_minutes=20)[0]))
+            self.assertEqual(T.check_title(self.bakery, title, length_minutes=5)[0], [])
+        grounding.add_fact(self.bakery, "Let a loaf rest for 5 minutes before you slice it", "Our bench notes", fact_id="rest-5")
+        title = "Should you wait 5 minutes before you slice bread?"
+        self.assertEqual(T.check_title(self.bakery, title, length_minutes=7)[0], [], "no promise about a 7 minute video")
+        script = S.parse(SCRIPT.replace("because a warm", "and rest it for 45 minutes after every fold, because a warm"))
+        self.assertTrue(any("45" in p for p in S.check(self.bakery, script, self.packaged_bakery_video())[0]))
+        self.assertTrue(any("20" in p for p in TH.validate_spec(self.bakery, {"layout": "words", "text": "Lose 20 minutes"})))
+        self.assertTrue(DK.validate(self.bakery, {"slides": [{"type": "statement", "text": "Rise by 40 minutes"}]})[0])
+        self.assertEqual(grounding.ground_draft(T.claims_only("In the next 7 minutes you will see it. A 7-minute video."),
+                                                self.bakery)["ungrounded"], [])
+
     def test_length_limits_are_a_problem_at_the_platforms_cap_and_advice_before_it(self):
         self.assertTrue(any("allows 100" in p for p in T.check_title(self.bakery, "A" * 101)[0]))
         problems, warnings = T.check_title(self.bakery, "A very long title about bread that keeps going past sixty characters")
@@ -356,6 +376,22 @@ class TestTheCheckReadsThePackageInPlainWords(YouTubeCase):
         with self.assertRaises(YouTubeError):
             V.add_title(self.bakery, b, "Why is my sourdough dense? (again)", "no-such-pattern")
 
+    def test_a_title_option_can_be_dropped_and_the_chosen_one_stays(self):
+        b = self.packaged_bakery_video()
+        for number in (0, 4):
+            with self.assertRaises(YouTubeError):
+                V.drop_title(b, number)
+        with self.assertRaises(YouTubeError) as e:
+            V.drop_title(b, 3)
+        self.assertIn("chosen title", str(e.exception))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = cli_youtube(["titles", "--brand", "maple-and-main", "--video", b["video_id"], "--drop", "1"])
+        self.assertEqual(rc, 0, out.getvalue())
+        saved = V.load(self.bakery, b["video_id"])
+        self.assertEqual([o["text"] for o in saved["titles"]], [o["text"] for o in b["titles"][1:]])
+        self.assertEqual(saved["chosen_title"], b["chosen_title"])
+
     def test_the_ask_only_ever_points_at_an_offer_the_brand_really_has(self):
         b = V.new_video(self.clinic, topic="Shin pain", today="2026-06-11")
         with self.assertRaises(YouTubeError) as e:
@@ -411,6 +447,10 @@ class TestChaptersFollowThePlatformsRules(YouTubeCase):
         found = D.parse_chapters("Intro line\n00:00 The question\n04:30 - The poke test\n1:02:03 Late one\n12:345 not a time")
         self.assertEqual(found, [{"at": 0, "title": "The question"}, {"at": 270, "title": "The poke test"},
                                  {"at": 3723, "title": "Late one"}])
+        chapters, left = D.read_chapters("Chapters\n[00:00] The question\n(00:40) Short\n03:00 \u2013 The poke test\n9:99 no\n")
+        self.assertEqual([(c["at"], c["title"]) for c in chapters], [(0, "The question"), (40, "Short"), (180, "The poke test")])
+        self.assertEqual(left, ["Chapters", "9:99 no"])
+        self.assertEqual(D.parse_chapters("[00:40] The short answer"), [], "in a description YouTube may not read brackets")
         self.assertEqual(D.format_chapters(found).splitlines()[0], "00:00 The question")
 
     def test_every_rule_that_makes_the_platform_drop_the_chapters_is_a_problem(self):
@@ -438,6 +478,9 @@ class TestChaptersFollowThePlatformsRules(YouTubeCase):
         text = D.build(self.bakery, b)
         lines = text.splitlines()
         self.assertEqual(lines[0], "How do I know when dough has proofed enough?")
+        tags = ["#Br\u00f6tchen", "Cr\u00e8me Br\u00fbl\u00e9e", "\u30d1\u30f3\u4f5c\u308a", "\u0930\u094b\u091f\u0940", "home_baking"]
+        spoken = D.build(self.bakery, dict(b, description=dict(b["description"], hashtags=tags))).splitlines()[-1]
+        self.assertEqual(spoken, "#Br\u00f6tchen #Cr\u00e8meBr\u00fbl\u00e9e #\u30d1\u30f3\u4f5c\u308a #\u0930\u094b\u091f\u0940 #homebaking")
         self.assertIn("https://example.com/classes", lines[1], "the link is in the first two lines")
         self.assertLess(text.index("Chapters"), text.index("#sourdough"))
         self.assertEqual(D.check(self.bakery, text, keyword=b["keyword"], link="https://example.com/classes"), ([], []))
@@ -660,6 +703,56 @@ class TestTheQuestionSlate(YouTubeCase):
         self.assertEqual({g["head"]: g["decision"] for g in rebuilt["groups"]}["what does proofing"], "approve",
                          "decisions survive a rebuild from fresh exports")
 
+    def test_a_second_export_keeps_every_decision_note_and_video(self):
+        corpus = self.build()
+        key = {g["head"]: g["key"] for g in corpus["groups"]}
+        Q.apply_decisions(self.bakery, {"brand": "maple-and-main", "decisions": {
+            key["how to store sourdough bread"]: {"decision": "approve", "note": "the rye", "splits": ["best way to keep sourdough bread"]},
+            key["how to spot fake sourdough"]: {"decision": "park"}}})
+        Q.make_briefs(self.bakery, "film", identity="person", today="2026-06-11")
+
+        def ruled():
+            return {g["head"]: tuple(g[k] for k in Q.RULED) for g in Q.load(self.bakery)["groups"] if any(g[k] for k in Q.RULED)}
+        before = ruled()
+        self.assertEqual(len(before), 3)
+        self.assertTrue(before["best way to keep sourdough bread"][2], "it has a video of its own")
+        for csv_text in (KEYWORDS_CSV, "Keyword,Volume\nhow to brew tea,90\nhow to store sourdough bread,900\n"):
+            again = self.build(csv_text=csv_text)
+            self.assertEqual(ruled(), before)
+            phrases = [m["keyword"] for g in again["groups"] for m in g["members"]]
+            self.assertEqual(len(phrases), len(set(phrases)))
+        self.assertEqual(again["kept_from_before"], 2)
+        self.assertNotIn("why is my sourdough dense", phrases, "what nobody ruled on follows the new export")
+        self.build(settings={"same_meaning": [["bread", "sourdough"]]}, csv_text="Keyword,Volume\nhow to brew tea,90\n")
+        self.assertEqual(ruled(), before, "a changed word list moves the keys, not the decisions")
+        slate = Path(Q.folder(self.bakery), Q.CORPUS_NAME)
+        slate.write_text("{ damaged", encoding="utf-8")
+        with self.assertRaises(Exception):
+            self.build()
+        self.assertEqual(slate.read_text(encoding="utf-8"), "{ damaged", "a slate that cannot be read is not written over")
+
+    def test_titles_above_the_headings_other_alphabets_and_european_numbers_are_read(self):
+        google = self.files / "Keyword Stats.csv"
+        google.write_bytes(("Keyword Stats 2026-12-01 at 10_00_00\nDecember 1, 2025 - November 30, 2026\n"
+                            "Keyword\tCurrency\tAvg. monthly searches\tCompetition\tSearches: Dec 2025\n"
+                            "why is my loaf dense\tUSD\t1300\tLow\t900\n").encode("utf-16"))
+        self.assertEqual([(r["keyword"], r["volume"], r["difficulty"]) for r in Q.read_keywords(str(google))],
+                         [("why is my loaf dense", 1300, 25)])
+        rows = Q.read_keywords(self.put("de.csv", "Keyword;Volume;CPC\nbrot backen;1.300;0,45\nroggen;1.234.500;0.125\nteig;90;\n"))
+        self.assertEqual([(r["volume"], r["cpc"]) for r in rows], [(1300, 0.45), (1234500, 0.125), (90, 0.0)])
+        self.assertEqual(Q.read_keywords(self.put("en.csv", "Keyword,Volume,CPC\nrye,\"1,300\",1.234\n"))[0]["volume"], 1300)
+        words = ["\u30d1\u30f3\u4f5c\u308a", "\u98df\u30d1\u30f3", "\u0445\u043b\u0435\u0431 \u0434\u043e\u043c\u0430",
+                 "\u0930\u094b\u091f\u0940"]
+        corpus = self.build(csv_text="Keyword,Volume\n" + "".join("%s,500\n" % w for w in words))
+        self.assertEqual(sorted(g["head"] for g in corpus["groups"]), sorted(words), "four phrases, four videos")
+        self.assertEqual({g["tier"] for g in corpus["groups"]}, {"film"})
+        self.assertEqual(Q.plain("Cr\u00e8me br\u00fbl\u00e9e: don\u2019t \u2014 r\u00f8d_x"), "creme brulee dont rd x", "Latin keys never moved")
+        export = self.put("no volume.csv", "Keyword,Clicks\nrye starter,3\n")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            cli_youtube(["questions", "build", "--brand", "maple-and-main", "--file", export])
+        self.assertIn("no column of monthly searches", out.getvalue())
+
     def test_approved_groups_become_videos_with_the_phrase_locked_in(self):
         corpus = self.build()
         rulings = {"brand": "maple-and-main", "decisions": {g["key"]: {"decision": "approve"} for g in corpus["groups"]
@@ -805,6 +898,13 @@ class TestAThumbnailSpecIsCheckedInPlainWords(YouTubeCase):
                             TH.validate_spec(self.clinic, {"layout": "words", "text": "Cures shin splints"})))
         self.assertEqual(TH.validate_spec(self.bakery, {"layout": "words", "text": "Cures shin splints"}), [])
 
+    def test_two_concepts_never_share_a_file(self):
+        with self.assertRaises(YouTubeError) as e:
+            TH.render(self.bakery, [{"name": "a-small", "layout": "words", "text": "Too soon"},
+                                    {"name": "a", "layout": "words", "text": "Just right"}], self.files / "thumbs")
+        self.assertIn("named like those of 'a-small'", str(e.exception))
+        self.assertFalse((self.files / "thumbs").exists(), "it stops before anything is drawn")
+
     def test_words_that_repeat_the_title_earn_a_nudge(self):
         self.assertTrue(TH.advice({"layout": "words", "text": "Why sourdough is dense"}, "Why is my sourdough dense?"))
         self.assertEqual(TH.advice({"layout": "words", "text": "Looked ready. Was not."}, "Why is my sourdough dense?"), [])
@@ -836,9 +936,13 @@ class TestEveryStepNeedsABrand(YouTubeCase):
         b = V.new_video(self.bakery, topic="Proofing", identity="person", today="2026-06-11")
         V.set_call_to_action(self.bakery, b, "comparing")
         V.save(self.bakery, b)
-        rc, said = self.run_cli("set", "--brand", "maple-and-main", "--video", b["video_id"], "--offer", "weekend-class")
+        asked = []
+        with mock.patch("smf.youtube.youtube_cli.tag_words", lambda _b, words, *_a: (asked.append(words) or words, False)):
+            rc, said = self.run_cli("set", "--brand", "maple-and-main", "--video", b["video_id"], "--offer", "weekend-class")
         self.assertEqual(rc, 0, said)
-        self.assertEqual(V.load(self.bakery, b["video_id"])["call_to_action"]["offer_id"], "weekend-class")
+        cta = V.load(self.bakery, b["video_id"])["call_to_action"]
+        self.assertEqual(cta["offer_id"], "weekend-class")
+        self.assertEqual(asked, ["https://example.com/classes"], "its link is given the video's tag, as with a stage")
 
     def test_changing_one_part_of_the_ask_keeps_the_parts_nobody_changed(self):
         brands.update("maple-and-main", {"offers": [{"id": "bread-box", "name": "Bread box", "what": "A loaf every week.",
@@ -895,7 +999,8 @@ class TestEveryStepNeedsABrand(YouTubeCase):
         self.assertEqual(rc, 0, said)
         thumbs = self.put("thumbs.json", [{"layout": "words", "text": "Looked ready.\nWas not.", "accent": "not"}])
         self.assertEqual(self.run_cli("thumbnail", "--brand", "maple-and-main", "--video", vid, "--spec", thumbs, "--check")[0], 0)
-        self.assertEqual(self.run_cli("thumbnail", "--brand", "maple-and-main", "--video", vid, "--choose", "a")[0], 0)
+        self.assertEqual(V.load(self.bakery, vid)["thumbnails"], [], "looking at a concept saves nothing")
+        self.assertEqual(self.run_cli("thumbnail", "--brand", "maple-and-main", "--video", vid, "--spec", thumbs, "--choose", "a")[0], 0)
         rc, said = self.run_cli("check", "--brand", "maple-and-main", "--video", vid, "--final")
         self.assertEqual(rc, 0, said)
         self.assertEqual(self.run_cli("status", "--brand", "maple-and-main", "--video", vid, "--set", "packaged")[0], 0)
@@ -959,6 +1064,17 @@ class TestPicturesReallyDraw(YouTubeCase):
         self.assertTrue(report["all_legible"])
         self.assertTrue(all("built-in" in f for f in report["fonts"].values()), "an empty brand needs no fonts of its own")
 
+    def test_a_redraw_that_fails_half_way_changes_nothing(self):
+        out = Path(self.tmp.name) / "thumbs"
+        TH.render(self.bakery, [{"name": "a", "layout": "words", "text": "Looked ready.\nWas not."},
+                                {"name": "b", "layout": "words", "text": "Poke it first"}], out)
+        before = {p.name: p.read_bytes() for p in out.iterdir()}
+        with self.assertRaises(YouTubeError) as e:
+            TH.render(self.bakery, [{"name": "a", "layout": "words", "text": "Never use salt"},
+                                    {"name": "b", "layout": "words", "text": "Pneumonoultramicroscopic" * 3}], out)
+        self.assertIn("Nothing was changed", str(e.exception))
+        self.assertEqual({p.name: p.read_bytes() for p in out.iterdir()}, before)
+
     def test_the_small_size_check_really_measures_the_pixels(self):
         from PIL import Image, ImageDraw
         faint = Path(self.tmp.name) / "faint.png"
@@ -975,6 +1091,10 @@ class TestPicturesReallyDraw(YouTubeCase):
         measured = TH.measure_small(tiny, [(72, 56, 1136, 560)])
         self.assertFalse(measured["legible"])
         self.assertIn("pixels tall", measured["why"])
+        _files, report = TH.render(self.bakery, [
+            {"name": "a", "layout": "words", "text": "Gr\u00f6\u00dfe z\u00e4hlt"}, {"name": "b", "layout": "words", "text": "P\u00e2te\n\u00e0 pain"},
+            {"name": "c", "layout": "words", "text": "Ngon \u1ede\nN\u1ed9i"}], Path(self.tmp.name) / "marks")
+        self.assertEqual([row["legible"] for row in report["thumbnails"]], [True] * 3, "a dot over a letter is not a line of words")
 
     def test_a_three_slide_deck_draws_for_the_bakery_and_for_an_empty_brand(self):
         spec = {"name": "proofing", "identity": "person", "slides": [
@@ -1005,6 +1125,28 @@ class TestPicturesReallyDraw(YouTubeCase):
         self.assertIn("Slide 2", str(e.exception))
         self.assertEqual(list(out.glob("*.png")), [])
 
+        _files, report = DK.render(self.empty, {"slides": spec["slides"][:1] + [{"type": "statement", "text": "Watch the dough"},
+                                                                               {"type": "next", "title": "Shaping"}]}, out)
+        (out / "my own notes.png").write_bytes(b"theirs")
+        before = {p.name: p.read_bytes() for p in out.iterdir()}
+        with self.assertRaises(YouTubeError):
+            DK.render(self.empty, spec, out)
+        self.assertEqual({p.name: p.read_bytes() for p in out.iterdir()}, before, "a finished deck is not touched")
+        files, report = DK.render(self.empty, {"slides": [{"type": "list", "title": "Remember", "items": ["Press", "Wait"]}]}, out)
+        self.assertEqual(sorted(p.name for p in out.iterdir()), sorted([f.name for f in files] + [DK.REPORT_NAME, "my own notes.png"]),
+                         "no slide of the last deck stays among the new ones")
+
+    def test_a_phone_photo_is_shown_the_way_up_it_was_taken(self):
+        from PIL import Image
+        photo = Path(self.bakery.kit_dir) / "photos" / "turned.jpg"
+        im = Image.new("RGB", (300, 200), (150, 90, 40))
+        exif = im.getexif()
+        exif[0x0112] = 6                                    # "turn me", as phones write for an upright picture
+        im.save(photo, exif=exif)
+        page = DK._draw_picture({"image": "Brand/brand-kit/photos/turned.jpg"}, None, self.bakery)
+        width, height = (int(n) for n in re.search(r"width:(\d+)px;height:(\d+)px", page).groups())
+        self.assertLess(width, height)
+
     def test_the_command_line_draws_into_the_videos_own_folder(self):
         b = V.new_video(self.bakery, topic="Proofing", identity="person", today="2026-06-11")
         thumbs = self.put("thumbs.json", [{"layout": "words", "text": "Looked ready.\nWas not."}])
@@ -1016,6 +1158,15 @@ class TestPicturesReallyDraw(YouTubeCase):
         self.assertTrue((folder / "thumb-a.png").is_file() and (folder / "thumb-a-small.png").is_file())
         self.assertIn("reads at feed size", out.getvalue())
         self.assertFalse(re.search(r"/(Users|home|tmp|var)/", out.getvalue()), "no file paths at the person")
+
+        cli = ["thumbnail", "--brand", "maple-and-main", "--video", b["video_id"]]
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(cli_youtube(cli + ["--choose", "a"]), 0)
+        measure = TH.measure_small
+        with redirect_stdout(out), mock.patch.object(TH, "measure_small", lambda *a: dict(measure(*a), legible=False, why="faint")):
+            cli_youtube(cli + ["--spec", thumbs])
+        self.assertIn("no thumbnail is chosen", out.getvalue())
+        self.assertEqual(V.load(self.bakery, b["video_id"])["chosen_thumbnail"], "", "one that now fails is not kept")
 
 
 

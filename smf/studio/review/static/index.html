@@ -7,7 +7,7 @@
 <title>Social Media Factory review</title>
 <!-- The icon is drawn right here, so the page asks nobody for a file. The only web address in
      this whole page is the SVG format's own name inside that drawing; nothing is fetched from it. -->
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23111111'/%3E%3Cpath d='M9 16.5l5 5 9-11' fill='none' stroke='%23ffffff' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231B1714'/%3E%3Cpath d='M19 12l17.85 10.5H19z' fill='%23F8B822'/%3E%3Cpath d='M19 26h23.8L53 32l-10.2 6H19z' fill='%23FB8B22'/%3E%3Cpath d='M19 41.5h17.85L19 52z' fill='%23F8B822'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="mc/app.css">
 <script id="theme">try{if(localStorage.getItem("mc-theme")==="dark")document.documentElement.classList.add("mc-dark")}catch(e){}</script>
 <style>
@@ -272,16 +272,16 @@ kbd { font: inherit; font-size: 12px; font-weight: 700; border: 1px solid var(--
   // What to say next, word for word as Help's "What you can make" has it (a test holds the two together).
   var NEXT = [
     ["Have them booked for you. This needs Metricool.",
-      "For [brand], preview the approved posts, accounts and times. Wait for my yes before scheduling anything."],
+      "For [brand], show me what would go out: each approved post with its account, date, time and caption. Schedule nothing until I say yes."],
     ["Or post them yourself. Free, and needs no account.",
-      "For [brand], save the approved content in a ready-to-post folder I can upload by hand."]];
+      "For [brand], save everything I approved in a folder that is ready to post, so I can put it up myself."]];
   var SEEN_SHARE = 0.8;      // this much of the card (or of the screen, for a tall card) ...
   var SEEN_AFTER_MS = 700;   // ... for this long counts as "looked at". Scrolling past does not.
 
   var S = { info: null, posts: new Map(), shown: [], current: null,
     filters: { platform: "", identity: "", state: "", pillar: "", day: "", changed: false },
     editing: null, remaking: null, refusing: null, picked: new Set(), open: new Set(), stale: new Set(),
-    ticked: new Set(), rest: false, mine: [], down: false, retry: null, watcher: null, timers: new Map(), keys: true };
+    ticked: new Set(), busy: new Set(), base: null, all: [], keyUp: true, rest: false, mine: [], down: false, retry: null, watcher: null, timers: new Map(), keys: true };
 
   try { S.keys = localStorage.getItem("smf-review-keys") !== "off"; } catch (e) { /* private window */ }
   if (window.matchMedia("(max-width: 560px)").matches) document.getElementById("filter-box").open = false;   // a phone starts with the posts
@@ -371,7 +371,7 @@ kbd { font: inherit; font-size: 12px; font-weight: 700; border: 1px solid var(--
     if (down === S.down) return;
     S.down = down;
     document.body.classList.toggle("is-down", down);
-    if (down && !S.retry) S.retry = setInterval(function () { load(true, true); }, 5000);
+    if (down && !S.retry) S.retry = setInterval(function () { load(true); }, 5000);
     if (!down && S.retry) { clearInterval(S.retry); S.retry = null; }
   }
 
@@ -384,11 +384,13 @@ kbd { font: inherit; font-size: 12px; font-weight: 700; border: 1px solid var(--
     setTimeout(function () { t.remove(); }, bad ? 7000 : 3500);
   }
 
-  function load(quiet, keepTyping) {
+  function load(quiet) {
     return call("api/batch").then(function (info) {
       S.info = info;
+      info.posts.forEach(keep);
+      var id = writing(), was = id && S.posts.get(id);
       S.posts = new Map(info.posts.map(function (p) { return [p.id, p]; }));
-      if (keepTyping && S.editing) { drawTop(); drawRail(); return; }    // reconnecting must not wipe an open editor
+      if (was && !S.posts.has(id)) S.posts.set(id, was);               // gone from the batch: what was typed can still be copied
       S.stale.clear();
       drawAll();
       var asked = decodeURIComponent(location.hash.slice(1));          // the board links straight to one post
@@ -403,10 +405,13 @@ kbd { font: inherit; font-size: 12px; font-weight: 700; border: 1px solid var(--
     return call("api/post/" + encodeURIComponent(id)).then(function (data) { take(data.post); });
   }
 
-  function take(post) {                 // a fresh copy of one post arrived
+  function keep(post) {                 // "I have checked the facts" was said about the words shown then, not about new ones
     var old = S.posts.get(post.id);
     if (!old || old.content_sha !== post.content_sha || old.status !== post.status) S.ticked.delete(post.id);
     S.posts.set(post.id, post);
+  }
+  function take(post) {                 // a fresh copy of one post arrived
+    keep(post);
     S.stale.delete(post.id);
     redraw(post.id);
     drawTop(); drawRail();
@@ -440,7 +445,7 @@ kbd { font: inherit; font-size: 12px; font-weight: 700; border: 1px solid var(--
       else if (s === "fix") out.fix++;
       else if (!waiting(p) || !canApprove(p)) return;
       else if (p.needs_acknowledgement) out.facts++;
-      else if (!p.seen) out.unseen++;
+      else if (!p.seen || (S.editing === id && S.base.content_sha !== p.content_sha)) out.unseen++;   // or its editor shows another version
       else out.go.push(p);
     });
     return out;
@@ -605,11 +610,20 @@ kbd { font: inherit; font-size: 12px; font-weight: 700; border: 1px solid var(--
       m ? plainFinding(p, m[2]) : text, m ? h("span", { class: "sr-only", text: " (rule: " + m[1] + ")" }) : null);
   }
 
+  function boxed(text) { return (text || "").replace(/\r\n?/g, "\n"); }   // as a box holds it: it writes every line break one way
+  function addPart(el) {
+    var n = el.querySelectorAll('textarea[name^="thread-"]').length;
+    var ta = h("textarea", { id: "ed-" + el.dataset.id + "-thread-" + n, name: "thread-" + n, rows: "3" });
+    ta.was = "";
+    var above = el.querySelectorAll(".live"), last = above[above.length - 1];
+    last.after(h("label", { "for": ta.id, text: "Part " + (n + 2) }), ta, h("p", { class: "live", data: { liveFor: "thread-" + n }, "aria-live": "polite" }));
+    return ta;
+  }
   function editor(p) {
     var box = h("div", { class: "editor" }), id = "ed-" + p.id;
     function area(name, label, value, platformCounted) {
       var ta = h("textarea", { id: id + "-" + name, name: name, rows: "4", spellcheck: "true" });
-      ta.value = value || "";
+      ta.value = ta.was = boxed(value);
       box.append(h("label", { "for": id + "-" + name, text: label }), ta);
       if (platformCounted) box.append(h("p", { class: "live", data: { liveFor: name }, "aria-live": "polite" }));
       return ta;
@@ -775,15 +789,27 @@ kbd { font: inherit; font-size: 12px; font-weight: 700; border: 1px solid var(--
       h("p", { class: "hint", text: "Enter turns it down · Esc cancels. You can undo this." }));
   }
 
+  // What is being typed on a post is moved to its new card, never drawn again. An editor nobody typed in is drawn
+  // again like the rest: it shows the post's words, so they must be the words a yes is given to.
+  function sameBoxes(old, fresh, p) {
+    var now = fresh.querySelector(".editor, .row"), was = now && old && old.querySelector(".editor, .row");
+    if (!was || was.className !== now.className) return;
+    if (S.editing === p.id && !typedIn(was)) { S.base = p; return; }
+    now.replaceWith(was);
+    return was;
+  }
+  function stay(at, moved, id) {        // where the cursor was: the same box, or the one drawn in its place
+    return moved && moved.contains(at) ? at : at.tagName === "TEXTAREA" && $(at.id) || $("card-" + id);
+  }
   function redraw(id) {
-    var p = S.posts.get(id), old = $("card-" + id);
+    var p = S.posts.get(id), old = $("card-" + id), at = document.activeElement;
     if (!p || !old) return;
-    var hadFocus = old.contains(document.activeElement);
-    var fresh = card(p);
+    var hadFocus = old.contains(at);
+    var fresh = card(p), moved = sameBoxes(old, fresh, p);
     old.replaceWith(fresh);
     if (S.watcher) S.watcher.observe(fresh);
     if (S.editing === id) liveCheck(fresh, p);
-    if (hadFocus) fresh.focus({ preventScroll: true });
+    if (hadFocus) stay(at, moved, id).focus({ preventScroll: true });
   }
 
   // What needs nothing from the person sits behind one button. A post behind it is not on the page at all, so it is
@@ -802,16 +828,19 @@ kbd { font: inherit; font-size: 12px; font-weight: 700; border: 1px solid var(--
   function showRestFor(id) { if (S.shown.indexOf(id) < 0 && !S.editing) { S.rest = true; drawFeed(); } }
 
   function drawFeed() {
-    var feed = $("feed"), list = Array.from(S.posts.values()).filter(passes);
+    var held = writing();                                                 // unsaved typing keeps its post in sight, wherever it belongs now
+    var feed = $("feed"), list = Array.from(S.posts.values()).filter(function (p) { return passes(p) || p.id === held; });
     // posts that need a fix come first, so nothing broken hides at the bottom of a long week
     var fix = list.filter(function (p) { var s = stateOf(p); return s === "fix" || s === "reapprove"; }).sort(inOrder);
-    var ready = list.filter(waiting).filter(function (p) { return fix.indexOf(p) < 0; }).sort(inOrder);
-    var rest = list.filter(function (p) { return !onYou(p); }).sort(inOrder);
+    var ready = list.filter(function (p) { return waiting(p) || p.id === held; }).filter(function (p) { return fix.indexOf(p) < 0; }).sort(inOrder);
+    var rest = list.filter(function (p) { return !onYou(p) && p.id !== held; }).sort(inOrder);
     var asked = !!S.filters.state;                                        // they chose which posts to see, so none is held back
     S.shown = fix.concat(ready, S.rest || asked ? rest : []).map(function (p) { return p.id; });
     if (S.current && S.shown.indexOf(S.current) < 0) S.current = null;
     if (S.watcher) S.watcher.disconnect();
     S.timers.forEach(clearTimeout); S.timers.clear();
+    var open = S.editing || S.remaking || S.refusing, old = open && $("card-" + open), at = document.activeElement;
+    if (open && S.shown.indexOf(open) < 0) { S.editing = S.remaking = S.refusing = open = null; S.picked.clear(); }
     feed.textContent = "";
     if (!S.posts.size) { feed.append(h("p", { class: "empty", text: "There are no posts in this batch yet." })); return; }
     if (!list.length) {
@@ -832,11 +861,16 @@ kbd { font: inherit; font-size: 12px; font-weight: 700; border: 1px solid var(--
     byDay(ready);
     if (rest.length && !asked) feed.append(restButton(rest));
     if (S.rest || asked) byDay(rest);
+    if (open) {
+      var again = $("card-" + open), hadFocus = old && old.contains(at), moved = sameBoxes(old, again, S.posts.get(open));
+      if (S.editing) liveCheck(again, S.posts.get(open));
+      if (hadFocus) stay(at, moved, open).focus({ preventScroll: true });
+    }
     watch();
   }
 
   function drawAll() {
-    drawTop(); drawRail(); drawFeed();
+    drawFeed(); drawTop(); drawRail();                                    // the feed first: "all I have seen" counts what it shows
     if (S.info) $("foot").textContent = "Nothing on this page posts anything. It only records your decisions in the batch on this computer. " +
       "When you are done, ask your AI to make your ready-to-post folder. " + S.info.brand.times;
   }
@@ -891,24 +925,69 @@ kbd { font: inherit; font-size: 12px; font-weight: 700; border: 1px solid var(--
     call("api/post/" + encodeURIComponent(id) + "/seen", { content_sha: p.content_sha }).then(function (data) {
       var el = $("card-" + id);
       var busy = S.editing === id || S.remaking === id || S.refusing === id || (el && el.contains(document.activeElement));
-      if (busy) { S.posts.set(id, data.post); drawTop(); drawRail(); } else take(data.post);   // never redraw over typing
+      if (busy) { keep(data.post); drawTop(); drawRail(); } else take(data.post);   // never redraw over typing
     }, function (e) { if (e.status === 409 && e.data.post && S.editing !== id) take(e.data.post); });
   }
 
   // ---------- doing things ----------
   function act(p, action, payload, done) {
     if (S.down) { say("This page has lost touch with the Factory. Nothing is being saved.", true); return Promise.resolve(false); }
+    if (S.busy.has(p.id)) return Promise.resolve(false);            // the second press of a double click
+    if (S.editing === p.id && action !== "edit") return Promise.resolve(finishFirst());
+    if (movedOn(p)) return Promise.resolve(false);
     payload = payload || {};
     payload.rev = p.rev;
+    S.busy.add(p.id);
     return call("api/post/" + encodeURIComponent(p.id) + "/" + action, payload).then(function (data) {
+      S.busy.delete(p.id);
       take(data.post);
       if (done) { say(done); S.mine.push(p.id); }
       return true;
     }, function (e) {
-      if (e.status === 409) { S.stale.add(p.id); if (e.data.post) S.posts.set(p.id, e.data.post); redraw(p.id); }
+      S.busy.delete(p.id);
+      if (e.data.post) keep(e.data.post);
+      if (S.editing === p.id && e.status === 409) { if (e.data.post) catchUp(e.data.post); else say(e.message + " Your words are still here.", true); }
+      else if (e.status === 409) { S.stale.add(p.id); redraw(p.id); }
       else if (e.status) say(e.message, true);
       return false;
     });
+  }
+  // The post moved on while its words were being typed. What the person typed stays, every other box takes the new
+  // words, and a box both changed says what the post says now.
+  function catchUp(p) {
+    var el = $("card-" + p.id), box = el.querySelector(".editor"), order = el.querySelector(".order");
+    el.querySelectorAll(".now").forEach(function (note) { note.remove(); });
+    while (el.querySelectorAll('textarea[name^="thread-"]').length < p.thread.length) addPart(el);
+    el.querySelectorAll("textarea").forEach(function (ta) {
+      var part = /^thread-(\d+)$/.exec(ta.name), now = boxed(part ? p.thread[part[1]] : p[ta.name]);
+      if (ta.value === ta.was) ta.value = now;
+      else if (now !== ta.was) ta.after(h("p", { class: "note stop now", text: "Changed by something else too. It now says: " + (now || "(nothing)") }));
+      ta.was = now;
+    });
+    if (order && JSON.stringify(p.media) !== JSON.stringify(S.base.media)) {      // other pictures: the order was about the old ones
+      var next = editor(p).querySelector(".order");
+      if (next) order.replaceWith(next); else order.remove();
+    }
+    S.base = p;
+    box.prepend(h("p", { class: "note stop now", role: "alert", text: p.locked ?
+      "This post has gone out or been exported since you opened it, so it cannot be changed here. Copy your words if you need them, then press Cancel." :
+      "Not saved yet: this post was changed by something else while you were typing. Your words are still here. Look them over and press Save again." }));
+    if (!typedIn(box)) say("This post was changed by something else. These are its words now.", true);
+    redraw(p.id);
+    box.querySelector(".now").scrollIntoView({ block: "center" });
+  }
+  function movedOn(p) { if (S.stale.has(p.id)) { say("This post has changed. Press “Show the latest version” and read it first.", true); return true; } }
+  function finishFirst() { say("Save or cancel what you are writing first.", true); return false; }
+  function writing() { return unsaved() ? S.editing || S.remaking || S.refusing : null; }
+  function unsaved() {                  // is there typing that would be lost?
+    var id = S.editing || S.remaking || S.refusing, el = id && $("card-" + id);
+    if (!el) return false;
+    if (S.picked.size || Array.prototype.some.call(el.querySelectorAll(".row input[type=text]"), function (i) { return i.value.trim(); })) return true;
+    return typedIn(el);
+  }
+  function typedIn(el) {
+    return Array.prototype.some.call(el.querySelectorAll("textarea"), function (ta) { return ta.value !== ta.was; }) ||
+      Array.prototype.some.call(el.querySelectorAll(".order li"), function (li, i) { return +li.dataset.index !== i || li.classList.contains("dropped"); });
   }
   function approve(p, thenNext) {
     if (!canApprove(p)) return say(p.approve_block, true);
@@ -927,16 +1006,23 @@ kbd { font: inherit; font-size: 12px; font-weight: 700; border: 1px solid var(--
   }
   function openEditor(p) {
     if (p.locked) return say("This post has already gone out or been exported, so it cannot be changed here.", true);
-    closeRows();
-    var other = S.editing; S.editing = p.id;
-    if (other && other !== p.id) redraw(other);
-    redraw(p.id);
+    if (movedOn(p)) return;
+    if (S.editing !== p.id) {
+      if (unsaved()) return finishFirst();
+      closeRows();
+      var other = S.editing; S.editing = p.id; S.base = p;
+      if (other) redraw(other);
+      redraw(p.id);
+    }
     var ta = document.querySelector("#card-" + CSS.escape(p.id) + " textarea");
     if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
   }
   function closeEditor() { var id = S.editing; S.editing = null; if (id) { redraw(id); var el = $("card-" + id); if (el) el.focus({ preventScroll: true }); } }
-  function saveEditor(p) {
-    var el = $("card-" + p.id), payload = {}, thread = [];
+  function saveEditor() {
+    var p = S.base, el = $("card-" + p.id), payload = {}, thread = [];       // saved as a change to the version it was opened on
+    if (S.busy.has(p.id)) return;
+    var boxes = el.querySelectorAll("textarea");
+    function hold(on) { boxes.forEach(function (ta) { ta.readOnly = on; }); }    // nothing typed after Save may be lost
     el.querySelectorAll("textarea").forEach(function (ta) {
       if (ta.name.indexOf("thread-") === 0) thread.push(ta.value); else payload[ta.name] = ta.value;
     });
@@ -944,9 +1030,12 @@ kbd { font: inherit; font-size: 12px; font-weight: 700; border: 1px solid var(--
     var order = el.querySelector(".order");
     if (order) payload.media_order = Array.prototype.filter.call(order.children, function (li) { return !li.classList.contains("dropped"); })
       .map(function (li) { return +li.dataset.index; });
+    hold(true);
     act(p, "edit", payload).then(function (ok) {
+      hold(false);
       if (!ok) return;
-      S.editing = null; S.mine.push(p.id); redraw(p.id);
+      if (S.editing === p.id) S.editing = null;
+      S.mine.push(p.id); redraw(p.id);
       var now = S.posts.get(p.id), n = (now.lint_errors || []).length;
       say(n ? "Saved. " + plural(n, "problem", "problems") + " still to fix."
         : now.sourcing !== "passed" ? "Saved. Its facts have not been checked against your own material." : "Saved. It passed every check.");
@@ -954,7 +1043,9 @@ kbd { font: inherit; font-size: 12px; font-weight: 700; border: 1px solid var(--
     });
   }
   function openRow(p, which) {
-    if (S.editing) return;
+    if (unsaved()) return finishFirst();
+    if (movedOn(p)) return;
+    var other = S.editing; S.editing = null; if (other) redraw(other);
     if (p.locked) return say("This post has already gone out or been exported, so it cannot be changed here.", true);
     var same = S[which] === p.id;
     closeRows();
@@ -967,15 +1058,14 @@ kbd { font: inherit; font-size: 12px; font-weight: 700; border: 1px solid var(--
     var el = $("card-" + p.id), typed = el.querySelector('input[name="remake-note"]').value.trim();
     var note = Array.from(S.picked).concat(typed ? [typed] : []).join("; ");
     var kind = el.querySelector('select[name="kind"]').value;
-    closeRows();
-    act(p, "remake", { note: note, kind: kind }, "Remake asked for. Press U to undo.");
+    act(p, "remake", { note: note, kind: kind }, "Remake asked for. Press U to undo.").then(function (ok) { if (ok && S.remaking === p.id) closeRows(); });
   }
   function sendRefuse(p) {
     var note = $("card-" + p.id).querySelector('input[name="refuse-note"]').value.trim();
-    closeRows();
-    act(p, "reject", { note: note }, "Turned down. Press U to undo.");
+    act(p, "reject", { note: note }, "Turned down. Press U to undo.").then(function (ok) { if (ok && S.refusing === p.id) closeRows(); });
   }
   function undoMine() {
+    if (S.editing) return finishFirst();
     while (S.mine.length) {
       var p = S.posts.get(S.mine.pop());
       if (p) { showRestFor(p.id); setCurrent(p.id, true); return act(p, "undo", {}, null).then(function (ok) { if (ok) say("Put back the way it was."); }); }
@@ -988,11 +1078,14 @@ kbd { font: inherit; font-size: 12px; font-weight: 700; border: 1px solid var(--
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok, no); else no();
   }
   function setFilter(name, value) {
+    if (unsaved()) { drawTop(); return finishFirst(); }                   // the choice goes back to what is showing
     S.filters[name] = value;
     drawAll();
     if (!S.current && S.shown.length) setCurrent(S.shown[0], false);
+    return true;
   }
   function clearFilters() {
+    if (unsaved()) return finishFirst();
     S.filters = { platform: "", identity: "", state: "", pillar: "", day: "", changed: false };
     drawAll();
     if (S.shown.length) setCurrent(S.shown[0], false);
@@ -1000,7 +1093,9 @@ kbd { font: inherit; font-size: 12px; font-weight: 700; border: 1px solid var(--
 
   // ---------- approve all ----------
   function openAll() {
+    if (unsaved()) return finishFirst();
     var split = bulkSplit(), body = $("all-body"), left = h("ul");
+    S.all = split.go.map(function (p) { return { id: p.id, rev: p.rev, content_sha: p.content_sha }; });   // a yes to these, as they are now
     body.textContent = "";
     body.append(h("p", null, "Of the posts showing now, approve ", h("b", { text: plural(split.go.length, "post", "posts") }),
       " that you have looked at, that passed every check, and whose facts were checked."));
@@ -1013,10 +1108,11 @@ kbd { font: inherit; font-size: 12px; font-weight: 700; border: 1px solid var(--
     $("all").showModal();
   }
   function runAll() {
-    var go = bulkSplit().go;
+    var go = S.all;
+    S.all = [];
     $("all").close();
     if (!go.length) return;
-    call("api/approve-all", { posts: go.map(function (p) { return { id: p.id, rev: p.rev, content_sha: p.content_sha }; }) })
+    call("api/approve-all", { posts: go })
       .then(function (data) {
         return load(true).then(function () {
           say("Approved " + data.approved.length + (data.skipped.length ? ". Left " + data.skipped.length + " alone: " + data.skipped[0].reason + "." : "."));
@@ -1052,10 +1148,12 @@ kbd { font: inherit; font-size: 12px; font-weight: 700; border: 1px solid var(--
     if (S.current !== p.id) setCurrent(p.id, false);
     if (!btn) return;
     var a = btn.dataset.act, li;
+    // the second click of a double click lands on whatever button has moved under the pointer by then: it means nothing
+    if (ev.detail > 1 && /^(approve|edit|save|cancel|remake|refuse|close-rows|remake-go|refuse-go|undo|latest)$/.test(a)) return;
     if (a === "open") { S.open.has(p.id) ? S.open.delete(p.id) : S.open.add(p.id); redraw(p.id); }
     else if (a === "approve") approve(p, false);
     else if (a === "edit") openEditor(p);
-    else if (a === "save") saveEditor(p);
+    else if (a === "save") saveEditor();
     else if (a === "cancel") closeEditor();
     else if (a === "remake") openRow(p, "remaking");
     else if (a === "refuse") openRow(p, "refusing");
@@ -1068,8 +1166,7 @@ kbd { font: inherit; font-size: 12px; font-weight: 700; border: 1px solid var(--
     else if (a === "tick") { btn.checked ? S.ticked.add(p.id) : S.ticked.delete(p.id); redraw(p.id); var again = $("ack-" + p.id); if (again) again.focus(); }
     else if (a === "chip") { var c = btn.dataset.chip; S.picked.has(c) ? S.picked.delete(c) : S.picked.add(c); btn.setAttribute("aria-pressed", String(S.picked.has(c))); }
     else if (a === "add-tweet") {
-      var n = el.querySelectorAll('textarea[name^="thread-"]').length, ta = h("textarea", { id: "ed-" + p.id + "-thread-" + n, name: "thread-" + n, rows: "3" });
-      btn.parentNode.before(h("label", { "for": ta.id, text: "Part " + (n + 2) }), ta, h("p", { class: "live", data: { liveFor: "thread-" + n }, "aria-live": "polite" }));
+      var ta = addPart(el);
       liveCheck(el, p); ta.focus();
     }
     else if (a === "earlier" || a === "later") {
@@ -1100,8 +1197,9 @@ kbd { font: inherit; font-size: 12px; font-weight: 700; border: 1px solid var(--
     var p = el ? S.posts.get(el.dataset.id) : S.posts.get(S.current);
 
     if (typing && el && p) {                                          // inside a card's own boxes
+      if (ev.repeat && ev.key === "Enter" && (combo || active.name === "refuse-note")) return ev.preventDefault();
       if (ev.key === "Escape") { ev.preventDefault(); S.editing ? closeEditor() : closeRows(); }
-      else if (ev.key === "Enter" && combo && S.editing === p.id) { ev.preventDefault(); saveEditor(p); }
+      else if (ev.key === "Enter" && combo && S.editing === p.id) { ev.preventDefault(); saveEditor(); }
       else if (ev.key === "Enter" && combo && S.remaking === p.id) { ev.preventDefault(); sendRemake(p); }
       else if (ev.key === "Enter" && S.refusing === p.id && active.name === "refuse-note") { ev.preventDefault(); sendRefuse(p); }
       return;
@@ -1112,14 +1210,15 @@ kbd { font: inherit; font-size: 12px; font-weight: 700; border: 1px solid var(--
     if (ev.key === "?") { ev.preventDefault(); $("keys-on").checked = S.keys; return $("keys").showModal(); }
     if (active && active.tagName === "BUTTON" && (ev.key === " " || ev.key === "Enter")) return;   // let buttons be buttons
     var k = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
+    if (ev.repeat && !/^(j|k|ArrowDown|ArrowUp)$/.test(k)) return ev.preventDefault();   // a held key only moves: one press, one thing done
+    if (k === "a") { if (!S.keyUp) return; S.keyUp = false; }                            // some keyboards send a held key as new presses
 
     if (k === "j" || k === "ArrowDown") { ev.preventDefault(); step(1); }
     else if (k === "k" || k === "ArrowUp") { ev.preventDefault(); step(-1); }
     else if (k === "u" && ev.shiftKey) { ev.preventDefault(); undoMine(); }
     else if (k === "f") { ev.preventDefault();
       var nets = [""].concat(Array.from(new Set(Array.from(S.posts.values()).map(function (x) { return x.platform; }))).sort());
-      setFilter("platform", nets[(nets.indexOf(S.filters.platform) + 1) % nets.length]);
-      say(S.filters.platform ? "Showing " + (NETWORKS[S.filters.platform] || S.filters.platform) + " only." : "Showing every network."); }
+      if (setFilter("platform", nets[(nets.indexOf(S.filters.platform) + 1) % nets.length])) say(S.filters.platform ? "Showing " + (NETWORKS[S.filters.platform] || S.filters.platform) + " only." : "Showing every network."); }
     else if (/^[1-9]$/.test(k)) { var d = days().filter(Boolean)[+k - 1]; if (d) { ev.preventDefault(); setFilter("day", S.filters.day === d ? "" : d); } }
     else if (!p) return;
     else if (k === " ") { ev.preventDefault(); S.open.has(p.id) ? S.open.delete(p.id) : S.open.add(p.id); redraw(p.id); }
@@ -1129,6 +1228,9 @@ kbd { font: inherit; font-size: 12px; font-weight: 700; border: 1px solid var(--
     else if (k === "x") { ev.preventDefault(); openRow(p, "refusing"); }
     else if (k === "u") { ev.preventDefault(); act(p, "undo", {}, null).then(function (ok) { if (ok) say("Put back the way it was."); }); }
   });
+
+  document.addEventListener("keyup", function (ev) { if (ev.key.toLowerCase() === "a") S.keyUp = true; });
+  window.addEventListener("blur", function () { S.keyUp = true; });    // a key let go in another window still counts as up
 
   // a broken image becomes words, not an empty box
   document.addEventListener("error", function (ev) {

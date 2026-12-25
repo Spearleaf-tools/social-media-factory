@@ -26,6 +26,7 @@ import sqlite3
 import sys
 import tempfile
 import time
+import unicodedata
 from zoneinfo import ZoneInfo, available_timezones
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -57,6 +58,16 @@ def _type_ok(value, expected):
     }.get(expected, True)
 
 
+# Writing that puts no spaces between words says in three or four signs what takes ten letters in English.
+UNSPACED = "\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
+
+
+def text_length(text):
+    """How much a text says, in letters: a sign of Japanese, Chinese, Thai and the like counts as three."""
+    text = (text or "").strip()
+    return len(text) + 2 * len(re.findall("[%s]" % UNSPACED, text))
+
+
 def _validate(value, schema, where, out):
     t = schema.get("type")
     if t and not _type_ok(value, t):
@@ -66,7 +77,7 @@ def _validate(value, schema, where, out):
     if "enum" in schema and value not in schema["enum"]:
         out.append("%s must be one of: %s" % (where, ", ".join(str(e) for e in schema["enum"])))
     if isinstance(value, str):
-        if len(value.strip()) < schema.get("minLength", 0):
+        if text_length(value) < schema.get("minLength", 0):
             out.append("%s is empty or too short" % where)
         if schema.get("pattern") and value and not re.match(schema["pattern"], value):
             out.append("%s has an unexpected format (%s)" % (where, schema.get("about", schema["pattern"])))
@@ -161,7 +172,7 @@ def validate(data):
         if n.lower() in own:
             problems.append("'%s' is on both the never-mention list and the own-brands list" % n)
     for text in _all_strings(data):
-        if "TODO" in text:
+        if TODO.search(text):
             warnings.append("some answers are still to fill in")
             break
     for offer in data.get("offers", []):
@@ -284,11 +295,13 @@ def strategy_notes(data):
     return notes
 
 
+# The template's own marker: "TODO: what", or nothing but TODO. "Enviamos TODO tipo de paquetes" is an answer.
+TODO = re.compile(r"\bTODO\s*[:)\]]|(?:^|[:(\[|>*\u2013\u2014-])\s*TODO\s*(?:$|[|.\u2013\u2014-])", re.M)
 # The words people leave where an answer should be. Each is matched as a marker, not as ordinary
 # prose: "Link to add" or "(to add)", never "ideas to add value"; "Not collected", never "have not
 # collected their loaf".
 PLACEHOLDER_MARKERS = (
-    ("TODO", re.compile(r"\bTODO\b")),
+    ("TODO", TODO),
     ("Link to add", re.compile(r"\blinks? to add\b", re.I)),
     ("to add", re.compile(r"\(\s*to add\s*\)|(?:^[\s>*|-]*|[:–—-]\s*)to add\s*[.)]?\s*$", re.I | re.M)),
     ("Not collected", re.compile(r"(?:^[\s>*|-]*|\(|:\s*)not collected\b", re.I | re.M)),
@@ -342,6 +355,11 @@ def _strings_with_paths(node, where):
         for i, v in enumerate(node, 1):
             for item in _strings_with_paths(v, "%s[%d]" % (where, i)):
                 yield item
+
+
+def answered(text):
+    """True for words somebody gave: not empty, and not the template's own TODO."""
+    return isinstance(text, str) and bool(text.strip()) and not TODO.search(text)
 
 
 def _all_strings(node):
@@ -519,9 +537,33 @@ def load(brand_id, allow_invalid=False):
 
 
 # ----------------------------------------------------------------------------- new brand
+BRAND_ID = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
+_NO_ACCENT = str.maketrans({"\u00f8": "o", "\u0142": "l", "\u0111": "d", "\u00f0": "d", "\u00fe": "th", "\u00e6": "ae", "\u0153": "oe", "\u0131": "i"})
+
+
 def slugify(name):
-    s = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
-    return s[:40] or "brand"
+    plain = unicodedata.normalize("NFKD", name.casefold().translate(_NO_ACCENT))
+    s = re.sub(r"[^a-z0-9]+", "-", "".join(c for c in plain if not unicodedata.combining(c))).strip("-")
+    return s[:40].strip("-") or "brand"
+
+
+def new_id(name):
+    """A free id for a new brand of this name. One whose name leaves too little to make an id from is "brand", and the next
+    "brand-2". A brand with this very name keeps its own id, however an earlier version spelled it: `create` then says it is
+    there already. A folder that holds any file is somebody's, also without its settings."""
+    same = lambda text: " ".join(unicodedata.normalize("NFKC", str(text or "")).split()).casefold()      # noqa: E731
+    for brand_id in list_brands():
+        try:
+            if same(_read_master(os.path.join(CLIENT_DIR, brand_id)).get("name")) == same(name):
+                return brand_id
+        except (BrandError, AttributeError):
+            continue                                    # damaged: no name to compare
+    base = slugify(name or "")
+    base = base if BRAND_ID.match(base) else "brand-" + base
+    wanted, n = base, 2
+    while any(files for _dir, _dirs, files in os.walk(os.path.join(CLIENT_DIR, wanted))):
+        wanted, n = "%s-%d" % (base[:37].strip("-"), n), n + 1
+    return wanted
 
 
 # Windows refuses to swap a file in while another program has it open for a moment (antivirus
@@ -702,12 +744,13 @@ CREATE TABLE IF NOT EXISTS posts_written (
 def create(brand_id, name, answers=None):
     """Create a complete, EMPTY brand: every folder, the settings file, and an empty proof
     library with its tables. A brand with no wins, no photos and no past posts is a normal brand."""
-    if not re.match(r"^[a-z0-9][a-z0-9-]{1,40}$", brand_id or ""):
+    if not BRAND_ID.match(brand_id or ""):
         raise BrandError("a brand id is short and lowercase: letters, numbers and dashes (for example %s)"
-                         % slugify(name or "my brand"))
+                         % new_id(name or "my brand"))
     home = os.path.join(CLIENT_DIR, brand_id)
     if os.path.exists(os.path.join(home, MASTER)):
-        raise BrandError("a brand called '%s' already exists. Nothing was changed." % brand_id)
+        raise BrandError("a brand called '%s' already exists. Nothing was changed. If this is another one, give it an id of its "
+                         "own with --id." % brand_id)
 
     data = blank_master(brand_id, name)
     answers = dict(answers or {})
@@ -1088,6 +1131,19 @@ def _remove_derived_text(path, force, report):
 
 
 # ----------------------------------------------------------------------------- verbs
+def _read_answers(path):
+    try:
+        with open(path, "r", encoding="utf-8-sig") as f:
+            answers = json.load(f)
+    except OSError:
+        raise BrandError("The answers file could not be found or opened: %s. Nothing was changed." % path)
+    except ValueError:
+        raise BrandError("The answers file is empty or damaged, so nothing was changed: %s" % path)
+    if not isinstance(answers, dict):
+        raise BrandError("The answers file does not hold a group of settings, so nothing was changed: %s" % path)
+    return answers
+
+
 def cli_new(args):
     import argparse
     ap = argparse.ArgumentParser(prog="factory.py new-brand")
@@ -1095,12 +1151,8 @@ def cli_new(args):
     ap.add_argument("--id")
     ap.add_argument("--answers", help="a JSON file of answers collected during onboarding")
     a = ap.parse_args(args)
-    answers = None
-    if a.answers:
-        with open(a.answers, "r", encoding="utf-8-sig") as f:
-            answers = json.load(f)
     try:
-        brand = create(a.id or slugify(a.name), a.name, answers)
+        brand = create(a.id or new_id(a.name), a.name, _read_answers(a.answers) if a.answers else None)
     except BrandError as e:
         print(str(e))
         return 1
@@ -1119,9 +1171,7 @@ def cli_update(args):
     ap.add_argument("--answers", required=True, help="a JSON file holding only the settings that changed")
     a = ap.parse_args(args)
     try:
-        with open(a.answers, "r", encoding="utf-8-sig") as f:
-            answers = json.load(f)
-        brand = update(a.brand, answers)
+        brand = update(a.brand, _read_answers(a.answers))
     except (BrandError, OSError, ValueError) as e:
         print(str(e))
         return 1
@@ -1137,6 +1187,7 @@ def cli_update(args):
 
 CHECK_USAGE = """
 python factory.py check-brand <id>       is this brand's settings file complete and sane
+python factory.py check-brand --brand <id>  the same
 python factory.py check-brand <id> <id>  several brands
 python factory.py check-brand            every brand on this computer (it only reads)
 """
@@ -1144,9 +1195,11 @@ python factory.py check-brand            every brand on this computer (it only r
 
 def cli_check(args):
     from smf import bootstrap
-    _opts, words, rc = bootstrap.read_options(args, "check-brand", CHECK_USAGE, words=True)
+    opts, words, rc = bootstrap.read_options(args, "check-brand", CHECK_USAGE, values=("--brand",), words=True)
     if rc is not None:
         return rc
+    if opts.get("--brand"):
+        words = [opts["--brand"]] + [w for w in words if w != opts["--brand"]]
     ids = words or list_brands()
     if not ids:
         print("No brands yet. Say 'onboard my brand' in the chat to add one.")

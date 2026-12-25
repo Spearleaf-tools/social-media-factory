@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import html
 import logging
 import os
 import re
@@ -49,12 +50,14 @@ import socket
 import threading
 import traceback
 import webbrowser
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from flask import Flask, Response, jsonify, request, send_file
 from werkzeug.exceptions import HTTPException
 
 from smf.board_all import door
+from smf.onboarding_page import whats_next
+from smf.posting import overview as O
 from smf.studio import earlier as E
 from smf.studio.files import StudioError
 from smf.studio.review import board as B
@@ -116,11 +119,46 @@ def lock_down(resp):
     return resp
 
 
-def page_file(name):
-    """One of this page's own files. Inside Mission Control it carries Mission Control's top bar; alone it has none."""
+def left_out_notice(left_out):
+    """The batches this page could not open with the others, above the posts: which, why, and a way to them."""
+    rows = []
+    for path, why in left_out:
+        name = os.path.basename(path)
+        link = ' <a href="%s/batch/%s/">Open it by itself</a>' % (html.escape(request.script_root), quote(name)) \
+            if request.script_root and why.extra.get("opens_alone") else ""
+        rows.append('<p class="note stop"><b>%s</b> is not on this page. %s%s</p>' % (html.escape(name), html.escape(why.message), link))
+    return '<div class="notes" id="left-out" role="status" style="max-width:732px;margin:16px auto 0">%s</div>\n' % "".join(rows) \
+        if rows else ""
+
+
+def page_file(name, notice=""):
+    """One of this page's own files. Inside Mission Control it carries Mission Control's top bar; alone it has none.
+    `notice` is ready to show (whoever calls escapes a brand's own words)."""
     with open(os.path.join(STATIC_DIR, name), "r", encoding="utf-8") as f:
-        text = f.read()
+        text = f.read().replace('<div id="shell">', notice + '<div id="shell">', 1)
     return own_page(door.with_bar(text, "pipeline") if request.script_root else text)
+
+
+# A page of a few words where the posts would be, in the same look and with the same bar.
+WORDS_PAGE = """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Social Media Factory review</title><link rel="stylesheet" href="/mc/app.css">%(theme)s
+<style>%(style)s</style></head><body>
+%(bar)s
+<div class="hero"><div class="hero-in"><div><p class="eyebrow">Social Media Factory review</p><h1>%(title)s</h1></div></div></div>
+<main><div class="card first">%(words)s</div><p style="display:flex;flex-wrap:wrap;gap:10px;margin-top:16px">%(links)s</p></main>%(script)s</body></html>
+"""
+
+
+def words_page(title, words, links, status, scripts=(), bar=True):
+    """`title` and `words` are ready to show (whoever calls escapes a brand's own words); `links` is [(address, words)].
+    `scripts` is which of the Factory's own two it runs: THEME keeps it dark for whoever chose dark, SCRIPT copies."""
+    tag = lambda s, at="": "<script%s>%s</script>" % (at, s) if s in scripts else ""
+    page = WORDS_PAGE % {"title": title, "words": words, "style": whats_next.CARD_STYLE, "bar": door.BAR_HERE,
+                         "theme": tag(door.THEME, ' id="theme"'), "script": tag(whats_next.SCRIPT),
+                         "links": " ".join('<a class="menu" href="%s">%s</a>' % (html.escape(to), what) for to, what in links)}
+    return Response(door.with_bar(page, "pipeline") if bar else page, status, mimetype="text/html",
+                    headers={"Content-Security-Policy": allow(*scripts) if scripts else CONTENT_POLICY})
 
 
 def create_app(brand, batch_paths, board=False):
@@ -129,28 +167,43 @@ def create_app(brand, batch_paths, board=False):
     else) before anything is served.
 
     `board=True` is for opening the board: a brand with no posts yet, or with a batch that cannot
-    be opened, still gets its board. The review page beside it then opens every batch if they open
-    together, else the newest one that opens, else answers with the reason it could not open."""
+    be opened, still gets its board. The review page beside it then opens every batch that can be opened with
+    the newest, and names the ones it left out. With none, it says that nothing is written yet, or why it could not open."""
     from smf.board_all import mission                    # late: it reads the board, which reads this page's store
 
     brand = open_brand(brand)
     paths = list(batch_paths or [])
-    store, closed = None, None
-    for tried in ([paths] + [[p] for p in reversed(paths)] if board else [paths]):
-        try:
-            store = BatchStore(brand, tried)
-            break
-        except Refusal as e:
-            closed = closed or e
-    if store is None and not board:
-        raise closed
+    store, closed, left_out = None, None, [] if board else None
+    try:
+        store = BatchStore(brand, paths, left_out)
+    except Refusal as e:
+        if not board:
+            raise
+        closed = e
     app = Flask(__name__, static_folder=None)
     app.config["REVIEW_STORE"] = store
+
+    def no_posts():
+        """True when there is nothing to review because nothing is written yet. A batch that cannot be opened is not that."""
+        return not paths or (store is not None and O._batches(brand) == ([], []))
+
+    def in_place_of_posts():
+        inside = bool(request.script_root)                  # in Mission Control; opened by itself it has no Home and no bar
+        links = ([("/?client=%s#home" % quote(brand.id), "Home")] if inside else []) + [("board", "The whole brand on one board")]
+        if no_posts():
+            return words_page("Nothing to review <em>yet</em>", "<h3>Write my first post</h3><p>%s has no posts yet. Say this to your "
+                              "AI to write the first one, then read it and approve it here.</p>%s"
+                              % (html.escape(brand.name), whats_next._copy(whats_next.FIRST_REQUEST.format(brand=brand.name))),
+                              links, 200, (door.THEME, whats_next.SCRIPT), inside)
+        return words_page("Your posts <em>could not be opened</em>", "<p>%s</p>" % html.escape(closed.message), links, closed.status,
+                          (door.THEME,), inside)
 
     # --- who may talk to it ---------------------------------------------------------------
     @app.before_request
     def only_this_computer():
         turn_away_outsiders()
+        if request.path == "/" and request.method == "GET" and board and (store is None or no_posts()):
+            return in_place_of_posts()
         if store is None and not (request.path.startswith(("/board", "/api/board", "/mc")) or request.path in mission.PATHS):
             raise closed                                  # the board is open; the review page says why it is not
 
@@ -205,7 +258,7 @@ def create_app(brand, batch_paths, board=False):
     # --- reading --------------------------------------------------------------------------
     @app.get("/")
     def index():
-        return page_file("index.html")
+        return page_file("index.html", left_out_notice(left_out or []))
 
     @app.get("/api/batch")
     def api_batch():
@@ -284,8 +337,8 @@ def create_app(brand, batch_paths, board=False):
     @app.get("/api/board")
     def api_board():
         open_now = {os.path.basename(p) for p in store.files} if store else set()
-        data = B.board(brand, in_review=open_now)
-        data["review_open"] = store is not None
+        data = mission.board_details(brand, open_now)
+        data["review_open"] = store is not None and not no_posts()
         return jsonify(data)
 
     @app.get("/api/board/script/<batch>/<script_id>")

@@ -129,20 +129,39 @@ FIT_SCRIPT = r"""
       }
       return moved;
     };
-    let bad = sticking(), rounds = 0;
-    while (bad.length && rounds++ < 120) {
-      const leads = inside.filter(el => el.dataset.soft && size(el) > parseFloat(el.dataset.soft));
-      const moved = leads.length ? step(leads, el => parseFloat(el.dataset.soft))
-                                 : step(inside, el => parseFloat(el.dataset.min || '0'));
-      if (!moved) break;
-      bad = sticking();
+    const settle = () => {
+      let bad = sticking(), rounds = 0;
+      while (bad.length && rounds++ < 120) {
+        const leads = inside.filter(el => el.dataset.soft && size(el) > parseFloat(el.dataset.soft));
+        const moved = leads.length ? step(leads, el => parseFloat(el.dataset.soft))
+                                   : step(inside, el => parseFloat(el.dataset.min || '0'));
+        if (!moved) break;
+        bad = sticking();
+      }
+      return bad;
+    };
+    let bad = settle();
+    if (bad.length && 'stack' in box.dataset) {     // two texts that do not fit side by side go one above the other
+      for (const el of inside) el.style.fontSize = started.get(el) + 'px';
+      box.classList.add('stacked');
+      bad = settle();
     }
-    const lim = limits();
+    const lim = limits(), room = lim.right - lim.left;
     for (const item of bad) {
-      const r = inkBox(item.el);
-      report.problems.push({field: item.el.dataset.fit, kind: item.kind, text: item.el.innerText || '',
-        need: item.kind === 'wide' ? r.width : r.height,
-        have: item.kind === 'wide' ? (lim.right - lim.left) : (lim.bottom - lim.top)});
+      const r = inkBox(item.el), problem = {field: item.el.dataset.fit, kind: item.kind, text: item.el.innerText || '',
+        need: r.width, have: room, beside: []};
+      if (item.kind === 'tall') {
+        // What sticks out is whatever came last. What has to be shortened is what takes the most room.
+        const inks = [{el: item.el, ink: r}, ...inside.map(el => ({el, ink: inkBox(el)})).filter(x => x.ink.height)];
+        const most = inks.reduce((a, b) => b.ink.height > a.ink.height ? b : a);
+        problem.field = most.el.dataset.fit; problem.text = most.el.innerText || '';
+        problem.need = Math.max(...inks.map(x => x.ink.bottom)) - Math.min(...inks.map(x => x.ink.top));
+        problem.have = lim.bottom - lim.top;
+      } else if (r.width <= room) {                 // it fits on its own: it is the text beside it that leaves no room
+        problem.beside = own.filter(el => el !== item.el && el.innerText && inkBox(el).top < r.bottom && inkBox(el).bottom > r.top)
+          .map(el => el.innerText);
+      }
+      report.problems.push(problem);
     }
   }
   // Texts in the same group finish at the size of the smallest one. Making text smaller can
@@ -170,6 +189,9 @@ FONT_SCRIPT = """
 
 def _too_long_message(label, problem):
     text = " ".join((problem.get("text") or "").split())
+    if problem.get("beside"):
+        return ('%s: these do not fit beside each other, even at the smallest readable size: %s. Shorten one of them, or take '
+                'it out.' % (label, " and ".join('"%s"' % " ".join(t.split()) for t in problem["beside"] + [text])))
     lines = [ln.strip() for ln in (problem.get("text") or "").splitlines() if ln.strip()] or [text]
     if problem.get("kind") == "wide":
         culprit = max((w for ln in lines for w in ln.split()), key=len, default=text)
@@ -177,6 +199,10 @@ def _too_long_message(label, problem):
     else:
         culprit = max(lines, key=len)
         advice = "Shorten it, or split the idea over two slides."
+    if problem.get("field") in ("wordmark", "footer line"):
+        advice = ("It is the brand's %s, from its settings (visual: %s). Use a shorter one there."
+                  % (("name", "wordmark") if problem["field"] == "wordmark" else ("footer line", "handle")))
+        culprit = text
     hint = ""
     need, have = float(problem.get("need") or 0), float(problem.get("have") or 0)
     if need > have > 0 and problem.get("kind") != "wide":

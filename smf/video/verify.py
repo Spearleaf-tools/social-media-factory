@@ -209,6 +209,7 @@ def verify(brand, recording, only=None, hear=None, say=None):
             if not made:
                 continue
             path = brand.path(*made["file"].split("/"))
+            old = V.out_of_date(brand, recording, manifest, report, clip, v, made, transcript, policy)
             row = {"clip": clip["id"], "version": v["version"], "file": made["file"], "problems": [], "looks": [],
                    "checks": {}}
             results.append(row)
@@ -219,6 +220,9 @@ def verify(brand, recording, only=None, hear=None, say=None):
             if row["sha256"] != made.get("sha256"):
                 row["problems"].append("the file has changed since it was made, so the record of what is in it no "
                                        "longer holds. Make it again")
+                continue
+            if old:
+                row["problems"].append(old)
                 continue
             if not decodes_cleanly(path):
                 row["problems"].append("it does not play all the way through")
