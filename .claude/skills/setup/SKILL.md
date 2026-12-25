@@ -18,6 +18,13 @@ raw output at them, and never show a file path unless they ask where something i
    new one, and put the new one in the file.
 3. Setup is safe to repeat. If anything is interrupted, run the same command again.
 
+**If they updated the Social Media Factory, or came from another AI app:** run setup again (Step 1; it is
+safe to repeat), then doctor (Step 3), then go straight to "Keys and your AI tool" below. Real keys may
+already be in this folder, and the check that protected them in the other app may not be running in this
+one. After an update, Mission Control has to be closed and opened once so the new version is the one running:
+`factory.py boards --stop`, or, when they keep it always on, off and on again (the **review** skill's
+all-brands.md, "Keep it always on").
+
 ## Step 1. Is there any Python on this computer?
 
 Try these one at a time until one prints a version of 3.8 or newer. Stop at the first that works.
@@ -32,8 +39,8 @@ Try these one at a time until one prints a version of 3.8 or newer. Stop at the 
 downloads one small installer program into this folder, which then fetches a private Python and
 runs the normal setup. It needs no admin password and changes nothing else on the computer.
 
-- Mac or Linux: `sh install/first-run.sh`
-- Windows: `powershell -NoProfile -ExecutionPolicy Bypass -File install\first-run.ps1`
+- Mac or Linux: `sh smf/install/first-run.sh`
+- Windows: `powershell -NoProfile -ExecutionPolicy Bypass -File smf\install\first-run.ps1`
 
 On a Mac, if `python3 --version` opens a pop-up asking to install "command line developer
 tools", tell them to click Cancel. That pop-up is Apple's, it is a large unrelated download, and
@@ -41,6 +48,9 @@ the first-run script does not need it.
 
 Setup prints five short steps. The fourth (the page renderer) is the big download, a couple of
 hundred megabytes. Tell them that is normal and roughly how long it may take on their connection.
+The first time it finishes, it also opens Mission Control in their browser, and says so: tell them that page
+is theirs to keep open. If it says the page could not open, or that something else is using it, setup still
+worked: carry on in the chat.
 
 **If setup stops with an error:** read the message, it is written in plain words. The usual
 cause is a blocked or dropped download. Run the same command again once. If it fails the same
@@ -69,7 +79,7 @@ Tell them the result in one sentence. If something shows PROBLEM, fix it before 
 
 Run `factory.py status`. Do not read the list to them. Ask what they want to do, then tell them
 what that needs. Writing posts and scripts, making carousels, reviewing and saving a ready-to-post
-folder need **nothing** beyond Claude: say so first.
+folder need **nothing** beyond the AI app they already use: say so first.
 
 **Every service, what it's for, what it costs and how to set it up is in `smf/services.json`**
 (the same words, laid out for people, are in `SERVICES.md`). Read it there; never quote a price
@@ -77,7 +87,7 @@ from memory. If a service's `checked` date is more than 90 days old, don't state
 it was last checked and give them the price page (`source`) to look at.
 
 Say the cost **before** they go and sign up, and what kind of spending it is (`spending`): a
-**subscription** charges on a date whatever they use (Metricool, Claude); a **free plan** is never
+**subscription** charges on a date whatever they use (Metricool, most AI apps); a **free plan** is never
 charged, but **paid plans** renew monthly whatever they use (Apify, ElevenLabs); **prepaid credit**
 runs out, possibly slightly over (OpenAI). Never call a reminder or an alert a limit. Nobody should
 discover a paid plan halfway through.
@@ -97,6 +107,39 @@ that service from `smf/services.json` and go **one step at a time**, waiting for
 The `always` rules hold throughout. If they're setting it up for someone else, the business owns the
 account; a helper gets their own login where the service has one, never the owner's password.
 
+### Keys and your AI tool
+
+**Before any key is added**, find out whether the keys check is running in the app you are in, exactly as
+`AGENTS.md` says under "How well keys are protected in your tool". Tell them the result in one sentence:
+
+- **On** (you saw it block): "This app has a check that helps stop me from showing your keys by accident."
+- **Not confirmed:** help them approve it first, the way the table in `AGENTS.md` says for this app, then
+  test again. If it still isn't seen to work, treat it as none.
+- **None:** "In this app, nothing but my instructions stops a key from being shown." Then let them choose:
+  1. **No keys at all.** Writing, scripts, visuals, review and the ready-to-post folder all work.
+  2. **Keys kept in Doppler**, a separate store for keys, instead of in this folder (below). That lowers
+     the risk. It is not a wall: an app that can run commands on this computer could still ask Doppler.
+  3. **Do the work that needs a key in an app where the check is on**, with this same folder. The key is
+     then in this folder, so the app without the check should no longer be used here.
+
+  If they still want the key in the file here, that is their decision, once they have been told.
+
+**If keys are already here** (`factory.py status` names where each one comes from: `keys.env`,
+`environment` or `doppler`) and the check is not on, tell them the same thing now, once.
+
+**Switching to Doppler** has to be done in full, because turning it on does not remove a key already in the
+file, and the file wins over Doppler. They do every part that touches a key:
+
+1. They need the Doppler program on this computer, signed in, with this folder linked to a Doppler project
+   that holds the same key names.
+2. Open the keys file in their editor. They put `1` after `FACTORY_USE_DOPPLER=` (the last line; add it if
+   it isn't there), **delete the value after the equals sign on every other line**, save, and say "done".
+3. Run `factory.py status`. Every key they use must now say `doppler`. One that says `keys.env` is still in
+   the file. One that says `environment` is set on the computer itself. `missing` means Doppler does not
+   have it or did not answer.
+4. If an app without the check has already worked in this folder while keys were in the file, offer to
+   replace those keys (HELP.md, "Replace a key").
+
 **Adding a key:** open `keys.env` for them in their editor (on Mac `open -t keys.env`, on Windows
 `notepad keys.env`). Tell them: paste the key after the equals sign, no spaces, no quotes, save,
 and say "done". Where a service has two values (Metricool), say which goes where (`key_words`):
@@ -106,16 +149,16 @@ present and where it came from, never the key. **"Check my keys online"** runs
 unverified again until it is checked or used. The OpenAI key has no free check, so it shows as
 unverified; tell them that's expected.
 
-If they already keep keys in Doppler, they can put `FACTORY_USE_DOPPLER=1` in `keys.env` and
-leave the rest blank.
+If they already keep keys in Doppler, follow "Switching to Doppler" above.
 
 ## Step 5. Hand off
 
 When the thing they want shows as ready, say so in one sentence and offer the next step:
 onboarding their brand. **Offer to open the onboarding page** (spec rev 12, N8): "Want me to open the page
 that sets up your brand? It asks one question at a time." On yes, follow the `onboard-brand` skill (it asks
-what the business is and where, then opens the page). Never open it without asking. If the page can't open,
-give them the command to run themselves, `factory.py onboard-page`, and carry on in the chat.
+what the business is and where, then opens the page inside Mission Control, at `http://127.0.0.1:8630/`).
+Never open it without asking. If the page can't open,
+carry on in the chat (the `onboard-brand` skill's chat route).
 Do not list features they did not ask about.
 
 ## What "done" looks like

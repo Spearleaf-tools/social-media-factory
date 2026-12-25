@@ -223,7 +223,7 @@ def cli_montage(args):
             print("The music is a track of your own, so there is nothing to make: render plays it under the voice.")
             return 0
         if out["mode"] == "bed":
-            print("The music is the built-in quiet bed, so there is nothing to make and nothing to pay for.")
+            print("The music is a bed that comes with the Factory, so there is nothing to make and nothing to pay for.")
             return 0
         length = "%s%s" % (fmt_ts(out["seconds"]),
                            " (pinned)" if out["pinned"] else " (the film's %slength plus a few seconds)"

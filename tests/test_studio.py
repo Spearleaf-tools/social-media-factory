@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT))
 from smf import brands                                        # noqa: E402
 from smf.studio import posts as P                             # noqa: E402
 from smf.studio.lint import Rules, lint_caption, is_clean     # noqa: E402
+from smf.youtube.questions import triage                                    # noqa: E402
 from tests.test_brands import BAKERY, CLINIC                  # noqa: E402
 
 FOUR = {"accounts": {"provider": "metricool", "targets": [
@@ -129,6 +130,72 @@ class TestBrandRules(StudioCase):
         self.assertIn(("ERROR", "never-publish"), got)
         self.assertIn(("WARN", "needs-sign-off"), got)
         self.assertTrue(is_clean("Our plan cures plantar fasciitis.", "instagram", self.rules))   # the bakery has no such rule
+
+
+    def test_a_never_claim_line_works_however_the_owner_began_it(self):
+        saved = {"drop_terms": ["That every piano can be saved", "We guarantee"], "hold_terms": ["That we treat arthritis"]}
+        shop = brands.create("piano-shop", "Piano Shop", dict(json.loads(json.dumps(CLINIC)), compliance=saved))
+        r = Rules.for_brand(shop)
+        for text in ("Every piano can be saved", "every piano can be saved, we promise", "That every piano can be saved."):
+            self.assertIn(("ERROR", "never-publish"), rules_of(lint_caption(text, "facebook", r)), text)
+        self.assertIn(("WARN", "needs-sign-off"), rules_of(lint_caption("Our tuners treat arthritis.", "facebook", r)))
+        for text in ("Some pianos can be tuned.", "There is no guarantee."):         # one bare word is never made the rule
+            self.assertNotIn(("ERROR", "never-publish"), rules_of(lint_caption(text, "facebook", r)), text)
+        self.assertEqual({k: shop.data["compliance"][k] for k in saved}, saved)
+        self.assertIn("never_publish", triage("every piano can be saved", shop)[0])
+
+    def test_a_full_stop_or_a_curly_quote_in_a_listed_line_hides_no_claim(self):
+        saved = {"drop_terms": ["Every piano can be saved.", "We\u2019re the best in town", "\u201cNever needs tuning!\u201d", "Dr."],
+                 "hold_terms": ["We treat arthritis."]}
+        shop = brands.create("piano-shop", "Piano Shop", dict(json.loads(json.dumps(CLINIC)), compliance=saved))
+        r = Rules.for_brand(shop)
+        for text in ("Every piano can be saved, we promise", "We're the best in town", "We\u2019re the best in town, ask anyone.",
+                     "It never needs tuning again.", "Ask Dr. Reyes."):
+            self.assertIn(("ERROR", "never-publish"), rules_of(lint_caption(text, "facebook", r)), text)
+        self.assertIn(("WARN", "needs-sign-off"), rules_of(lint_caption("We treat arthritis gently.", "facebook", r)))
+        for text in ("Every piano can be tuned.", "Were the best in town there?", "A hundred children came."):    # "Dr." keeps its stop
+            self.assertNotIn(("ERROR", "never-publish"), rules_of(lint_caption(text, "facebook", r)), text)
+        self.assertEqual({k: shop.data["compliance"][k] for k in saved}, saved)
+
+    def test_a_curly_or_a_straight_quote_never_hides_a_line_that_needs_the_disclaimer(self):
+        curly, straight = "Our \u201cmiracle\u201d loaf, it\u2019s back", "Our \"miracle\" loaf, it's back"
+        for saved in (curly, straight):
+            compliance = {"hold_terms": [saved], "disclaimer": "We bake with nuts."}
+            shop = brands.update(self.brand.id, {"compliance": compliance})
+            for typed in (curly, straight):
+                found = rules_of(self.post("a", text=typed + " today.").lint(Rules.for_brand(shop)))
+                self.assertIn(("ERROR", "disclaimer-missing"), found, (saved, typed))
+                carried = self.post("b", text=typed + " today.\n\nWe bake with nuts.").lint(Rules.for_brand(shop))
+                self.assertNotIn(("ERROR", "disclaimer-missing"), rules_of(carried), (saved, typed))
+            self.assertEqual(shop.data["compliance"]["hold_terms"], [saved])
+
+    def test_a_curly_or_a_straight_quote_never_hides_a_name_on_the_never_mention_list(self):
+        curly, straight = "Rosa\u2019s Knives", "Rosa's Knives"
+        for saved in (curly, straight):
+            shop = brands.update(self.brand.id, {"never_mention": [saved]})
+            for typed in (curly, straight, "Rosa\u2019s", "Rosa's"):
+                found = [f for f in lint_caption("Better than %s." % typed, "facebook", Rules.for_brand(shop)) if f.rule == "never-mention"]
+                self.assertEqual([(f.severity, f.excerpt) for f in found][:1], [("ERROR", typed)], (saved, typed))
+                self.assertIn(saved, found[0].detail)                    # shown as they typed it in the settings
+            self.assertEqual(shop.data["never_mention"], [saved])
+
+    def test_a_curly_or_a_straight_apostrophe_never_hides_a_banned_word_or_phrase(self):
+        r = Rules.for_brand(self.brand)
+        for saved_phrase, saved_word in (("that\u2019s a wrap", "y\u2019all"), ("that's a wrap", "y'all")):
+            r.banned_phrases, r.banned_words = [saved_phrase], [saved_word]
+            for typed in ("That\u2019s a wrap, y\u2019all.", "That's a wrap, y'all."):
+                found = rules_of(lint_caption(typed, "facebook", r))
+                self.assertIn(("ERROR", "banned-phrase"), found, (saved_phrase, typed))
+                self.assertIn(("ERROR", "banned-word"), found, (saved_word, typed))
+        self.assertNotIn(("ERROR", "banned-phrase"), rules_of(lint_caption("Thats a wrap.", "facebook", r)))
+
+    def test_a_line_break_never_hides_a_line_that_needs_the_disclaimer(self):
+        shop = brands.update(self.brand.id, {"compliance": {"hold_terms": ["treats sore joints"], "disclaimer": "We bake with nuts."}})
+        for typed in ("Our loaf treats\nsore joints.", "Our loaf treats  sore\n\njoints."):
+            found = rules_of(self.post("a", text=typed).lint(Rules.for_brand(shop)))
+            self.assertIn(("ERROR", "disclaimer-missing"), found, typed)
+            carried = self.post("b", text=typed + "\n\nWe bake with nuts.").lint(Rules.for_brand(shop))
+            self.assertNotIn(("ERROR", "disclaimer-missing"), rules_of(carried), typed)
 
 
 class TestBatches(StudioCase):

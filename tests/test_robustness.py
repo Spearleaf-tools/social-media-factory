@@ -501,7 +501,7 @@ class TestARebuiltEnvironmentGetsItsPackagesBack(unittest.TestCase):
 
     def marked(self, tier="core", **extra):
         """State as it looks after a successful install of one group into the CURRENT environment."""
-        req = os.path.join(bootstrap.ROOT, "requirements", tier + ".txt")
+        req = os.path.join(bootstrap.ROOT, "smf", "requirements", tier + ".txt")
         done = {"requirements_sha": bootstrap._sha(req), "python": self.py,
                 "env": bootstrap.env_id(self.venv), "installed_at": "2026-01-01 09:00:00"}
         done.update(extra)
@@ -570,7 +570,7 @@ class TestARebuiltEnvironmentGetsItsPackagesBack(unittest.TestCase):
                 mock.patch.object(bootstrap, "ensure_keys_file", return_value=False), \
                 mock.patch.dict(bootstrap.TIER_PROOF, {"core": "json"}), \
                 mock.patch.object(bootstrap.subprocess, "call", return_value=0):
-            self.assertEqual(bootstrap.setup([]), 0)
+            self.assertEqual(bootstrap.setup(["--no-open"]), 0)
         self.assertEqual(len(self.installs()), 1, self.ran)          # the core packages went in again
         self.assertTrue(any("playwright" in " ".join(c) for c in self.ran))   # and so did the page renderer
         state = bootstrap.load_state()

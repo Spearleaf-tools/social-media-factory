@@ -33,7 +33,7 @@ If the brand or the batch is missing, stop and say so. Never guess either.
 
 ## How to run the tools
 
-Everything goes through `factory.py`, with the Factory's own Python, exactly as `CLAUDE.md`
+Everything goes through `factory.py`, with the Factory's own Python, exactly as `AGENTS.md`
 describes under "How to run tools":
 
 - Mac or Linux: `.venv/bin/python factory.py scripts ...`
@@ -85,8 +85,9 @@ the openings: do the words on screen, the first picture and the first spoken lin
 Anything else you noticed goes under a heading "Also noticed, for a later batch". It does not
 become a second recommendation.
 
-When one script clearly won, the test is to make it again: same opening pattern, same format,
-same length, same kind of ending, new subject. Say which script, and suggest two or three.
+When one script clearly won, the test is to make it again: same opening pattern, same kind of first
+picture, same format, same length, same kind of ending, new subject. Say which script, and suggest
+two or three.
 
 ## Step 4. Finish the audit page
 

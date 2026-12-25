@@ -1,0 +1,69 @@
+/* The one-app shell on top of app.css: the welcome, the path, the "say this" box, Plan and the guided tour. */
+
+/* the top bar */
+a.gear[aria-current="page"]{border:2px solid var(--ink)}
+@media (max-width:700px){.appbar{position:relative}.switch{position:static}.swmenu{left:16px;right:16px;width:auto}#logo{flex:1}
+  .swbtn{gap:6px;padding-right:8px}.swbtn #swLabel{max-width:68px}      /* so the gear and the moon stay beside it */
+  .grid4.week{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.timebox > .btn{align-self:flex-start}
+.prow .btn,.hrow .btn{justify-self:start}
+
+/* small layout helpers */
+.stack{display:flex;flex-direction:column;gap:28px}
+.wrap.narrow{max-width:824px}
+.box.snug{padding:6px 20px}
+.note-sm{font-size:12.5px;color:var(--muted)}
+.plain{text-decoration:none}
+.linkbtn{border:0;background:none;padding:6px 0;font-weight:600;font-size:13.5px;text-decoration:underline;text-underline-offset:3px;color:var(--ink2);align-self:flex-start}
+.linkbtn:hover{color:var(--ink)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.fold summary{cursor:pointer;font-weight:600}
+.fold[open] summary{margin-bottom:10px}
+.fold ul{margin:0;padding-left:18px}
+
+/* "say this to your AI", the same box everywhere */
+.say{background:var(--sand);border-left:4px solid var(--orange);border-radius:8px;padding:12px 16px;display:flex;flex-direction:column;gap:6px}
+.say-row{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;justify-content:space-between}
+.say .say-line{font-size:17px;font-weight:600;line-height:1.35;flex:1 1 200px;margin:0;color:var(--ink);max-width:none}
+.say-line::before{content:"“"}.say-line::after{content:"”"}
+.task .say{margin-top:12px}
+#view-settings .say{flex-direction:row}      /* Settings lays its own box out, in settings.css */
+
+/* the path */
+.pathline{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 8px;font-size:13px;color:var(--muted)}
+.pathline li:not(:last-child)::after{content:" →"}
+.pathline .on{font-weight:700;color:var(--ink)}
+.path .stage{gap:6px}
+.path .stage b{font-size:14.5px;line-height:1.25}
+.path .stage .o{font-size:12px;line-height:1.35;color:var(--ink2)}
+.path .stage .chip{align-self:flex-start;margin-top:auto}
+.chip.bare{padding-left:0;background:none;color:var(--muted)}
+.path a.stage{color:inherit}
+.path a.stage:hover{box-shadow:0 0 0 2px var(--ink)}
+.nextrow{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between}
+
+/* Plan */
+.mix{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13.5px}
+.mix b{font-size:24px;letter-spacing:-.02em}
+.topic{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1.2fr) 190px;gap:8px 20px;align-items:center;padding:14px 0;border-bottom:1px solid var(--line)}
+.topic:last-child{border-bottom:0}
+.topic b{display:block;font-size:15px;line-height:1.3;overflow-wrap:anywhere}
+.topic small{font-size:12.5px;color:var(--muted)}
+.stand{justify-self:end}
+.stand .btn{white-space:normal;text-align:left}
+@media (max-width:700px){.topic{grid-template-columns:minmax(0,1fr);gap:10px}.stand{justify-self:start}}
+
+/* the tour */
+.exbar{display:flex;gap:10px;align-items:center;padding:8px 32px;font-size:13px;border-bottom:1px dashed var(--muted);background:var(--paper)}
+.tour{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:0;border:0;background:transparent;overflow:hidden;color:var(--ink)}
+.tour::backdrop{background:transparent}
+.tour-spot{position:fixed;border-radius:14px;outline:3px solid var(--gold);box-shadow:0 0 0 200vmax rgba(27,23,20,.62)}
+:root.mc-dark .tour-spot{box-shadow:0 0 0 200vmax rgba(0,0,0,.74)}
+.tour-pop{position:fixed;width:380px;max-width:calc(100vw - 24px);max-height:calc(100vh - 24px);overflow:auto;background:var(--paper);border:2px solid var(--ink);border-radius:14px;padding:16px 18px;display:flex;flex-direction:column;gap:10px;box-shadow:0 16px 40px rgba(27,23,20,.3)}
+.tour-pop.low{width:760px;display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:10px 20px;align-items:start}
+.tour-pop.low > *{grid-column:1/-1}
+.tour-pop.low > h2,.tour-pop.low > #tourText{grid-column:1}
+.tour-pop.low > #tourWords{grid-column:2;grid-row:2/span 2}
+.tour-pop h2:focus{outline:none}
+.tour-top,.tour-nav{display:flex;justify-content:space-between;align-items:center;gap:10px} #tourNext{margin-left:auto}
+@media (max-width:700px){.exbar{padding:8px 16px}.tour-pop{padding:14px 16px;gap:8px}.tour-pop h2{font-size:20px}.tour-pop .say{padding:10px 12px}}

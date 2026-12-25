@@ -73,7 +73,7 @@ def photos_dir(brand):
 
 def brand_image(brand, rel):
     """The file for an image named from the brand's folder, or a BrandError in plain words.
-    Only ordinary image files inside the brand kit's photos folder are ever used."""
+    Only ordinary image files inside the brand kit's photos and logos folders are ever used."""
     text = str(rel or "").strip()
     if not text:
         raise BrandError("no picture was named")
@@ -82,9 +82,9 @@ def brand_image(brand, rel):
                          "pictures are never fetched while drawing" % (text[:60], brand.name))
     wanted = Path(text)
     path = wanted if wanted.is_absolute() else Path(brand.home) / wanted
-    if not _inside(path, photos_dir(brand)):
-        raise BrandError("the picture '%s' is not in %s's own photos folder (Brand/brand-kit/photos). Only a "
-                         "brand's own folder is used for its pictures" % (text, brand.name))
+    if not (_inside(path, photos_dir(brand)) or _inside(path, Path(brand.kit_dir) / "logos")):
+        raise BrandError("the picture '%s' is not in %s's own photos folder (Brand/brand-kit/photos) or its logos "
+                         "folder. Only a brand's own folder is used for its pictures" % (text, brand.name))
     if not path.is_file() or path.suffix.lower() not in IMAGE_EXTENSIONS:
         raise BrandError("the picture '%s' was not found, or is not a PNG, JPG or WebP file" % text)
     return path
@@ -184,7 +184,7 @@ def recent_designs(brand, identity=None, limit=3):
             found.append((path.stat().st_mtime, path, design))
     found.sort(key=lambda item: item[0], reverse=True)
     return [{"design": str(path), "identity": design.get("identity"), "name": design.get("name") or "",
-             "pictures": [str(p) for p in _pictures_beside(path)],
+             "pictures": [str(p) for p in _pictures_beside(path)], "plan": design.get("plan"),
              "made": time.strftime("%Y-%m-%d %H:%M", time.localtime(made))}
             for made, path, design in found[:max(0, int(limit))]]
 
@@ -218,7 +218,7 @@ def save_look(brand, name, design_path, about=""):
 
 
 def list_looks(brand):
-    """Every look this brand has kept: [{name, about, design, sample}], by name."""
+    """Every look this brand has kept: [{name, about, style, design, sample}], by name."""
     root = looks_dir(brand)
     rows = []
     if root.is_dir():
@@ -227,8 +227,12 @@ def list_looks(brand):
                 about = (folder / "about.txt").read_text(encoding="utf-8").strip()
             except OSError:
                 about = ""
+            try:
+                style = str((_read_design(folder / "design.json").get("plan") or {}).get("style") or "")
+            except (BrandError, AttributeError):
+                style = ""
             sample = folder / "sample.png"
-            rows.append({"name": folder.name, "about": about, "design": str(folder / "design.json"),
+            rows.append({"name": folder.name, "about": about, "style": style, "design": str(folder / "design.json"),
                          "sample": str(sample) if sample.is_file() else ""})
     return rows
 

@@ -38,10 +38,12 @@ The plan (Client/<brand>/Output/video/films/<film>/plan.json):
                  "shots": [{"source": "oven", "at": 12.5}, {"source": "oven", "at": 40.0, "seconds": 1.2}],
                  "hold": 0.0, "fact_source": "", "voice_settings": {}}],
       "end_card": {"image": "card.png", "seconds": 4.5},
-      "music": {"file": "bed.m4a", "level_db": -12}  or  {"bed": "drone", "level_db": -12}
+      "music": {"file": "bed.m4a", "level_db": -12}  or  {"bed": "calm", "level_db": -12}
             or {"compose": {"prompt": "warm, unhurried acoustic guitar", "instrumental": true,
                             "seconds": 90}, "level_db": -12}     made to order (montage music)
     }
+
+A "bed" is one of the starter beds (sounds list names them) or "drone", a plain held note.
 
 A shot without "seconds" shares what is left of its line equally with the others; one with
 "seconds" is pinned (use it to land a cut on a word, or to stay clear of a change in the source).
@@ -75,6 +77,7 @@ import time
 from smf import keys
 from smf.video.common import (VideoError, as_brand, concat_line, fmt_ts, is_number_token, join_parts, probe_duration,
                               programs, read_json, run, safe_name, tokens_of, write_json_atomic, write_text_atomic)
+from smf.video import sounds
 from smf.brands import replace_patiently
 
 PLAN_FILE = "plan.json"
@@ -278,7 +281,7 @@ def load_footage(brand):
     data = read_json(path, "The footage list (%s)" % path)
     if not isinstance(data, dict) or not isinstance(data.get("files"), dict):
         raise VideoError("The footage list (%s) is not in the shape the Factory writes. Nothing was changed. "
-                         "Ask Claude to look at it before going on." % path)
+                         "Ask your AI assistant to look at it before going on." % path)
     return data
 
 
@@ -432,7 +435,8 @@ def brand_lines(brand):
     offers = [o for o in (data.get("offers") or []) if isinstance(o, dict)]
     offer = next((o for o in offers if o.get("rung") == "main"), None) or next((o for o in offers if o.get("link")), None)
     if offer:
-        said = ". ".join(_own_words(offer.get(key)) for key in ("name", "what", "price") if _own_words(offer.get(key)))
+        said = ". ".join(_own_words(offer.get(key)).rstrip(". ") for key in ("name", "what", "price")
+                         if _own_words(offer.get(key)))
         line = {"part": "offer", "say": said + ".", "shots": [], "fact_source": "offer:%s" % offer.get("id", ""),
                 "wants": "the product, and where to get it"}
         if offer.get("link"):
@@ -882,7 +886,7 @@ def make_music(brand, film, confirm=False):
         if music.get("bed"):
             return {"mode": "bed", "sent": False, "made": False}
         raise VideoError("The plan has no music. Give \"music\" one of: {\"file\": ...} for a track the brand has the "
-                         "rights to, {\"bed\": \"drone\"} for the built-in quiet bed, or {\"compose\": {\"prompt\": "
+                         "rights to, {\"bed\": \"calm\"} for a starter bed (sounds list names them), or {\"compose\": {\"prompt\": "
                          "...}} to have one made with ElevenLabs Music.")
     durations, estimated = _durations(brand, film, plan)
     tl, _placing = timeline(plan, durations)
@@ -919,8 +923,8 @@ def make_music(brand, film, confirm=False):
     api_key = os.environ.get(KEY_NAME) or ""
     if not api_key:
         raise VideoError("Making the music needs an ElevenLabs key, and %s is missing from the keys file. Add it, or "
-                         "use a track the brand has the rights to with {\"file\": ...}, or the built-in bed with "
-                         "{\"bed\": \"drone\"}." % KEY_NAME)
+                         "use a track the brand has the rights to with {\"file\": ...}, or a starter bed with "
+                         "{\"bed\": \"calm\"}." % KEY_NAME)
     broken = keys.damaged(api_key, KEY_NAME)
     if broken:
         raise VideoError(broken + " Nothing was sent.")
@@ -991,7 +995,10 @@ def timeline(plan, durations, card_seconds=0.0):
             share = 0.0
         else:
             share = (span - pinned) / len(free)
-            if share < MIN_SHOT:
+            if share < MIN_SHOT and not pinned:
+                errors.append("Line %d lasts %.2fs, too short for %d shots (%.2fs each). Take a shot off it or move "
+                              "one to another line." % (n, span, len(free), share))
+            elif share < MIN_SHOT:
                 errors.append("Line %d lasts %.2fs; its pinned shots take %.2fs, which leaves %.2fs for each of the "
                               "other %d. Shorten a pinned shot or move one to another line."
                               % (n, span, pinned, max(0.0, share), len(free)))
@@ -1154,6 +1161,10 @@ def check(brand, film):
     except VideoError as e:
         spec = None
         errors.append(str(e))
+    bed = (plan.get("music") or {}).get("bed")
+    if bed and bed != "drone" and not sounds.starter_bed(bed):
+        errors.append("There is no starter bed called '%s'. Use one of: %s, drone."
+                      % (bed, ", ".join(r["name"] for r in sounds.starter("music"))))
     if spec and not bed_on_file(brand, film, plan, spec):
         errors.append("The plan asks for a music bed made to order, and none has been made for these words and "
                       "this length yet. Make it first: factory.py montage music --confirm.")
@@ -1676,10 +1687,10 @@ def render(brand, film, dry_run=False, say=print):
         if music.get("file") or music.get("bed"):
             bed = os.path.join(work, "music.wav")
             fades = "afade=t=in:st=0:d=3,afade=t=out:st=%.3f:d=4,volume=%s" % (max(0.0, total - 4), level)
-            if music.get("file"):
-                track = _find(brand, film, music["file"])
+            if music.get("file") or music["bed"] != "drone":
+                track = _find(brand, film, music["file"]) if music.get("file") else sounds.starter_bed(music["bed"])
                 if not track:
-                    raise VideoError("The music file '%s' is not there." % music["file"])
+                    raise VideoError("The music '%s' is not there." % (music.get("file") or music["bed"]))
                 cmd = [ff, "-y", "-v", "error", "-stream_loop", "-1", "-i", track, "-t", "%.3f" % total, "-af", fades]
             else:
                 cmd = [ff, "-y", "-v", "error", "-f", "lavfi", "-i", "aevalsrc=%s:s=48000:d=%.3f" % (DRONE, total),

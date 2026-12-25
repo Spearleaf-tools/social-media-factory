@@ -942,6 +942,16 @@ class TestWithTwoRealCameras(TwoCameraCase):
         with self.assertRaises(rough_cut.CutListProblems) as cm:                  # the presenter opens it: refused
             multicam_clips.make_clips(self.brand, RECORDING, listen="transcript", **who)
         self.assertTrue(any(f.rule == "speaker" for f in cm.exception.findings))
+        # Asking for one clip is not held up by another one's trouble (with three people, another pair's clip).
+        self.write_cut_list()
+        both = cutlist.load(common.output_dir(self.brand, RECORDING, common.CUT_LIST_FILE))
+        both.bodies += cl.bodies
+        common.write_text_atomic(common.output_dir(self.brand, RECORDING, common.CUT_LIST_FILE), cutlist.write(both))
+        with self.assertRaises(rough_cut.CutListProblems):
+            multicam_clips.make_clips(self.brand, RECORDING, listen="transcript", dry_run=True, **who)
+        one = multicam_clips.make_clips(self.brand, RECORDING, only=["a1"], listen="transcript", dry_run=True, **who)
+        self.assertEqual([c["id"] for c in one["clips"]], ["A1"])
+        common.write_text_atomic(common.output_dir(self.brand, RECORDING, common.CUT_LIST_FILE), cutlist.write(cl))
         report = multicam_clips.make_clips(self.brand, RECORDING, listen="transcript", everyone_on_camera=True, **who)
         clip = report["clips"][0]
         self.assertEqual((clip["status"], clip["shows"]), ("ok", ["A", "B"]))

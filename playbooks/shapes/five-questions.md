@@ -59,7 +59,7 @@ and they belong in the brand's audience file.
 ## Voice: a person or a company
 
 - **A person (says "I").** "I will go first." The answer is your own story.
-- **A company (says "we").** "We will go first, on number 4." A company admitting a mistake in
+- **A company (says "we").** "We will go first, on question 4." A company admitting a mistake in
   its own answer is disarming, and makes a human reply easy.
 
 Both: the questions are asked the way you would ask across a table. No survey language.
@@ -85,7 +85,7 @@ Five questions for anyone who has baked a loaf at home, even once.
 4. What happened the time it went really wrong?
 5. What do you want to be able to bake by Christmas?
 
-We will go first, on number 4.
+We will go first, on question 4.
 Our first wholesale order was 60 loaves, and we forgot the salt in every one.
 We found out when the customer rang us. We baked all 60 again that night.
 

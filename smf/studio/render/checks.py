@@ -10,6 +10,9 @@ nothing can be assumed about it. These checks read the drawn page instead:
                              stands out from what is really behind it (measured from the pixels)
     no word                  is drawn by the styling (content: "..."), where it cannot be read
 
+    what is left             once the words are hidden, how much of the picture has anything drawn
+                             in it (`drawing_share`): a note for the designer, never a refusal
+
 `CHECK_SCRIPT` runs inside the page and returns the words it found, grouped the way a reader
 would group them. Those are the words the fact check and the brand's own rules are given, so a
 picture is checked on what it shows, never on what its author says it shows.
@@ -24,14 +27,17 @@ LARGE_TEXT_SHARE = 48.0 / 1080.0        # from this size up, large-type contrast
 CONTRAST_SMALL = 4.5
 CONTRAST_LARGE = 3.0
 MAX_PROBLEMS_SHOWN = 6
+DRAWING_SQUARE = 24                     # pixels: the picture is cut into squares this size to look for drawing
+DRAWING_EDGE = 16                       # of 255: how sharp a change counts as drawn; a smooth blend of colours stays under it
 
 # Hides the letters and nothing else, so a second picture shows what is behind every word.
 HIDE_TEXT_SCRIPT = """
-() => { const s = document.createElement('style');
+() => { const s = document.createElement('style'); s.id = 'smf-words-hidden';
   s.textContent = '*{-webkit-text-fill-color:transparent !important;text-shadow:none !important;'
     + '-webkit-text-stroke-color:transparent !important;text-decoration-color:transparent !important;}';
   document.head.appendChild(s); }
 """
+SHOW_TEXT_SCRIPT = "() => { document.getElementById('smf-words-hidden').remove(); }"
 
 CHECK_SCRIPT = r"""
 (cfg) => {
@@ -176,6 +182,23 @@ def contrast_problems(spots, behind_png, size):
     return out
 
 
+def see_through_problems(spots, behind_png):
+    """Words with anything see-through behind them, as problem rows. `behind_png` is a see-through
+    page drawn with its letters hidden: under a word every pixel has to be solid, because whatever
+    footage ends up there cannot be measured."""
+    from PIL import Image
+    alpha = Image.open(io.BytesIO(behind_png)).convert("RGBA").getchannel("A")
+    out = []
+    for spot in spots:
+        for left, top, right, bottom in spot["rects"]:
+            box = (max(0, int(left)), max(0, int(top)), min(alpha.width, int(right + 0.999)),
+                   min(alpha.height, int(bottom + 0.999)))
+            if box[2] > box[0] and box[3] > box[1] and alpha.crop(box).getextrema()[0] < 255:
+                out.append({"kind": "see-through", "text": spot["text"]})
+                break
+    return out
+
+
 def edge_problems(drawn_png, behind_png):
     """A problem row when letters reach the very edge of the picture, which means some of them
     are off it. Found by comparing the picture with the one whose letters are hidden: any
@@ -189,6 +212,22 @@ def edge_problems(drawn_png, behind_png):
     if any(diff.crop(box).getbbox() for box in frame):
         return [{"kind": "edge", "text": ""}]
     return []
+
+
+def drawing_share(png):
+    """How much of a picture has something drawn in it, from 0 to 1: the share of its squares
+    that hold an edge. Flat colour and a smooth blend score nothing, however much room they
+    take. Given a page drawn with its letters hidden, this is what the picture shows apart from
+    its words. `png` is a file or the bytes of one. A coarse measure for a note, not a judge of
+    drawing: one large flat shape scores little, like the plain panel it resembles."""
+    from PIL import Image, ImageFilter
+    with Image.open(io.BytesIO(png) if isinstance(png, bytes) else str(png)) as im:
+        grey = im.convert("L")
+    width, height = grey.size
+    edges = (grey.filter(ImageFilter.FIND_EDGES).crop((1, 1, width - 1, height - 1))      # the outermost ring is the filter's own
+             .point(lambda v: 255 if v > DRAWING_EDGE else 0))
+    squares = edges.resize((max(1, width // DRAWING_SQUARE), max(1, height // DRAWING_SQUARE)), Image.BOX).tobytes()
+    return sum(1 for v in squares if v > 2) / float(len(squares))
 
 
 def problem_message(label, problems, min_px):
@@ -209,6 +248,8 @@ def problem_message(label, problems, min_px):
         elif p["kind"] == "generated":
             line = ("the page draws words from its styling (content: %s), where they cannot be checked. Put the "
                     "words in the page itself." % _short(p.get("text"), 40))
+        elif p["kind"] == "see-through":
+            line = ('the footage would show through behind these words: "%s". Put a solid panel behind them.' % words)
         elif p["kind"] == "colour":
             line = ('the colour of these words is written in a form that cannot be checked (%s): "%s". Use a hex or '
                     'rgb colour.' % (_short(p.get("colour"), 30), words))

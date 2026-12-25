@@ -6,7 +6,7 @@
     variants deliver   copy checked versions, with their words, into the brand's video inbox
     variants status    where every clip stands
 
-    describe contract  the page Claude writes one clip's descriptions from
+    describe contract  the page the assistant writes one clip's descriptions from
     describe check     check every description that has been written
 
 Every one of them needs --brand and --recording; there is no default brand. Each returns 0 when
@@ -72,6 +72,8 @@ def _plan(args):
                          "or clock). Mirrored versions need this and the brand's own permission")
     ap.add_argument("--centre-on", action="append", default=[], metavar="A1=0.3",
                     help="where the person is, left (0) to right (1), when the picture has to be cropped")
+    ap.add_argument("--plain", action="store_true",
+                    help="leave designed graphics off. Only when the person has said they want these clips without them")
     a = ap.parse_args(args)
     centre = {}
     for pair in a.centre_on:
@@ -84,7 +86,8 @@ def _plan(args):
             raise VideoError("Write it like --centre-on A1=0.3 (0 is the far left of the picture, 1 the far right).")
     brand = brands.load(a.brand)
     m = V.plan_variants(brand, a.recording, clip_ids=a.clip, n=a.versions, seed=a.seed,
-                        no_text_in_footage=a.no_text_in_picture, centre_on=centre, which=a.which, say=print)
+                        no_text_in_footage=a.no_text_in_picture, centre_on=centre, which=a.which, say=print,
+                        plain=a.plain)
     print("\nPlanned %d version(s) each of %d clip(s), from the %s cuts. Nothing has been made yet."
           % (a.versions, len(m["clips"]), m["made_from"]))
     for r in m["refused"]:
@@ -98,7 +101,11 @@ def _plan(args):
     waiting = [c["id"] for c in m["clips"] if not c["may_be_delivered"]]
     if waiting:
         print("On HOLD, waiting for sign-off: %s. They can be made as previews only." % ", ".join(waiting))
-    print("Next: variants render.")
+    designed = [c["id"] for c in m["clips"] if c.get("motion")]
+    if designed:
+        print("With designed graphics: %s. Next for these: motion preview, for the person to say yes to." % ", ".join(designed))
+    if len(designed) < len(m["clips"]):
+        print("Next%s: variants render." % (" for the others" if designed else ""))
     return 0
 
 
@@ -114,9 +121,12 @@ def _render(args):
     r = V.render_variants(brands.load(a.brand), a.recording, clip_ids=a.clip, versions=a.version, preview=a.preview,
                           again=a.again, say=print)
     print("\n%d made, %d already there, %d could not be made." % (len(r["made"]), len(r["already"]), len(r["failed"])))
-    if r["waiting"]:
+    unsigned = [w for w in r["waiting"] if not w.get("graphics")]
+    if unsigned:
         print("%d clip(s) are waiting for sign-off and were not made. Add --preview to make watch-only copies."
-              % len(r["waiting"]))
+              % len(unsigned))
+    if len(unsigned) < len(r["waiting"]):
+        print("%d clip(s) are waiting for their graphics and were not made." % (len(r["waiting"]) - len(unsigned)))
     if r["made"] and not r["failed"]:
         print("Next: look at them, then variants verify.")
     return 1 if r["failed"] else 0
@@ -132,7 +142,8 @@ def _verify(args):
     for row in out["versions"]:
         for look in row["looks"]:
             print("Worth a look, %s %s: %s" % (row["clip"], row["version"], look))
-    if out["failed"]:
+    # A subtitle-only transcript has nothing to hunt for; its rows already say what to do.
+    if any(not r["pass"] and not any("subtitle file" in p for p in r["problems"]) for r in out["versions"]):
         print("A version that failed is not delivered. Find the cause (the wrong clip, a cut that lost a word, someone "
               "off camera), fix it where it started, and make the versions again.")
     return 1 if out["failed"] else 0
@@ -170,9 +181,11 @@ def _status(args):
     for row in V.status(brands.load(a.brand), a.recording):
         state = "may be delivered" if row["may_be_delivered"] else \
             "on HOLD, waiting for sign-off by %s" % (row["sign_off_by"] or "a named person")
-        print("%s  %s, %s. Planned: %s. Made: %s.%s"
-              % (row["clip"], row["gate"], state, ", ".join(row["planned"]) or "none", ", ".join(row["made"]) or "none",
+        print("%s  %s, %s. It is %s. Planned: %s. Made: %s.%s"
+              % (row["clip"], row["gate"], state, row["edit"], ", ".join(row["planned"]) or "none", ", ".join(row["made"]) or "none",
                  (" Previews: %s." % ", ".join(row["previews"])) if row["previews"] else ""))
+        if row["graphics"]:
+            print("    " + row["graphics"])
     return 0
 
 
@@ -187,7 +200,7 @@ def cli_describe(args):
 def _contract(args):
     from smf.video import describe as D
     from smf.video import variants as V
-    ap = _parser("describe", "contract", "The page Claude writes one clip's descriptions from.")
+    ap = _parser("describe", "contract", "The page your AI writes one clip's descriptions from.")
     ap.add_argument("--clip", action="append", help="just this clip; by default a page is written for every clip")
     ap.add_argument("--platform", action="append", help="just this platform; by default the brand's video platforms")
     ap.add_argument("--print", action="store_true", dest="show", help="also print the page")

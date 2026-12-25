@@ -28,6 +28,12 @@ Read the brand's settings and its files in the Brand folder before searching for
 - **how it sounds**: its own voice samples
 - **its rules**: anyone never to be named, and whether it works in a regulated field
 
+**What is already known.** If the `research` stage in `factory.py posting --brand <id> --json` is
+not "done", offer once, in one line, to look at what their audience is asking first: free with
+`factory.py research questions --brand <id>` and your own web search, or a paid search with its
+price shown first. "Skip it" is a full answer; do not ask again in this conversation. The web
+research in step 2 always happens: it is where the numbers come from.
+
 Then ask, one at a time, offering a default each time:
 
 1. "What's the subject?" (required)

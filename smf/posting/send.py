@@ -13,11 +13,16 @@ THE GATES, in order. A post is sent only when every one of them passes, and each
   3. copy       the copy check, re-run with THIS brand's rules, finds no errors
   4. time       the scheduled time is still in the future
   5. facts      the facts were checked, or the reviewer wrote down that they checked them
-  6. media      every attached file exists, is inside this brand's folder, is cleared to publish
-  7. account    this brand has this exact (identity, platform) account, it is connected, it has
+  6. claims     for a regulated brand: nothing the claims check found against these words is still
+                waiting for the person to decide (`factory.py claims`). A check nobody ran holds nothing
+  7. media      every attached file exists, is inside this brand's folder, is cleared to publish,
+                and no video among them was sent back on the page of finished videos (finished.py)
+  8. account    this brand has this exact (identity, platform) account, it is connected, it has
                 the service's id for it, no other brand on this computer claims that id, the key
                 in use can really see it, and it still points at the same page or profile it
                 pointed at when a person linked it
+  9. repeat     it is not a post that already went out, or is already booked, on that account,
+                whoever posted it (past_posts.py). A person can say "post it anyway" for one post
 
 THE ORDER OF A REAL SEND (this is what makes a crash safe)
   claim -> upload media -> last look -> schedule -> mark sent -> save the batch
@@ -49,23 +54,26 @@ import dataclasses
 import hashlib
 import os
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from smf import brands
 from smf.brands import BrandError
+from smf.posting import finished as FIN
 from smf.posting import state as S
-from smf.posting.ledger import Ledger, LedgerError, operation_key, standing
+from smf.posting.ledger import UNSETTLED, Ledger, LedgerError, operation_key, standing
 from smf.posting.provider import DryRunViolation, ProviderError
+from smf.studio import claims as record
 from smf.studio import posts as P
 from smf.studio import proof
 from smf.studio.lint import Rules
-from smf.studio.review.store import ACKNOWLEDGED_NOTE, batch_lock, resolve_media
+from smf.studio.review.store import ACKNOWLEDGED_NOTE, MEDIA_KINDS, batch_lock, resolve_media
 
 SENT_LOG = "sent-log.jsonl"
-# The provider reads a whole file into memory to upload it. Past this size that stops being safe
-# on an ordinary laptop, so the file is refused with a reason instead of tried.
+# Past this size a short post's file is refused with a reason instead of tried. A long YouTube video (a post
+# with its own title) may be far larger: the provider sends a file in parts and never holds all of it.
 MAX_UPLOAD_BYTES = 500 * 1024 * 1024
+MAX_LONG_VIDEO_BYTES = 10 * 1024 * 1024 * 1024
 UNCLEAR_MARK = "Not sure whether this went out:"
 UNCLEAR_NOTE = (UNCLEAR_MARK + " the scheduling service did not give a clear answer. Do not edit or re-approve "
                 "this post. Run a results check: it looks at the service's own calendar, then either marks this "
@@ -95,6 +103,11 @@ def local_time(post, brand):
     if when.tzinfo is None:
         return when.strftime("%Y-%m-%d %H:%M")
     return when.astimezone(ZoneInfo(brand.timezone)).strftime("%Y-%m-%d %H:%M")
+
+
+def _today(brand, now=None):
+    now = now or datetime.now(timezone.utc)
+    return (now if now.tzinfo else now.replace(tzinfo=timezone.utc)).astimezone(ZoneInfo(brand.timezone)).date()
 
 
 def can_write(provider):
@@ -204,9 +217,10 @@ def media_checks(brand, post):
         if size == 0:
             reasons.append("'%s' is an empty file" % name)
             continue
-        if size > MAX_UPLOAD_BYTES:
+        limit = MAX_LONG_VIDEO_BYTES if post.youtube else MAX_UPLOAD_BYTES
+        if size > limit:
             reasons.append("'%s' is too large to send from this computer (%d MB; the limit is %d MB). Upload it on "
-                           "the platform itself." % (name, size // (1024 * 1024), MAX_UPLOAD_BYTES // (1024 * 1024)))
+                           "the platform itself." % (name, size // (1024 * 1024), limit // (1024 * 1024)))
             continue
         real_paths.append(real)
     return real_paths, reasons
@@ -218,6 +232,8 @@ def gate(brand, post, rules, provider_name, live=None, now=None, claims=None):
     are the fingerprints of the files as approved, one per path. Never changes the post."""
     if post.brand != brand.id:
         return [("status", "it belongs to %s, not to %s" % (post.brand, brand.id))], None, [], []
+    if post.status == "exported":
+        return [("status", "it is in a ready-to-post folder, to post by hand")], None, [], []
     if post.status in ALREADY_OUT:
         return [("status", "it has already been %s" % post.status)], None, [], []
     if post.status != "approved":
@@ -247,8 +263,14 @@ def gate(brand, post, rules, provider_name, live=None, now=None, claims=None):
     elif post.sourcing != "passed" and ACKNOWLEDGED_NOTE not in (post.feedback or ""):
         out.append(("facts", "its facts have not been checked, and nobody has confirmed they checked them. "
                              "Approve it again in the review page and tick the confirmation"))
+    held = record.hold(brand, P.publishable_text(post))
+    if held:
+        out.append(("claims", held))
     real_paths, media_reasons = media_checks(brand, post)
     out.extend(("media", r) for r in media_reasons)
+    back = FIN.hold(brand, post.media_paths, digests)
+    if back:
+        out.append(("sent-back", back))
     target, account_reasons = resolve_target(brand, post, provider_name, live, claims)
     out.extend(("account", r) for r in account_reasons)
     return out, target, real_paths, digests
@@ -273,7 +295,7 @@ MAY_BE_OUT_NOTE = ("An earlier version of this post may have gone out while this
 def _same_version(a, b):
     """Two copies of a post that would be the same send and show a reader the same thing."""
     return (operation_key(a) == operation_key(b)
-            and (a.first_comment, a.alt_text, a.link) == (b.first_comment, b.alt_text, b.link))
+            and (a.first_comment, a.alt_text, a.link, a.youtube) == (b.first_comment, b.alt_text, b.link, b.youtube))
 
 
 def _still_the_approved_version(brand, batch_path, post):
@@ -346,14 +368,14 @@ def strip_unclear_note(feedback):
 
 
 def _receipt(brand, batch_path, post, key, provider_name, pbid, provider_post_id, digests=()):
-    title = (post.text or "").splitlines()[0][:100] if post.text else ""
+    title = post.youtube.get("title") or ((post.text or "").splitlines()[0][:100] if post.text else "")
     return {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "brand": brand.id, "post_id": post.id, "operation": key,
             "identity": post.identity, "platform": post.platform, "provider": provider_name,
             "provider_brand_id": pbid, "provider_post_id": str(provider_post_id),
             "scheduled_time_iso": post.scheduled_time_iso, "text": post.text, "thread": list(post.thread),
             "text_sha256": text_sha(post.text), "title_sha256": text_sha(title),
             "media": [os.path.basename(str(m).replace("\\", "/")) for m in post.media_paths],
-            "media_sha256": list(digests), "batch": os.path.basename(batch_path)}
+            "media_paths": list(post.media_paths), "media_sha256": list(digests), "batch": os.path.basename(batch_path)}
 
 
 def sent_log_path(brand):
@@ -361,11 +383,12 @@ def sent_log_path(brand):
 
 
 # ----------------------------------------------------------------------------- the run
-def schedule_batch(brand, batch_path, provider, confirm=False, limit=None, now=None):
+def schedule_batch(brand, batch_path, provider, confirm=False, limit=None, now=None, only_ids=None):
     """Send one brand's approved posts from one batch file. Returns a report; see the module notes.
 
     `provider` may be None for a dry run with no connection (the account is then checked against
-    the brand's settings only). A real send needs a provider that is allowed to write."""
+    the brand's settings only). A real send needs a provider that is allowed to write.
+    `only_ids` can only narrow a run: a post whose id is not in it is listed as held, untouched."""
     if not isinstance(brand, brands.Brand):
         raise BrandError("no brand was named. Say which brand this is for. Brands here: %s"
                          % (", ".join(brands.list_brands()) or "none yet"))
@@ -381,6 +404,8 @@ def schedule_batch(brand, batch_path, provider, confirm=False, limit=None, now=N
             raise SendError("A real send needs a connection to the scheduling service. Nothing was sent.")
         if can_write(provider) is False:
             raise SendError("This run was set up as a dry run, so it may not send anything. Nothing was sent.")
+    if not os.path.isfile(batch_path) and os.path.basename(batch_path) == batch_path:    # a batch's name, as in every other verb
+        batch_path = brand.path("Output", "batches", batch_path if batch_path.endswith(".json") else batch_path + ".json")
     if not os.path.isfile(batch_path):
         raise SendError("That batch file could not be found. Nothing was sent.")
     try:
@@ -405,12 +430,24 @@ def schedule_batch(brand, batch_path, provider, confirm=False, limit=None, now=N
                                 "was sent. %s" % e)
             notes.append("The scheduling service could not be reached, so the accounts were checked against "
                          "this brand's settings only. %s" % e)
-    unresolved = [op for op in operations.values() if op.get("state") in ("unknown", "reserved")]
+    unresolved = [op for op in operations.values() if op.get("state") in UNSETTLED]
     if unresolved:
-        notes.append("%d earlier send%s never got a clear answer. Run a results check so the Factory can look "
+        notes.append("%d earlier send%s or pull-back never got a clear answer. Run a results check so the Factory can look "
                      "at the service's calendar." % (len(unresolved), "" if len(unresolved) == 1 else "s"))
 
-    report = {"brand": brand.id, "batch": os.path.basename(batch_path), "dry_run": not confirm, "posts": [],
+    from smf.posting import past_posts as PAST       # it reads this module too, so it is imported when used
+    going = {(p.identity, p.platform) for p in posts if p.status in ("approved", "blocked")}
+    outside, problems = PAST.outside_bookings(brand, provider, operations, _today(brand, now), going) \
+        if provider is not None else ([], [])
+    if problems and confirm:
+        raise SendError("The scheduling service's calendar could not be read, so nobody can say whether these posts "
+                        "are already booked there. Nothing was sent. %s" % problems[0])
+    notes.extend("The scheduling service's calendar could not be read, so posts booked there by someone else were "
+                 "not looked for. %s" % why for why in problems)
+    past = PAST.Past(brand, operations, outside, now)
+    notes.extend(past.notes)
+
+    report = {"brand": brand.id, "batch": os.path.basename(batch_path), "dry_run": not confirm, "times": brand.times_note, "posts": [],
               "notes": notes, "counts": {}}
     uploaded = {}                                       # (file, account id, fingerprint) -> hosted link, once per run
     batch_name = os.path.basename(batch_path)
@@ -418,9 +455,13 @@ def schedule_batch(brand, batch_path, provider, confirm=False, limit=None, now=N
     for post in posts:
         row = {"id": post.id, "identity": post.identity, "platform": post.platform, "outcome": "",
                "reasons": [], "gates": [], "provider_brand_id": None, "when": local_time(post, brand),
-               "text": post.text, "thread": list(post.thread), "media": [], "provider_post_id": "",
-               "request": None}
+               "text": post.text, "thread": list(post.thread), "first_comment": post.first_comment,
+               "title": (post.youtube or {}).get("title", ""), "media": [], "provider_post_id": "",
+               "request": None, "looks_like": ""}
         report["posts"].append(row)
+        if only_ids is not None and post.id not in only_ids:
+            row["outcome"], row["reasons"] = "held", ["not part of this change"]
+            continue
         key = operation_key(post)
         if post.status == "blocked" and UNCLEAR_MARK in (post.feedback or ""):
             # Parked after an unclear send. The posting record decides what happens next: a results
@@ -440,10 +481,17 @@ def schedule_batch(brand, batch_path, provider, confirm=False, limit=None, now=N
                 free_for_retry(post)
         reasons, target, real_paths, digests = gate(brand, post, rules, configured, live, now, claims)
         if reasons:
-            row["outcome"] = "skipped" if post.status in ALREADY_OUT else "blocked"
+            row["outcome"] = ("by-hand" if post.status == "exported" else
+                              "skipped" if post.status in ALREADY_OUT else "blocked")
             row["gates"] = [g for g, _r in reasons]
             row["reasons"] = [r for _g, r in reasons]
             continue
+        if standing(operations, post, batch_name)[0] is None:       # its own earlier sends are settled below
+            repeat = past.check_post(post, digests, batch_name)
+            row["looks_like"] = repeat["looks_like"]
+            if repeat["held"]:
+                row["outcome"], row["gates"], row["reasons"] = "blocked", ["repeat"], [PAST.HELD % repeat["held"]]
+                continue
         pbid = target["provider_brand_id"]
         row["provider_brand_id"] = pbid
         row["media"] = [os.path.basename(p) for p in real_paths]
@@ -481,6 +529,7 @@ def schedule_batch(brand, batch_path, provider, confirm=False, limit=None, now=N
                     continue
             row["outcome"] = "would-send"
             sendable += 1
+            past.going(post, digests, batch_name)
             continue
 
         # ---- a real send: the reservation is written before anything leaves this computer
@@ -500,6 +549,7 @@ def schedule_batch(brand, batch_path, provider, confirm=False, limit=None, now=N
             row["reasons"] = ["not sent: " + refused]
             continue
         sendable += 1
+        past.going(post, digests, batch_name)
         reservation = led.get(key)
         try:
             links = []
@@ -532,8 +582,11 @@ def schedule_batch(brand, batch_path, provider, confirm=False, limit=None, now=N
             stop, row["gates"] = CHANGED_WHILE_UPLOADING, ["approval"]
         else:
             late = P.future_time_problem(post, now=now)
+            back = FIN.hold(brand, post.media_paths, digests)
             if late:
                 stop, row["gates"] = SLOT_PASSED % late, ["time"]
+            if back:
+                stop, row["gates"] = "it was not sent: " + back, ["sent-back"]
         if stop:                                        # released as failed-before-send: no request was made
             led.set_if(key, reservation, "failed", note=("not sent: " + stop)[:300])
             row["outcome"], row["reasons"] = "failed", [stop + "."]
@@ -608,15 +661,24 @@ def describe(report):
     lines = []
     if report["dry_run"]:
         lines.append("DRY RUN for %s. Nothing was sent." % report["brand"])
-        lines.append("%d post(s) would be scheduled." % c.get("would-send", 0))
+        lines.append("%d post(s) would be scheduled. %s" % (c.get("would-send", 0), report["times"]))
     else:
         lines.append("%d post(s) scheduled for %s." % (c.get("sent", 0), report["brand"]))
     for row in report["posts"]:
-        if row["outcome"] in ("would-send", "sent"):
+        if row["outcome"] == "would-send":
+            lines.extend(_whole_post(row))
+        elif row["outcome"] == "sent":
             lines.append("  %s  %s as '%s' (account %s)  %s%s"
                          % (row["when"], row["platform"], row["identity"], row["provider_brand_id"],
                             _first_words(row["text"]),
                             "  + %s" % ", ".join(row["media"]) if row["media"] else ""))
+        if row["outcome"] in ("would-send", "sent"):
+            if row["looks_like"]:
+                lines.append("    LOOKS LIKE an earlier post (%s): %s. %s"
+                             % (row["id"], row["looks_like"], "Decide whether it should go out before you say yes."
+                                if report["dry_run"] else "It was sent. Check that it is not a repeat."))
+    if report["dry_run"] and c.get("would-send"):
+        lines.append("")
     waiting = [r for r in report["posts"] if r["outcome"] == "blocked" and r["gates"] == ["status"]]
     stopped = [r for r in report["posts"] if r["outcome"] in ("blocked", "failed", "unknown", "refused")
                and r not in waiting]
@@ -627,7 +689,8 @@ def describe(report):
                                                    "; ".join(row["reasons"])))
     if waiting:
         lines.append("%d post(s) are not approved yet and were left alone." % len(waiting))
-    for key, words in (("already-sent", "were already scheduled earlier"), ("skipped", "had already gone out"),
+    for key, words in (("already-sent", "were already scheduled earlier"), ("skipped", "were already scheduled or posted, and were left alone"),
+                       ("by-hand", "were put in a ready-to-post folder to post by hand, so they were left alone"),
                        ("held", "were left for the next run")):
         if c.get(key):
             lines.append("%d post(s) %s." % (c[key], words))
@@ -635,6 +698,23 @@ def describe(report):
     if report["dry_run"] and c.get("would-send"):
         lines.append("To really schedule them, run this again with --confirm.")
     return "\n".join(lines)
+
+
+def _whole_post(row):
+    """Everything in one post that people would see, for the preview somebody says yes to."""
+    lines = ["", "  %s  %s as '%s' (account %s)" % (row["when"], row["platform"], row["identity"], row["provider_brand_id"])]
+    for kind, word in (("video", "video"), ("image", "picture")):
+        names = [n for n in row["media"] if MEDIA_KINDS.get(os.path.splitext(n)[1].lower()) == kind]
+        if names:
+            lines.append("    %d %s%s: %s" % (len(names), word, "" if len(names) == 1 else "s", ", ".join(names)))
+    if not row["media"]:
+        lines.append("    No picture or video")
+    for label, words in [("Title", row["title"]), ("Words", row["text"])] + \
+            [("Then, in the same thread", part) for part in row["thread"]] + [("First comment", row["first_comment"])]:
+        if words:
+            lines.append("    %s:" % label)
+            lines.extend(("      " + line).rstrip() for line in words.splitlines())
+    return lines
 
 
 def _first_words(text, n=60):

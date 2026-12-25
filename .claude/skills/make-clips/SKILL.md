@@ -1,6 +1,6 @@
 ---
 name: make-clips
-description: Turn a recording (a podcast, an interview, a talk, a filmed Q&A) into finished short clips. Use when the person says "clip this podcast", "pull shorts from this recording", "turn this interview into clips", "find the hooks in this", "make rough cuts", "fine cut these", "add captions", "make versions for my other accounts", or "I have two cameras". Transcribes with who-said-what, flags compliance, helps the person choose clips from the real transcript, cuts them on the actual words, tightens them, makes captioned versions, checks every file, and hands them to posting. Every hook is a line the person really said.
+description: Turn a recording (a podcast, an interview, a talk, a filmed Q&A) into finished short clips. Use when the person says "clip this podcast", "pull shorts from this recording", "turn this interview into clips", "find the hooks in this", "make rough cuts", "fine cut these", "cut out my mistakes", "add captions", "make versions for my other accounts", "add graphics to this clip", or "I have two cameras". Transcribes with who-said-what, flags compliance, helps the person choose clips from the real transcript, cuts them on the actual words, tightens them, makes captioned versions, checks every file, and hands them to posting. Every hook is a line the person really said.
 ---
 
 # Make clips
@@ -30,6 +30,9 @@ The video tools (a second, larger download: use **setup**, `--tier video`) and a
 for transcription. **Say the cost first: about 22 cents per hour of audio.** Everything after
 the transcript is free and runs on this computer. If an editor already made a subtitle file for
 the video, that can be used instead of paying for a transcript (`--srt`), with less precision.
+**Say what they lose before they choose it:** no fine cut, no captions on the videos, and
+`variants verify` cannot check the words, so a person watches each version and delivery takes
+`--watched-by "Their Name"`.
 
 ## 1. Get the recording in
 
@@ -73,11 +76,28 @@ It tells you when a moment sits too close to the host's voice to cut cleanly, an
    its offset is wrong: stop and find out, do not pass `--anyway` to silence it.
 2. `factory.py fine-cut --brand <id> --recording <folder>` takes out fillers and dead air.
    Smooth, not surgical: it leaves breathing room on purpose.
+
+   **Offer to take out wrong takes** when someone filmed themselves, or a talk has stumbles in it:
+   "I can also look for lines you got wrong and said again. You see the list before anything goes."
+   - Add `--retakes`. It makes nothing. It lists mistakes they called out ("scratch that", "let me
+     start over") and lines they began, dropped and began again (the last try stays), with the
+     words that would go, the words either side and the seconds saved.
+   - Read that list to the person in plain words, and ask about any that could be a repeat for
+     effect. **They approve the list; you never do.** On their yes, run it with `--retakes --confirm`.
+     For any they want to keep, add `--leave-in <number>`. If the list has changed since they saw
+     it, it refuses: show the new one.
+   - Tell them about the "not certain" ones too. Those are never cut. If one has to go, end or
+     start the clip somewhere else in the cut list.
+   - It only knows the phrases built into it, it works on one voice at a time, and it misses a
+     stutter of a word or two, or a new try that opens with different words. Watch the clip.
+   - Running the fine cut later without `--retakes` puts the wrong takes back.
 3. `factory.py validate-cuts --brand <id> --recording <folder>` listens to every finished clip
    with a second, independent speech model and checks the first words, the joins and the last
-   words. A clip that fails is fixed and cut again, not shipped. A clip it could not check is not a pass either: watch that one yourself before it goes anywhere.
+   words, and that no words from a wrong take you cut are still heard. A clip that fails is fixed and cut again, not shipped. A clip it could not check is not a pass either: watch that one yourself before it goes anywhere.
 
-Show the person the clips. Rough and fine cuts are deliberately plain: full frame, no text.
+Show the person the clips, and say what they are: **trimmed, not edited yet**. Rough and fine cuts are deliberately
+plain: full frame, no text. A brand whose settings say `"video": {"edit": {"style": "full"}}` gets every clip edited
+from end to end in step 6, so never offer its fine cuts as finished.
 
 ## 5. Two cameras (optional)
 
@@ -117,6 +137,7 @@ its full length. A brand whose settings say `compliance.disclaimer_on_screen: fa
 its HOLD clips stay clean, and their descriptions must START with the disclaimer instead (the
 check blocks any that don't, and delivery holds the video back until such words are ready). The
 clip is still held for its sign-off either way. Only change that setting when the owner asks.
+Every finished version is levelled to the same loudness, so none plays quieter than the next.
 Every command here takes `--brand <id> --recording <folder>`.
 
 1. **Plan.** `factory.py variants plan` decides each clip's versions and makes no video. Three
@@ -126,6 +147,35 @@ Every command here takes `--brand <id> --recording <folder>`.
    Flipped versions are off unless the brand allows them in its settings **and** the person
    confirms nothing readable is in this recording's picture (`--no-text-in-picture`). Ask; never
    assume.
+   **Music, asked once per brand.** `factory.py sounds --brand <id>` lists the music they can use and
+   ends with what their clips do for music today. Only if it says nobody has asked yet: "Would you
+   like quiet background music under some versions? The moods are calm, hopeful, serious, forward,
+   uplifting and light-drive. Pick any, or none." Save the answer with `update-brand` as
+   `{"video": {"starter_music": ["calm", "hopeful"]}}` (`[]` for none) and don't ask again. Never
+   turn it on without a yes. Once a brand has music of its own, only that is used.
+   **Their own track:** ask where it came from, what the licence allows, and whether they have the
+   right to use it in videos they publish. Then `factory.py sounds add --brand <id> --file <file>
+   --source "..." --licence "..." --may-use`. It copies and levels the track, never touches the
+   original, and turns their own music on. How to use sound well: `playbooks/sound.md`.
+   **A brand with a full edit** (`video.edit.style` is `full`): every clip is designed whole. Read
+   `playbooks/full-edit.md`, then follow the same steps below. Do **one clip first** and let the person compare it with
+   something they like before you make the next. If they want every clip edited like that and the settings do not say
+   so, ask how their videos should look and move, write it to `Brand/video-look.md`, and save both with
+   `update-brand`.
+   **Designed graphics, if they want them.** For any other brand. Pictures that move as the words are said. Offer them once, for the
+   three clips they like best: "I can design moving graphics for these three. It is a large piece of work for me, so I
+   would start there. Shall I?" Without a yes, skip this. `playbooks/motion-clips.md` says how to design them and
+   what they may cost (an estimate). For each clip:
+   - `factory.py motion contract --clip A1` writes the one page to design from. Write all its graphics in one
+     pass into the file it names, then `factory.py motion check --clip A1` and fix what it refuses.
+   - `factory.py variants plan`, then `factory.py motion preview`. It makes a stamped video, one sheet with every
+     graphic, and a list of every word on screen. Look at the sheet yourself first, redraw once at most, then ask.
+   - Show the person the video. Read them the words marked "new" and where a board puts each item, and ask whether
+     every drawn amount is true. Two clips with almost the same picture are refused: redesign one.
+   - Only on their yes: `factory.py motion approve --clip A1 --by "Their Name"`. **They approve; you never do.** On a
+     HOLD clip it must be the person named to sign off. Any later change ends the yes, so preview and ask again.
+   - A clip whose graphics are not approved waits. If they decide they want it without them, and only then, plan it
+     again with `--plain`.
 2. **Make them.** `factory.py variants render`. A HOLD clip with no sign-off is made only as a
    stamped preview for the named person to watch: add `--preview`.
 3. **Look.** Open a few versions with the person. Captions should match the words; text should
@@ -134,7 +184,8 @@ Every command here takes `--brand <id> --recording <folder>`.
    check that looked at nothing counts as a failure, on purpose.
 5. **Write the words under each video.** `factory.py describe contract` writes a page per clip:
    the clip's exact words, the brand's voice, each platform's rules, the facts allowed, and where
-   to save what you write. You write each version its own words from that page. Then
+   to save what you write. You write each version its own words from that page. (A brand that wants one caption
+   per clip says so in its settings, `video.one_caption_per_clip`, and the page then asks for one.) Then
    `factory.py describe check` reads them against the clip's own transcript and the brand's facts:
    passed, unverified (the person decides) or blocked (fix it).
 6. **Deliver.** `factory.py variants deliver --dry-run` says what would happen; without it, the

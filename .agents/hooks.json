@@ -1,0 +1,28 @@
+{
+  "keep-keys-private": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|read_file|write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash .claude/hooks/run-guard.sh guard-keys.sh PreToolUse antigravity || cat .agents/keys-check-missing.json || type .agents\\keys-check-missing.json",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "run_command|read_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash .claude/hooks/run-guard.sh guard-output.sh PostToolUse antigravity",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

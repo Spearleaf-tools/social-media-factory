@@ -48,7 +48,7 @@ def read_json(path, what):
         raise StudioError("%s could not be found or opened." % what)
     except ValueError as e:
         raise StudioError("%s is damaged and cannot be read (%s). Nothing was changed. "
-                          "Ask Claude to repair it." % (what, e))
+                          "Ask your AI assistant to repair it." % (what, e))
 
 
 def write_json(path, data):

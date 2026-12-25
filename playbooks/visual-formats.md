@@ -16,6 +16,12 @@ a reason.
 
 The best-looking image is not always the best post. Use both ends on purpose.
 
+**First, is there an idea to show?** If the post says something that can be drawn, the first choice
+is a **free design**: a picture made for that one post (`words-to-pictures.md` has the ways to do
+it). The formats below are fixed layouts. Use one when the words or a number really are the
+picture: a real figure, a list to save, steps, a line worth quoting. A fixed layout on every post
+is a formula, however well each one is made.
+
 ## Sizes
 
 > checked: 2026-10-20 (sizes and tall-picture margins only; the rest of this file is as of June 2026)
@@ -58,13 +64,14 @@ planner restricts itself to these formats, and every platform can still be serve
 | 6 | Post-screenshot style (`post-screenshot`) | Raw, native | Looks like a short social post: a name, an initial or avatar circle, one or two sharp lines | **Yes** |
 | 7 | Photo with text | Raw | A real photo with a short line of text set on it | No. Needs the brand's own approved photos |
 | 8 | Plain screenshot | Rawest | A real screenshot or phone photo, untouched or with one arrow: a message, a booking page, the order book | No. Needs a real image supplied and approved by the brand |
+| + | Free design (`free`) | Anywhere | A picture drawn from nothing for one post's idea, in the brand's colours and fonts, in a look chosen for it | **Yes** |
 | + | LinkedIn PDF (`carousel` with the PDF option on) | Polished | The branded carousel saved as one document, for a LinkedIn document post | **Yes** |
 
 Formats 1 to 6 and the LinkedIn PDF are the **always-available set**. A brand that has chosen
 three colours and nothing else (no logo, no photos, no fonts of its own) can make every one of them.
 
 The names in backticks are the ones the Factory's picture maker understands. If this table and
-the tool ever disagree, the tool is right: ask Claude to bring this file up to date.
+the tool ever disagree, the tool is right: ask your AI to bring this file up to date.
 
 ## When each one fits
 
@@ -131,11 +138,12 @@ the tool ever disagree, the tool is right: ask Claude to bring this file up to d
 - **Watch for:** anything recreated to look like a real screenshot. If it did not happen, it is not shown.
 
 ### The LinkedIn PDF
-- **Use it for:** the same content as a branded carousel, on LinkedIn, where documents are the most saved format.
+- **Use it for:** the same content as a branded carousel, on LinkedIn, where documents collect the most saves for their number.
 - **Rules:** 6 to 10 pages, type 24pt or larger, a recap page second from last, no link on any page.
 
 ## Choosing a format
 
+If the post holds an idea that can be shown, draw it (`free`). The tables below are for the rest.
 Choose by what the post is for. Then check the platform. Then apply the rotation rule.
 
 | The post's job | Reach for |
@@ -149,7 +157,7 @@ Choose by what the post is for. Then check the platform. Then apply the rotation
 
 | Platform | Leans toward |
 |---|---|
-| LinkedIn | LinkedIn PDF, stat card, plain screenshot. Tidy, designed formats suit the setting |
+| LinkedIn | One real picture (photo with text, plain screenshot, stat card) for a person with under about 20,000 followers. The LinkedIn PDF above that, for a company page, and for anything worth saving |
 | Instagram | Everything works. Lead with carousels |
 | Facebook | Photo with text, headline card, plain screenshot, split. Real pictures do best |
 | X | Plain screenshot, post-screenshot style, stat card. Simple, readable at small size |
@@ -174,6 +182,16 @@ These are checks, not hopes. The planner applies them to every batch.
 6. **Photos rotate too.** Never the same base photo twice running on one account.
 7. **With no approved photos,** rotate within the always-available set. It is
    wide enough to keep rules 1 and 2.
+
+**Pictures in a batch must differ, and the Factory measures it.** When pictures are attached to
+posts, the first picture of each post is compared with the others for the same account and
+platform, and with that account's earlier batches. Two that are almost the same picture are
+refused until one is changed. Two that share a layout and colours, the same fixed format back to
+back (rule 1) and one fixed format on more than about a third of an account's posts (rule 4,
+applied to every format) are reported as notes that name the pictures: a look kept on purpose is
+allowed, a look repeated by accident is not. For free designs it also reads the plans, and notes when
+one way of showing ideas, or one look, is on more than about a third of an account's posts.
+Anything that could not be compared is listed, never passed over. A carousel's own slides share a frame on purpose and are not compared with each other.
 
 **A week with no key and no photos** (one account, five posts):
 

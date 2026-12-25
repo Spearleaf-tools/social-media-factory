@@ -31,7 +31,7 @@ FORMATS_FOR_PLANNED_VISUAL = {
     "notes-card": ["notes"],
     "bold-text": ["bold-text"],
 }
-TOP_KEYS = {"format", "identity", "slides", "size", "name", "pdf", "theme", "avatar", "footer_line"}
+TOP_KEYS = {"format", "identity", "slides", "size", "name", "pdf", "theme", "avatar", "footer_line", "plan"}
 CARD_GROUNDS = ("main", "soft", "bold", "accent")
 
 # Longest each kind of text may be, in characters. Deliberately roomy: these catch text that
@@ -327,6 +327,8 @@ def validate_spec(brand, spec):
         elif not isinstance(spec["avatar"], str):
             c.add("'avatar' is the path of a photo inside the brand's Brand/brand-kit/photos folder.")
     c.text(spec, "footer_line", "The spec", LIMITS["footer_line"])
+    if spec.get("plan") is not None and fmt != FREE_FORMAT:
+        c.add("'plan' only applies to a free design; the fixed formats have a layout already.")
 
     slides = spec.get("slides")
     if not isinstance(slides, list) or not slides:
@@ -339,6 +341,7 @@ def validate_spec(brand, spec):
         c.add("There are %d slides; a post holds at most %d pictures." % (len(slides), MAX_SLIDES))
     if fmt == FREE_FORMAT:
         from smf.studio.render import free
+        free.check_plan(c, spec.get("plan"))
         free.check_slides(c, slides, brand)
         return c.problems
     if fmt not in NO_KEY_FORMATS:

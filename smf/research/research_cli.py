@@ -4,11 +4,12 @@ Every job needs --brand: research is saved inside one brand's folder and there i
 
 Anything that costs money shows its estimate FIRST and then stops, unless --confirm is given.
 So the way to use a paid job is always two steps: run it once to see the price, tell the person,
-and run it again with --confirm only after they say yes. Five jobs are free and take no
---confirm, because they spend nothing: `actors` and `estimate` only look things up, `demand`
-re-reads what is already saved, `video` runs on this computer, and `papers` uses free services.
+and run it again with --confirm only after they say yes. Six jobs are free and take no
+--confirm, because they spend nothing: `actors` and `estimate` only look things up, `demand` and
+`questions` re-read what is already saved, `video` runs on this computer, and `papers` uses free
+services.
 
-What this prints is read by Claude, who then tells the person in plain words. Results are named
+What this prints is read by the assistant, who then tells the person in plain words. Results are named
 by where they sit inside the brand's folder.
 """
 from __future__ import annotations
@@ -62,11 +63,25 @@ def _parser():
     p.add_argument("--run", action="append", help="a listening folder inside the brand; default: the newest")
     p.add_argument("--latest", type=int, default=1, help="how many of the newest listening runs to combine")
 
+    p = add("questions", "One ranked list of the questions people ask, from what is already saved.", False)
+    p.add_argument("--keywords", action="append", metavar="FILE",
+                   help="a keyword export (CSV) with search counts, from any keyword tool; repeat for more")
+
     p = add("serp", "What Google shows for a list of questions or keywords.", True)
     p.add_argument("--query", action="append", required=True, help="a question or keyword; repeat for more")
     p.add_argument("--pages", type=int, default=1, help="results pages per query (1 is usually enough)")
     p.add_argument("--country", help="two-letter country code, for example us or gb")
     p.add_argument("--language", help="two-letter language code, for example en")
+
+    p = add("comments", "Find TikTok and Instagram videos worth a comment. The person writes and posts every comment.",
+            True)
+    p.add_argument("--term", action="append", help="a search word from the brand's own file; repeat for more. "
+                   "Without it, shows what to pick them from (free)")
+    p.add_argument("--platform", action="append", choices=["tiktok", "instagram"], help="default: both")
+    p.add_argument("--check", type=int, help="how many videos to read the comments of (default 12)")
+    p.add_argument("--angles", action="store_true", help="free: check angles.json and put the angles on the page")
+    p.add_argument("--done", action="append", metavar="NUMBER_OR_LINK", help="free: they have commented on it")
+    p.add_argument("--skip", action="append", metavar="ACCOUNT", help="free: never suggest this account again")
 
     p = add("video", "Mine one video (a link, or a file on this computer) for facts, numbers and lessons.", False)
     p.add_argument("--source", required=True, help="a web link, or the path to a video file")
@@ -88,6 +103,11 @@ def _parser():
 def _finish(out):
     """Say what happened, the same way for every job."""
     if not out.get("ran"):
+        try:
+            Apify()._token()
+        except ApifyError as e:
+            print("Nothing was run and nothing was spent. %s" % e)     # never "run it again" with no key to run it
+            return 0
         print("Nothing was run and nothing was spent. If the person agrees to that cost, run this again with "
               "--confirm.")
         return 0
@@ -115,6 +135,24 @@ def _actors(client):
     print("%d of %d research tools are fine.%s" % (len(reports) - bad, len(reports),
           "" if not bad else " The rest need attention in %s." % REGISTRY_NAME))
     return 1 if bad else 0
+
+
+def _comments(brand, a, limit, confirm):
+    from smf.research import comment_targets
+    if a.done or a.skip:
+        comment_targets.mark(brand, a.done or (), a.skip or ())
+        print("Noted. It will not be suggested again.")
+        return 0
+    if a.angles:
+        out = comment_targets.add_angles(brand)
+        print("%d angle(s) put on the page in the brand's folder: %s" % (len(out["added"]), out["folder"]))
+        for n, problems in out["refused"].items():
+            print("Video %s, angle refused: %s" % (n, " ".join(problems)))
+        return 1 if out["refused"] else 0
+    if not a.term:
+        print(comment_targets.material(brand))
+        return 0
+    return _finish(comment_targets.find(brand, a.term, a.platform, limit, a.check, confirm))
 
 
 def cli_research(args):
@@ -152,9 +190,14 @@ def cli_research(args):
         if a.verb == "demand":
             from smf.research import demand_report
             return _finish(demand_report.report(brand, a.run, a.latest))
+        if a.verb == "questions":
+            from smf.research import questions
+            return _finish(questions.make(brand, a.keywords))
         if a.verb == "serp":
             from smf.research import serp
             return _finish(serp.search(brand, a.query, a.pages, a.country, a.language, confirm))
+        if a.verb == "comments":
+            return _comments(brand, a, limit, confirm)
         if a.verb == "video":
             from smf.research import video_miner
             return _finish(video_miner.mine(brand, a.source, every=a.every,

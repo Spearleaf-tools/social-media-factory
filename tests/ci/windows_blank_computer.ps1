@@ -47,7 +47,7 @@ Write-Host ("  {0,-8} {1}" -f "py", $(if ($py) { "$($py.Source)  (unavoidable on
 
 Step "First run, core tier (no Python on the computer)"
 $t0 = Get-Date
-powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Kit "install\first-run.ps1"); Must "first-run"
+powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Kit "smf\install\first-run.ps1") --no-open; Must "first-run"
 Write-Host ("core install: {0:n0}s" -f ((Get-Date) - $t0).TotalSeconds)
 
 $Py = Join-Path $Kit ".venv\Scripts\python.exe"
@@ -56,7 +56,7 @@ $Factory = Join-Path $Kit "factory.py"
 
 Step "Second run must skip everything"
 $t0 = Get-Date
-& $Py $Factory setup; Must "second setup"
+& $Py $Factory setup --no-open; Must "second setup"
 $secs = ((Get-Date) - $t0).TotalSeconds
 Write-Host ("second run: {0:n0}s" -f $secs)
 if ($secs -gt 60) { throw "a repeated setup should be near-instant, took $secs s" }
@@ -83,12 +83,12 @@ Write-Host "  created and reported without a crash"
 
 Step "Video tier, then the deep doctor (video program, codecs, speech model)"
 $t0 = Get-Date
-& $Py $Factory setup --tier video; Must "video setup"
+& $Py $Factory setup --tier video --no-open; Must "video setup"
 & $Py $Factory doctor --deep; Must "deep doctor"
 Write-Host ("video install + deep doctor: {0:n0}s" -f ((Get-Date) - $t0).TotalSeconds)
 
 Step "Deep OneDrive-style path: the environment must move somewhere short"
-powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Deep "install\first-run.ps1"); Must "deep first-run"
+powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Deep "smf\install\first-run.ps1") --no-open; Must "deep first-run"
 $State = Get-Content -Raw -LiteralPath (Join-Path $Deep ".factory\state.json") | ConvertFrom-Json
 Write-Host "environment: $($State.venv)"
 if ($State.venv -notmatch "SocialMediaFactory") { throw "deep path did not relocate its environment: $($State.venv)" }

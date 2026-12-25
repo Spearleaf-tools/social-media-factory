@@ -1,0 +1,341 @@
+{
+  "about": "The starter sounds every brand gets. Written by make_sounds.py. Levels are volumes against a voice levelled to about -17 LUFS: beds are about -20 LUFS as files, effects peak at -3 dB.",
+  "levels": {
+    "music": 0.12,
+    "effect_least": 0.05,
+    "effect_most": 0.11,
+    "finished_lufs": -14
+  },
+  "sounds": [
+    {
+      "name": "calm",
+      "file": "music/calm.mp3",
+      "kind": "music",
+      "mood": [
+        "calm"
+      ],
+      "about": "slow and warm: soft held chords and a few quiet piano notes",
+      "source": "made for the Factory by its own code (make_sounds.py), no recordings used",
+      "licence": "the Factory's own; use it in anything you make",
+      "seconds": 75.024
+    },
+    {
+      "name": "hopeful",
+      "file": "music/hopeful.mp3",
+      "kind": "music",
+      "mood": [
+        "hopeful"
+      ],
+      "about": "gentle rolling piano over warm chords that keep opening upwards",
+      "source": "made for the Factory by its own code (make_sounds.py), no recordings used",
+      "licence": "the Factory's own; use it in anything you make",
+      "seconds": 76.824
+    },
+    {
+      "name": "serious",
+      "file": "music/serious.mp3",
+      "kind": "music",
+      "mood": [
+        "serious"
+      ],
+      "about": "low, thoughtful piano and held strings in a minor key, never gloomy",
+      "source": "made for the Factory by its own code (make_sounds.py), no recordings used",
+      "licence": "the Factory's own; use it in anything you make",
+      "seconds": 80.04
+    },
+    {
+      "name": "forward",
+      "file": "music/forward.mp3",
+      "kind": "music",
+      "mood": [
+        "forward"
+      ],
+      "about": "spacious and steady, with a soft repeating pulse that looks ahead",
+      "source": "made for the Factory by its own code (make_sounds.py), no recordings used",
+      "licence": "the Factory's own; use it in anything you make",
+      "seconds": 72.024
+    },
+    {
+      "name": "uplifting",
+      "file": "music/uplifting.mp3",
+      "kind": "music",
+      "mood": [
+        "uplifting"
+      ],
+      "about": "bright picked notes, a light shaker and chords that climb",
+      "source": "made for the Factory by its own code (make_sounds.py), no recordings used",
+      "licence": "the Factory's own; use it in anything you make",
+      "seconds": 85.368
+    },
+    {
+      "name": "light-drive",
+      "file": "music/light-drive.mp3",
+      "kind": "music",
+      "mood": [
+        "light-drive"
+      ],
+      "about": "a soft beat and muted picking that keep things moving without shouting",
+      "source": "made for the Factory by its own code (make_sounds.py), no recordings used",
+      "licence": "the Factory's own; use it in anything you make",
+      "seconds": 76.824
+    },
+    {
+      "name": "whoosh-soft-01",
+      "file": "effects/whoosh-soft-01.wav",
+      "kind": "whoosh",
+      "mood": [
+        "gentle"
+      ],
+      "source": "made for the Factory by its own code (make_sounds.py), no recordings used",
+      "licence": "the Factory's own; use it in anything you make",
+      "seconds": 0.603
+    },
+    {
+      "name": "whoosh-soft-02",
+      "file": "effects/whoosh-soft-02.wav",
+      "kind": "whoosh",
+      "mood": [
+        "gentle"
+      ],
+      "source": "made for the Factory by its own code (make_sounds.py), no recordings used",
+      "licence": "the Factory's own; use it in anything you make",
+      "seconds": 0.737
+    },
+    {
+      "name": "whoosh-fast-01",
+      "file": "effects/whoosh-fast-01.wav",
+      "kind": "whoosh",
+      "mood": [
+        "punchy"
+      ],
+      "source": "made for the Factory by its own code (make_sounds.py), no recordings used",
+      "licence": "the Factory's own; use it in anything you make",
+      "seconds": 0.261
+    },
+    {
+      "name": "whoosh-fast-02",
+      "file": "effects/whoosh-fast-02.wav",
+      "kind": "whoosh",
+      "mood": [
+        "punchy"
+      ],
+      "source": "made for the Factory by its own code (make_sounds.py), no recordings used",
+      "licence": "the Factory's own; use it in anything you make",
+      "seconds": 0.201
+    },
+    {
+      "name": "swipe-slide-01",
+      "file": "effects/swipe-slide-01.wav",
+      "kind": "swipe",
+      "mood": [
+        "gentle"
+      ],
+      "source": "made for the Factory by its own code (make_sounds.py), no recordings used",
+      "licence": "the Factory's own; use it in anything you make",
+      "seconds": 0.29
+    },
+    {
+      "name": "swipe-slide-02",
+      "file": "effects/swipe-slide-02.wav",
+      "kind": "swipe",
+      "mood": [
+        "punchy"
+      ],
+      "source": "made for the Factory by its own code (make_sounds.py), no recordings used",
+      "licence": "the Factory's own; use it in anything you make",
+      "seconds": 0.192
+    },
+    {
+      "name": "shimmer-sparkle-01",
+      "file": "effects/shimmer-sparkle-01.wav",
+      "kind": "shimmer",
+      "mood": [
+        "gentle"
+      ],
+      "source": "made for the Factory by its own code (make_sounds.py), no recordings used",
+      "licence": "the Factory's own; use it in anything you make",
+      "seconds": 1.6
+    },
+    {
+      "name": "shimmer-sparkle-02",
+      "file": "effects/shimmer-sparkle-02.wav",
+      "kind": "shimmer",
+      "mood": [
+        "punchy"
+      ],
+      "source": "made for the Factory by its own code (make_sounds.py), no recordings used",
+      "licence": "the Factory's own; use it in anything you make",
+      "seconds": 1.1
+    },
+    {
+      "name": "riser-short-01",
+      "file": "effects/riser-short-01.wav",
+      "kind": "riser",
+      "mood": [
+        "gentle"
+      ],
+      "source": "made for the Factory by its own code (make_sounds.py), no recordings used",
+      "licence": "the Factory's own; use it in anything you make",
+      "seconds": 0.723
+    },
+    {
+      "name": "riser-short-02",
+      "file": "effects/riser-short-02.wav",
+      "kind": "riser",
+      "mood": [
+        "punchy"
+      ],
+      "source": "made for the Factory by its own code (make_sounds.py), no recordings used",
+      "licence": "the Factory's own; use it in anything you make",
+      "seconds": 0.49
+    },
+    {
+      "name": "grit-soil-01",
+      "file": "effects/grit-soil-01.wav",
+      "kind": "grit",
+      "mood": [
+        "gentle"
+      ],
+      "source": "made for the Factory by its own code (make_sounds.py), no recordings used",
+      "licence": "the Factory's own; use it in anything you make",
+      "seconds": 0.53
+    },
+    {
+      "name": "grit-soil-02",
+      "file": "effects/grit-soil-02.wav",
+      "kind": "grit",
+      "mood": [
+        "gentle",
+        "punchy"
+      ],
+      "source": "made for the Factory by its own code (make_sounds.py), no recordings used",
+      "licence": "the Factory's own; use it in anything you make",
+      "seconds": 0.36
+    },
+    {
+      "name": "flash-whoosh-white-01",
+      "file": "effects/flash-whoosh-white-01.wav",
+      "kind": "flash",
+      "mood": [
+        "punchy"
+      ],
+      "source": "made for the Factory by its own code (make_sounds.py), no recordings used",
+      "licence": "the Factory's own; use it in anything you make",
+      "seconds": 0.42
+    },
+    {
+      "name": "thud-soft-01",
+      "file": "effects/thud-soft-01.wav",
+      "kind": "thud",
+      "mood": [
+        "gentle",
+        "punchy"
+      ],
+      "source": "made for the Factory by its own code (make_sounds.py), no recordings used",
+      "licence": "the Factory's own; use it in anything you make",
+      "seconds": 0.499
+    },
+    {
+      "name": "thud-soft-02",
+      "file": "effects/thud-soft-02.wav",
+      "kind": "thud",
+      "mood": [
+        "gentle"
+      ],
+      "source": "made for the Factory by its own code (make_sounds.py), no recordings used",
+      "licence": "the Factory's own; use it in anything you make",
+      "seconds": 0.26
+    },
+    {
+      "name": "paper-page-01",
+      "file": "effects/paper-page-01.wav",
+      "kind": "paper",
+      "mood": [
+        "gentle"
+      ],
+      "source": "made for the Factory by its own code (make_sounds.py), no recordings used",
+      "licence": "the Factory's own; use it in anything you make",
+      "seconds": 0.596
+    },
+    {
+      "name": "paper-page-02",
+      "file": "effects/paper-page-02.wav",
+      "kind": "paper",
+      "mood": [
+        "gentle",
+        "punchy"
+      ],
+      "source": "made for the Factory by its own code (make_sounds.py), no recordings used",
+      "licence": "the Factory's own; use it in anything you make",
+      "seconds": 0.272
+    },
+    {
+      "name": "pop-soft-01",
+      "file": "effects/pop-soft-01.wav",
+      "kind": "pop",
+      "mood": [
+        "gentle"
+      ],
+      "source": "Kenney, Interface Sounds 1.0 (drop_001), trimmed and levelled: https://kenney.nl/assets/interface-sounds",
+      "licence": "CC0 1.0, public domain (http://creativecommons.org/publicdomain/zero/1.0/)",
+      "seconds": 0.11
+    },
+    {
+      "name": "pop-soft-02",
+      "file": "effects/pop-soft-02.wav",
+      "kind": "pop",
+      "mood": [
+        "gentle",
+        "punchy"
+      ],
+      "source": "Kenney, Interface Sounds 1.0 (drop_002), trimmed and levelled: https://kenney.nl/assets/interface-sounds",
+      "licence": "CC0 1.0, public domain (http://creativecommons.org/publicdomain/zero/1.0/)",
+      "seconds": 0.191
+    },
+    {
+      "name": "pop-soft-03",
+      "file": "effects/pop-soft-03.wav",
+      "kind": "pop",
+      "mood": [
+        "gentle"
+      ],
+      "source": "Kenney, Interface Sounds 1.0 (drop_003), trimmed and levelled: https://kenney.nl/assets/interface-sounds",
+      "licence": "CC0 1.0, public domain (http://creativecommons.org/publicdomain/zero/1.0/)",
+      "seconds": 0.191
+    },
+    {
+      "name": "click-tick-01",
+      "file": "effects/click-tick-01.wav",
+      "kind": "click",
+      "mood": [
+        "punchy"
+      ],
+      "source": "Kenney, Interface Sounds 1.0 (click_002), trimmed and levelled: https://kenney.nl/assets/interface-sounds",
+      "licence": "CC0 1.0, public domain (http://creativecommons.org/publicdomain/zero/1.0/)",
+      "seconds": 0.01
+    },
+    {
+      "name": "click-tick-02",
+      "file": "effects/click-tick-02.wav",
+      "kind": "click",
+      "mood": [
+        "punchy"
+      ],
+      "source": "Kenney, Interface Sounds 1.0 (click_004), trimmed and levelled: https://kenney.nl/assets/interface-sounds",
+      "licence": "CC0 1.0, public domain (http://creativecommons.org/publicdomain/zero/1.0/)",
+      "seconds": 0.01
+    },
+    {
+      "name": "click-tick-03",
+      "file": "effects/click-tick-03.wav",
+      "kind": "click",
+      "mood": [
+        "gentle",
+        "punchy"
+      ],
+      "source": "Kenney, Interface Sounds 1.0 (tick_002), trimmed and levelled: https://kenney.nl/assets/interface-sounds",
+      "licence": "CC0 1.0, public domain (http://creativecommons.org/publicdomain/zero/1.0/)",
+      "seconds": 0.023
+    }
+  ]
+}

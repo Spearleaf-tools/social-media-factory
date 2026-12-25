@@ -25,6 +25,8 @@ sys.path.insert(0, str(ROOT))
 
 from smf import brands, keys                                              # noqa: E402
 from smf.brands import BrandError                                         # noqa: E402
+from smf.studio.lint import Rules                                         # noqa: E402
+from smf.studio.posts import Post, claim_findings                         # noqa: E402
 from smf.video import common, cutlist, find_clips, fine_cut, gate, rough_cut, transcribe, validate_cuts  # noqa: E402
 from smf.video import video_cli                                           # noqa: E402
 from smf.video.common import Transcript, VideoError                       # noqa: E402
@@ -173,6 +175,16 @@ class TestTheGateIsTheBrandsGate(VideoCase):
             self.assertEqual(verdict.status, gate.DROP, line)
             self.assertTrue(any(reason in r for r in verdict.reasons), (line, verdict.reasons))
 
+    def test_a_brand_may_decide_that_a_dose_is_held_for_its_disclaimer_instead_of_dropped(self):
+        clinic = brands.update(self.clinic.id, {"compliance": {"doses_with_disclaimer": True}})
+        rules = gate.GateRules.for_brand(clinic)
+        self.assertEqual(gate.check("Take 400 milligrams before every long run.", rules).status, gate.HOLD)
+        self.assertEqual(gate.check("Take 400 milligrams and it will cure you.", rules).status, gate.DROP)
+        words = Post(id="p", brand=clinic.id, identity="x", platform="facebook", text="Take 400 milligrams.")
+        rules_of = lambda b: {f.rule for f in claim_findings(words, Rules.for_brand(b))}
+        self.assertEqual(rules_of(clinic), {"needs-sign-off", "disclaimer-missing"})
+        self.assertIn("never-publish", rules_of(self.clinic))
+
     def test_a_health_field_gets_the_health_pack_even_when_the_pack_was_left_at_generic(self):
         b = brands.create("left-generic", "Left Generic Physio", copy.deepcopy(CLINIC))
         self.assertEqual(b.data["compliance"]["pack"], "generic")
@@ -202,6 +214,24 @@ class TestTheGateIsTheBrandsGate(VideoCase):
         named = gate.check("It is better than the bread at Harbour Street Cafe.", rules)
         self.assertEqual(named.status, gate.HOLD)
         self.assertIn("never-mention", named.reasons[0])
+
+    def test_a_listed_line_stops_a_clip_however_the_owner_typed_it(self):
+        b = brands.update("maple-and-main", {"compliance": {
+            "drop_terms": ["That every loaf can be saved", "We\u2019re the best in town."], "hold_terms": ["That we treat allergies."],
+            "disclaimer": "We bake with nuts.", "sign_off_by": AVA}})
+        rules = gate.GateRules.for_brand(b)
+        for line, status in (("Every loaf can be saved.", gate.DROP), ("We're the best in town, ask anyone.", gate.DROP),
+                             ("We\u2019re the best in town", gate.DROP), ("Our bakers treat allergies with care.", gate.HOLD),
+                             ("Some loaves can be saved.", gate.PASS), ("Every loaf is baked here.", gate.PASS)):
+            self.assertEqual(gate.check(line, rules).status, status, line)
+
+    def test_a_curly_or_a_straight_quote_never_hides_a_name_from_the_clips_check(self):
+        for saved in ("Rosa\u2019s Knives", "Rosa's Knives", "The \u201cGood\u201d Knife"):
+            rules = gate.GateRules.for_brand(brands.update("maple-and-main", {"never_mention": [saved]}))
+            for typed in (saved, saved.replace("\u2019", "'").replace("\u201c", '"').replace("\u201d", '"'), saved.replace("'", "\u2019")):
+                verdict = gate.check("Better than %s." % typed, rules)
+                self.assertEqual(verdict.status, gate.HOLD, (saved, typed))
+                self.assertIn("'%s', which is on the never-mention list" % saved, verdict.reasons[0])
 
     def test_a_regulated_brand_with_no_rules_is_refused_not_waved_through(self):
         answers = copy.deepcopy(BAKERY)
@@ -862,6 +892,16 @@ class TestTranscribingSpendsNothingUntilAsked(VideoCase):
         self.assertFalse(Transcript.load(self.bakery, RECORDING).word_level)
         with self.assertRaises(VideoError):
             policy.require_checkable()                                     # the bakery has a host: subtitles cannot clear him
+
+    def test_subtitles_and_their_video_can_be_named_as_they_sit_in_the_recording_folder(self):
+        folder = common.recording_dir(self.bakery, RECORDING)
+        os.makedirs(folder, exist_ok=True)
+        Path(folder, "cut.srt").write_text("1\n00:00:01,000 --> 00:00:02,000\nHello.\n", encoding="utf-8")
+        Path(folder, "cut.mp4").write_bytes(b"x")
+        t, _policy = transcribe.ingest_srt(self.bakery, RECORDING, "cut.srt", "cut.mp4")
+        self.assertEqual(len(t.segments), 1)
+        with self.assertRaises(VideoError):
+            transcribe.ingest_srt(self.bakery, RECORDING, "cut.srt", "missing.mp4")
 
     def test_the_command_line_needs_a_brand_and_speaks_plainly(self):
         self.keys_are({})

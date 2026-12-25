@@ -9,32 +9,35 @@ re-checks before any work starts.
 """
 from __future__ import annotations
 
+import base64
 import html
 import json
 import os
+import re
 import time
 
 from smf import bootstrap, status
+from smf.board_all import door
 from smf.brands import replace_patiently
+from smf.studio import posts as P
+from smf.studio.review.store import APPROVABLE_FROM
+from smf.studio.review_cli import all_batches
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CATALOGUE = os.path.join(os.path.dirname(HERE), "content_catalogue.json")
 PACKS = os.path.join(HERE, "starter_packs.json")
 MENU_NAME = "what-can-i-create.html"
-# The content guide's look uses IBM Plex Sans (SIL Open Font License, fonts/OFL.txt). It's embedded in the page, so the page
-# still loads nothing from anywhere.
-FONT = os.path.join(HERE, "fonts", "IBMPlexSans-Variable.ttf")
+WEB = os.path.join(os.path.dirname(HERE), "board_all", "web")
 
 
-def font_face():
-    import base64
-    try:
-        with open(FONT, "rb") as f:
-            data = base64.b64encode(f.read()).decode("ascii")
-    except OSError:
-        return ""                                   # the system font stands in
-    return ("@font-face{font-family:Plex;src:url(data:font/ttf;base64,%s) format('truetype');"
-            "font-weight:100 700;font-display:swap}" % data)
+def look():
+    """Mission Control's stylesheet with its font inside it, so a saved page still loads nothing from anywhere."""
+    with open(os.path.join(WEB, "app.css"), "r", encoding="utf-8") as f:
+        css = f.read()
+    with open(os.path.join(WEB, "instrument-sans.woff2"), "rb") as f:
+        font = base64.b64encode(f.read()).decode("ascii")
+    return css.replace("url(instrument-sans.woff2)", "url(data:font/woff2;base64,%s)" % font)
+
 
 # The five starting points, short video first (Oct 17 scope), each with the features it needs.
 STARTS = [
@@ -58,8 +61,9 @@ FIRST_REQUEST = ("Help me get started with {brand}. Check whether the Social Med
                  "Ask me one question at a time, then help me make one useful social post from something I already know.")
 IDEA_REQUEST = ("For {brand}, a possible topic: {idea}. Ask me for my own explanation and any evidence, then help "
                 "me prepare a short video. Agree the script with me before anything is made.")
-WEEK_REQUEST = ("For {brand}, plan a week of content across my platforms. Show me the topics to approve before "
-                "anything is written.")
+REVIEW_REQUEST = "For {brand}, let me review my posts."
+MONTH_REQUEST = ("For {brand}, plan my next 30 days of content across my platforms. Show me the topics to approve before "
+                 "anything is written.")
 # A brand's platform names (brands.PLATFORMS) as the menu groups them: TikTok sits with YouTube Shorts.
 BRAND_PLATFORM = {"tiktok": "shorts"}
 STATE_WORDS = {"ready": "Ready", "unverified": "Key not checked yet", "needs input": "Needs a key or an answer",
@@ -147,6 +151,18 @@ def video_ideas(brand):
     return ideas[:3]
 
 
+def to_look_over(brand):
+    """What to call looking over the posts that wait for this brand's yes, or "" when none really does. Set-up's own
+    demo pictures are not posts, so they never count."""
+    try:
+        posts = [p for path in all_batches(brand) for p in P.load_batch(path, brand.id)[0]]
+    except (OSError, ValueError, TypeError, AttributeError):    # a file that can't be read is no reason to offer it
+        return ""
+    if not any(p.status in APPROVABLE_FROM for p in posts):
+        return ""
+    return "Look over your first post" if len(posts) == 1 else "Look over your posts"
+
+
 def _e(s):
     return html.escape(str(s or ""), quote=True)
 
@@ -155,7 +171,14 @@ def _chip(state):
     return '<span class="ready r-%s">%s</span>' % (state.replace(" ", "-"), _e(STATE_WORDS.get(state, state)))
 
 
+# Characters a browser draws nothing for (Unicode's "default ignorable" ones, and control codes).
+UNSEEN = re.compile("[\x00-\x1f\x7f-\x9f\xad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e"
+                    "\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\U000e0000-\U000e0fff]")
+
+
 def _copy(line):
+    """A sentence and its button. What is copied is what is shown: words nobody can see are taken out first."""
+    line = UNSEEN.sub("", " ".join(str(line).split()))
     return ('<div class="ask"><p class="line">%s</p><button type="button" class="copy">Copy this into the chat</button>'
             '</div>' % _e(line))
 
@@ -165,8 +188,11 @@ def cards_html(brand, ready=None, when=None):
     ready = readiness() if ready is None else ready
     when = when or time.strftime("%H:%M on %d %B").lstrip("0")
     bid = brand.id
+    look_over = to_look_over(brand)
     out = ['<section class="next"><h2>What\'s next</h2>',
-           '<div class="card first"><h3>Not sure where to start?</h3>%s</div>' % _copy(FIRST_REQUEST.format(brand=bid)),
+           '<div class="card first"><h3>%s</h3>%s</div>' % (_e(look_over or "Write my first post"), _copy(
+               (REVIEW_REQUEST if look_over else FIRST_REQUEST).format(brand=bid))),
+           '<div class="card second"><h3>Plan my next 30 days</h3>%s</div>' % _copy(MONTH_REQUEST.format(brand=bid)),
            '<h3 class="sub">Five starting points</h3><div class="cards">']
     for title, needs, line in STARTS:
         out.append('<div class="card"><div class="top"><b>%s</b>%s</div>%s%s</div>'
@@ -180,7 +206,7 @@ def cards_html(brand, ready=None, when=None):
             out.append('<div class="card"><div class="top"><b>%s</b>%s</div>%s</div>'
                        % (_e(idea), _chip(worst(["write-scripts"], ready)), _copy(IDEA_REQUEST.format(brand=bid, idea=idea))))
         out.append("</div>")
-    out.append('<p class="small">Ready or not as checked at %s. Claude checks again before any work starts, and '
+    out.append('<p class="small">Ready or not as checked at %s. It is checked again before any work starts, and '
                'names any cost before anything paid runs.</p>' % _e(when))
     out.append('<p><a class="menu" href="%s">See everything it can do</a></p>' % MENU_NAME)
     out.append('<div class="card more"><h3>Add more, whenever you like</h3><p>Start with whatever you have, and add '
@@ -247,17 +273,17 @@ def menu_html(brand=None, ready=None, when=None):
         "head": '<header><p class="kicker">Social Media Factory%s</p><h1>What can I create?</h1>'
                 '<p class="lead">Pick a platform, or pick a kind of post. Each card says what you give and what you get; '
                 'copy its request into the chat to start. Nothing starts until you say it there.</p>'
-                '<div class="card first"><h3>Not sure?</h3><p>Ask for a week of content and the Social Media Factory '
-                'plans it across your platforms.</p>%s</div>'
+                '<div class="card first"><h3>Not sure?</h3><p>Ask for your next 30 days of content and the Social Media Factory '
+                'plans it across your platforms, one week at a time.</p>%s</div>'
                 '<p class="small">%d things you can make. Ready or not as checked at %s.</p></header>'
-                % ((" · " + _e(name)) if brand is not None else "", _copy(WEEK_REQUEST.format(brand=name)),
+                % ((" · " + _e(name)) if brand is not None else "", _copy(MONTH_REQUEST.format(brand=name)),
                    len(cat["items"]), _e(when)),
         "tools": '<div class="tools"><label for="q" class="vh">Search</label><input id="q" type="search" '
                  'placeholder="Search: carousel, clips, LinkedIn…">'
                  '<div class="row"><span class="k">Platform</span>%s</div>'
                  '<div class="row"><span class="k">Kind</span>%s</div></div>' % ("".join(plats), "".join(kinds)),
         "flow": '<section><h2>How it works</h2><ol class="flow">%s</ol></section>' % flow,
-        "body": "\n".join(body), "style": STYLE, "script": SCRIPT, "font": font_face()}
+        "body": "\n".join(body), "style": look() + STYLE, "script": SCRIPT, "theme": door.THEME, "bar": door.BAR_HERE}
     return page
 
 
@@ -270,49 +296,49 @@ def write_menu(brand):
     return path
 
 
-STYLE = """
-body{margin:0;background:#fff;color:#202020;font-family:Plex,Arial,sans-serif;line-height:1.5}
-main{max-width:980px;margin:0 auto;padding:32px 16px 48px}
-h1{margin:0;font-size:32px;text-wrap:balance}h2{font-size:19px;margin:0 0 4px}h3{font-size:16px;margin:0 0 6px}
-.kicker{font-size:12px;letter-spacing:.08em;text-transform:uppercase;font-weight:600;color:#52525B;margin:0}
-.lead{font-size:17px;color:#3F3F46;max-width:680px}.small{font-size:13px;color:#52525B;margin:4px 0}
-section{border-top:1px solid #E4E4E7;padding:18px 0}
-.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;margin-top:10px}
-.card{border:1px solid #E4E4E7;border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:8px;min-width:0}
-.card p{margin:0}.card .top{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
-.k{font-size:12px;font-weight:700;color:#52525B;text-transform:uppercase;letter-spacing:.04em;margin-right:4px}
-.ready{font-size:12px;font-weight:600;border-radius:999px;padding:2px 8px;white-space:nowrap;background:#F4F4F5;color:#52525B}
-.r-ready{background:#EFF6FF;color:#1D4ED8}.r-blocked,.r-needs-setup,.r-needs-input{background:#FFF7ED;color:#C2410C}
-.limit{color:#C2410C;font-size:14px}
-.ask{background:#F4F4F5;border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+CARD_STYLE = """
+.appbar{position:static}[hidden]{display:none!important}
+.kicker{font-size:11px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--cobalt)}
+.small{font-size:12.5px;color:var(--muted);margin:4px 0}
+main{max-width:1160px;margin:0 auto;padding:0 32px 80px}
+main>header{padding:36px 0 30px;border-image:conic-gradient(var(--sand) 0 0) fill 0/0/0 100vw}      /* the band runs to both edges */
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));align-items:start;gap:14px;margin-top:12px}
+.card{border:1px solid var(--line);border-radius:var(--r);background:var(--paper);padding:16px 18px;display:flex;flex-direction:column;gap:8px;min-width:0;overflow-wrap:anywhere}
+.card p{margin:0}.card h3{font-size:17px}
+.card .top{display:flex;justify-content:space-between;gap:8px;align-items:flex-start;line-height:1.3}
+.card.first,.card.second{max-width:680px;margin-top:16px}.card.first{border:2px solid var(--ink)}
+.card.second button.copy{background:var(--paper);color:var(--ink);border:1px solid var(--line)}
+.ready{font-size:11.5px;font-weight:600;border-radius:999px;padding:3px 10px;white-space:nowrap;background:var(--sand);color:var(--ink2)}
+.r-blocked,.r-needs-setup,.r-needs-input{background:var(--orange);color:#1B1714}
+.ask{background:var(--sand);border:0;border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;align-items:stretch;gap:10px}
 .line{font-size:14px;margin:0}
-button{font:inherit;cursor:pointer;border-radius:10px;min-height:44px;padding:0 14px;border:1px solid #D4D4D8;background:#fff;color:#111}
-button.copy{align-self:flex-start;font-size:14px}
-details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600;font-size:14px}
-.tools{position:sticky;top:0;background:#fff;padding:10px 0;display:flex;flex-direction:column;gap:8px;z-index:2}
-input[type=search]{font:inherit;border:1px solid #A1A1AA;border-radius:10px;padding:10px 12px;width:100%;box-sizing:border-box}
+button.copy{align-self:flex-start;border:0;border-radius:999px;min-height:44px;padding:6px 18px;font-size:13.5px;font-weight:700;background:var(--ink);color:var(--paper)}
+button.copy:hover{background:var(--ink2)}
+a.menu{display:inline-flex;align-items:center;min-height:44px;border:1.5px solid var(--ink);border-radius:999px;padding:6px 18px;font-weight:700;text-decoration:none}
+a.menu:hover{background:var(--sand)}
+@media (max-width:700px){main{padding:0 16px 60px}main>header{padding:26px 0 24px}}
+@media print{.appbar,button.copy{display:none}main,main>header{padding-left:0;padding-right:0}
+:root,:root.mc-dark{color-scheme:light;--ink:#1B1714;--ink2:#3a342e;--paper:#FFFFFF;--sand:#F4EFE4;--sand2:#EAE2D2;--muted:#6E6658;--line:#E2DDD2;--cobalt:#234E96}}
+"""
+STYLE = CARD_STYLE + """
+main>section{padding:26px 0 0}
+.k{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.1em;margin-right:4px}
+.limit{font-size:13.5px;font-weight:600;border-left:3px solid var(--orange);padding-left:10px}
+.card p{font-size:14px}.card .small{font-size:12.5px}
+details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:700;font-size:14px}
+details p{margin-bottom:8px}
+.tools{position:sticky;top:0;background:var(--paper);border-bottom:1px solid var(--line);padding:14px 0;display:flex;flex-direction:column;gap:10px;z-index:2}
+@media (max-width:599px){.tools{position:static}}
+input[type=search]{font:inherit;color:inherit;background:var(--paper);border:1px solid var(--muted);border-radius:999px;padding:10px 18px;width:100%}
 .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.row .k{min-width:72px}
-.plat,.kind{font-size:14px;min-height:40px}.plat[aria-pressed=true],.kind[aria-pressed=true]{background:#111;color:#fff;border-color:#111}
-.card.first{margin-top:14px;background:#FAFAFA;max-width:680px}
-.flow{display:flex;flex-wrap:wrap;gap:6px;padding:0;margin:8px 0 0;list-style:none;counter-reset:s}
-.flow li{counter-increment:s;border:1px solid #E4E4E7;border-radius:10px;padding:6px 10px;font-size:14px}
+.plat,.kind{border:1px solid var(--line);background:var(--paper);border-radius:999px;font-size:13px;font-weight:600;min-height:40px;padding:4px 14px}
+.plat:hover,.kind:hover{border-color:var(--ink)}
+.plat[aria-pressed=true],.kind[aria-pressed=true]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.flow{display:flex;flex-wrap:wrap;gap:8px;padding:0;margin:12px 0 0;list-style:none;counter-reset:s}
+.flow li{counter-increment:s;background:var(--sand);border-radius:8px;padding:8px 12px;font-size:13.5px}
 .flow li::before{content:counter(s) ". ";font-weight:700}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-a.menu{font-weight:600;color:#1D4ED8}
-button:focus-visible,input:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid #1D4ED8;outline-offset:2px}
-[hidden]{display:none!important}
-@media print{.tools,button.copy{display:none}}
-"""
-CARD_STYLE = """
-.next h3.sub{margin:14px 0 0}.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;margin-top:10px}
-.card{border:1px solid #E4E4E7;border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:8px;min-width:0}
-.card.first,.card.more{margin-top:10px;background:#FAFAFA}.card p{margin:0}.card .top{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
-.ready{font-size:12px;font-weight:600;border-radius:999px;padding:2px 8px;white-space:nowrap;background:#F4F4F5;color:#52525B}
-.r-ready{background:#EFF6FF;color:#1D4ED8}.r-blocked,.r-needs-setup,.r-needs-input{background:#FFF7ED;color:#C2410C}
-.ask{background:#F4F4F5;border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}.line{font-size:14px;margin:0}
-button.copy{font:inherit;font-size:14px;cursor:pointer;border-radius:10px;min-height:44px;padding:0 14px;border:1px solid #D4D4D8;background:#fff;color:#111;align-self:flex-start}
-a.menu{font-weight:600;color:#1D4ED8}
-@media print{button.copy{display:none}}
+@media print{.tools{display:none}}
 """
 SCRIPT = """
 (function(){
@@ -339,7 +365,7 @@ SCRIPT = """
 MENU_PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:">
-<title>%(title)s</title><style>%(font)s%(style)s</style></head><body><main>
+<title>%(title)s</title><script id="theme">%(theme)s</script><style>%(style)s</style></head><body>%(bar)s<main>
 %(head)s
 %(tools)s
 %(flow)s

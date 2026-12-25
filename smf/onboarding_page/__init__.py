@@ -1,6 +1,6 @@
 """onboarding_page - onboarding on its own page, on this computer (card F5).
 
-The page asks; Claude or Codex thinks. The page is a fixed interview served on 127.0.0.1. The agent
+The page asks; the person's AI thinks. The page is a fixed interview served on 127.0.0.1. The agent
 reads the website and drafts answers before it opens, waits on it with `onboard-page --wait`, then
 builds the brand from the answers file exactly as the chat onboarding does, and hands the page the
 result with `onboard-page --result`.

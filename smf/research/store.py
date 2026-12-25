@@ -4,7 +4,7 @@ Every research run gets its own dated folder inside ONE brand:
 
     Client/<brand>/Inputs/Research/<job>/<date>-<slug>/
         run.json       what was asked, what it cost (estimated), what came back, any warnings
-        summary.md     the readable version, laid out for Claude to study with the person
+        summary.md     the readable version, laid out for the assistant to study with the person
         *.json         the tidy data
 
 Two promises are kept here rather than in each job, so no job can forget them:
@@ -31,6 +31,8 @@ from smf.brands import replace_patiently
 
 RESEARCH = ("Inputs", "Research")
 RECORD = "run.json"
+RECENT_DAYS = 90            # research older than this is offered again before planning. Set here and nowhere else.
+_REREADS = ("demand-report", "questions", "comments")  # not new research on what to say, so they do not make it newer
 _JOB_NAME = re.compile(r"^[a-z][a-z0-9_-]{1,30}$")
 
 
@@ -198,6 +200,38 @@ def list_runs(brand, job):
         if os.path.isfile(os.path.join(folder, RECORD)):
             out.append(folder)
     return out
+
+
+def freshness(brand, today=None):
+    """How old this brand's newest research is: {"days": n or None, "recent": bool, "unreadable": n}.
+    A run that came back empty is not research on file, and a damaged record is counted, never
+    guessed at. A talking-points sheet counts: it is dated web research. A question list counts
+    only when a keyword file came with it, because everything else in it was already saved."""
+    brand = as_brand(brand)
+    today = today or date.today()
+    root, days, unreadable = research_root(brand), [], 0
+    for job in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+        if not _JOB_NAME.match(job):
+            continue
+        for folder in list_runs(brand, job):
+            try:
+                rec = read_run(brand, folder)
+                made = date.fromisoformat(str(rec["made_on"]))
+            except (ResearchError, ValueError, KeyError, AttributeError):
+                unreadable += 1
+                continue
+            if rec.get("returned") == 0 or (job in _REREADS and not (rec.get("asked") or {}).get("keyword_files")):
+                continue
+            days.append((today - made).days)
+    sheets = brand.path("Strategy", "talking-points")
+    for name in os.listdir(sheets) if os.path.isdir(sheets) else []:
+        try:
+            days.append((today - date.fromisoformat(name[:10])).days if name.endswith(".md") else None)
+        except ValueError:
+            continue
+    days = [max(0, d) for d in days if d is not None]
+    newest = min(days) if days else None
+    return {"days": newest, "recent": newest is not None and newest <= RECENT_DAYS, "unreadable": unreadable}
 
 
 # ----------------------------------------------------------------------------- markdown helpers

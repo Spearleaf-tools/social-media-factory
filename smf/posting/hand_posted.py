@@ -29,8 +29,9 @@ JOINING A TYPED POST TO A FETCHED ONE
 If the brand also uses a scheduling service, results for a post put up by hand may arrive by fetch
 too. The fetched numbers then win, and the post is counted once. The two are joined by one of two
 exact tests only: the same link (after removing what does not identify a post: the query, the
-fragment, "www.", a trailing slash), or the same words on the same platform when exactly one
-fetched post and exactly one hand-posted mark have them.
+fragment, "www.", a trailing slash), or the same words on the same account when exactly one
+fetched post and exactly one hand-posted mark have them. A post joined by its link is never
+joined again by words.
 """
 from __future__ import annotations
 
@@ -157,10 +158,10 @@ def _whole_number(name, text):
                           "%s=1234." % (name, t, name))
 
 
-def parse_measures(pairs):
+def parse_measures(pairs, known=None):
     """{"views": 1200, ...} from ["views=1200", ...] or a {name: text} map. Unknown names and numbers
     that are not exact whole numbers are refused, all of them at once."""
-    known = _results().NUMBERS
+    known = known or _results().NUMBERS
     items = list(pairs.items()) if isinstance(pairs, dict) else []
     if not isinstance(pairs, dict):
         for item in pairs or []:
@@ -462,24 +463,31 @@ def read_sheet(brand, path, confirm=False, now=None):
 def for_summary(brand, rows, since):
     """(rows to count, notes). Typed rows count only while their mark stands and its link is the same.
     A post that also has fetched results is counted once, from the fetched numbers. `notes` has
-    "hand_posted" (marks in the period), "waiting" (those of them with no numbers at all) and
-    "unreadable" (lines of the record that could not be read)."""
+    "hand_posted" (marks in the period), "waiting" (those of them with no numbers at all),
+    "unreadable" (lines of the record that could not be read) and "joined" ({(platform, post_id) of a
+    fetched row: (batch, post_id) of the post put up by hand that it is})."""
     active, bad = read_marks(brand)
     fetched = [r for r in rows if r.get("source") != "typed"]
-    fetched_links = {same_link(r.get("url")) for r in fetched if r.get("url")}
+    fetched_links = {same_link(r.get("url")): (r.get("platform"), str(r.get("post_id")))
+                     for r in fetched if r.get("url")}
     by_words = defaultdict(set)
     for r in fetched:
         if (r.get("text") or "").strip():
-            by_words[(r.get("platform"), SEND.text_sha(r.get("text")))].add(str(r.get("post_id")))
+            by_words[(r.get("identity"), r.get("platform"), SEND.text_sha(r.get("text")))].add(str(r.get("post_id")))
     marks_by_words = defaultdict(int)
     for m in active.values():
-        marks_by_words[(m["platform"], m.get("text_sha256"))] += 1
+        marks_by_words[(m["identity"], m["platform"], m.get("text_sha256"))] += 1
+    taken = {fetched_links[same_link(m["url"])] for m in active.values() if same_link(m["url"]) in fetched_links}
 
     def joined(m):
+        """The fetched post this mark is, or None."""
         if same_link(m["url"]) in fetched_links:
-            return True
-        words = (m["platform"], m.get("text_sha256"))
-        return len(by_words.get(words, ())) == 1 and marks_by_words[words] == 1
+            return fetched_links[same_link(m["url"])]
+        words = (m["identity"], m["platform"], m.get("text_sha256"))
+        if len(by_words.get(words, ())) == 1 and marks_by_words[words] == 1:
+            found = (m["platform"], next(iter(by_words[words])))
+            return None if found in taken else found
+        return None
 
     standing = {(m["batch"], m["post_id"], m["url"]) for m in active.values() if not joined(m)}
     typed = [r for r in rows if r.get("source") == "typed"
@@ -487,4 +495,5 @@ def for_summary(brand, rows, since):
     have_numbers = {(r.get("batch"), r.get("factory_post_id")) for r in typed}
     in_period = [m for m in active.values() if (m.get("published_at") or "") >= since]
     waiting = [m for m in in_period if not joined(m) and (m["batch"], m["post_id"]) not in have_numbers]
-    return fetched + typed, {"hand_posted": len(in_period), "waiting": len(waiting), "unreadable": bad}
+    return fetched + typed, {"hand_posted": len(in_period), "waiting": len(waiting), "unreadable": bad,
+                             "joined": {joined(m): (m["batch"], m["post_id"]) for m in active.values() if joined(m)}}

@@ -72,7 +72,7 @@ class StateFile(object):
         except (OSError, ValueError) as e:
             raise StateError("The record of %s for this brand is damaged and cannot be read (%s). Nothing was "
                              "changed, and nothing new will be planned until it is repaired, so nothing gets "
-                             "booked twice. Ask Claude to repair it." % (self.what, type(e).__name__))
+                             "booked twice. Ask your AI assistant to repair it." % (self.what, type(e).__name__))
         if not isinstance(data, dict):
             raise StateError("The record of %s for this brand is not in the expected shape. Nothing was changed."
                              % self.what)
@@ -82,7 +82,7 @@ class StateFile(object):
         for key, value in self._fresh.items():
             if not isinstance(data.get(key), type(value)):
                 raise StateError("The record of %s for this brand is missing its '%s' section. Nothing was "
-                                 "changed. Ask Claude to repair it." % (self.what, key))
+                                 "changed. Ask your AI assistant to repair it." % (self.what, key))
         return data
 
     @contextmanager

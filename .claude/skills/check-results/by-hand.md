@@ -29,7 +29,7 @@ around it.
 **Wrong post or wrong link?** `factory.py results --brand <id> --withdraw <post id>`, preview,
 yes, `--confirm`. Then record it again. Nothing is deleted; the old record stops counting.
 
-## 2. Their numbers (any time later; best after two days)
+## 2. Their numbers (any time later; best after two days, and after a week for videos)
 
 `factory.py results --brand <id> --numbers <post id> views=1200 likes=40`
 
@@ -44,6 +44,9 @@ watch_minutes. Whole numbers only.
 - **A correction** is the same command with the new numbers. The newest save wins. The preview
   names any number given before but not now, which would stop counting; if they still want it,
   include it again.
+
+Videos are scored against the person's own usual only from numbers taken at least 7 days after they
+went up. If they gave a video's numbers sooner, ask for them again after a week.
 
 **Many posts:** `factory.py results --brand <id> --numbers-sheet` writes a spreadsheet to the
 brand's Output folder, under results-to-fill. Tell them the sheet's name as the command gives it: a
@@ -60,3 +63,6 @@ the rye post did best."
 
 If the brand also uses Metricool and fetched numbers arrive for the same post, the fetched ones are
 used and the post is counted once.
+
+The scores of their last videos work from typed-in numbers alone (SKILL.md, "How the last videos did
+against their own normal").

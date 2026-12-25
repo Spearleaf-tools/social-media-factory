@@ -10,13 +10,16 @@ so an interrupted setup continues where it stopped.
                                Installed INSIDE this folder (.factory/bin), no admin password,
                                no changes to the shell profile or PATH.
   2. create the environment    uv downloads its own Python 3.12 if the computer has none.
-  3. install the packages      requirements/<tier>.txt
+  3. install the packages      smf/requirements/<tier>.txt
   4. install the page renderer Chromium, used to draw carousels and cards (core tier only)
   5. create keys.env           an empty keys file the user fills in later, only if needed
   video tier, step 4-5        the video programs (ffmpeg), then the title renderer: a portable
                                Node from nodejs.org and HyperFrames, both INSIDE this folder
                                (.factory/node), checked against a known checksum, no PATH change,
                                no admin password. HyperFrames keeps its own Chrome in its cache.
+
+The first time the core tier finishes on a copy, Mission Control opens in the browser. Every setup with
+nobody at the screen (a test, a try-out copy) says --no-open, and then nothing is started or opened.
 
 Nothing here needs a key, and nothing here talks to a social network.
 """
@@ -364,9 +367,9 @@ def _really_installed(py, tier):
 
 
 def ensure_tier(uv, py, tier, force=False):
-    req = os.path.join(ROOT, "requirements", tier + ".txt")
+    req = os.path.join(ROOT, "smf", "requirements", tier + ".txt")
     if not os.path.isfile(req):
-        raise StepFailed("requirements/%s.txt is missing from this folder." % tier)
+        raise StepFailed("smf/requirements/%s.txt is missing from this folder." % tier)
     state = load_state()
     done = state.get("tiers", {}).get(tier, {})
     venv = _venv_of(py)
@@ -385,9 +388,20 @@ def ensure_tier(uv, py, tier, force=False):
     return True
 
 
+def _renderer_pin():
+    """The page renderer package's locked version. Each version draws with its own browser build."""
+    try:
+        with open(os.path.join(ROOT, "smf", "requirements", "core.txt"), encoding="utf-8") as f:
+            return next((line.strip() for line in f if line.startswith("playwright==")), "")
+    except OSError:
+        return ""
+
+
 def ensure_renderer(py, force=False):
     state = load_state()
-    if state.get("renderer") and not force:
+    # The note is believed only for the renderer package it was written about. After an update that
+    # package wants a newer browser, and "already here" would leave nothing able to draw.
+    if state.get("renderer") and state.get("renderer_for") == _renderer_pin() and not force:
         return False
     try:
         run([py, "-m", "playwright", "install", "--only-shell", "chromium"], what="Installing the page renderer")
@@ -396,6 +410,7 @@ def ensure_renderer(py, force=False):
         run([py, "-m", "playwright", "install", "chromium"], what="Installing the page renderer")
     state = load_state()
     state["renderer"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    state["renderer_for"] = _renderer_pin()
     save_state(state)
     return True
 
@@ -591,11 +606,39 @@ def ensure_title_browser(force=False):
 
 def ensure_keys_file():
     dst = os.path.join(ROOT, "keys.env")
-    src = os.path.join(ROOT, "keys.env.example")
+    src = os.path.join(ROOT, "smf", "keys.env.example")
     if os.path.isfile(dst) or not os.path.isfile(src):
         return False
     shutil.copyfile(src, dst)
     return True
+
+
+# ----------------------------------------------------------------------------- the welcome
+def welcome_state(state):
+    """What the install record says when setup starts. "Not marked" alone does not mean new: a copy set up before
+    the marker existed has none either, but its record shows a finished core setup."""
+    finished = state.get("tiers", {}).get("core") and state.get("renderer")
+    return state.get("welcome") or ("not needed" if finished else "due")
+
+
+def open_welcome():
+    """Open Mission Control for someone new. Whatever goes wrong here, setup itself has finished."""
+    import webbrowser
+    from smf.board_all import door                      # standard library only, and 3.8-safe
+    try:
+        who = door.open_up()
+        if who == "older":
+            return say("\n" + door.TAKEN[who])
+        if who in ("copy", "other"):                    # that address shows somebody else's page: it is not given
+            return say("\nMission Control did not open, because %s on this computer is using its page. Close that one "
+                       "first." % ("another copy of the Social Media Factory" if who == "copy" else "another program"))
+        # Without a screen, Linux would start a browser made of text here and wait for it to be closed.
+        screen = not sys.platform.startswith("linux") or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+        if who == "us" and screen and webbrowser.open(door.URL):
+            return say("\nMission Control is open in the browser: %s" % door.URL)
+    except Exception as e:                              # noqa: BLE001  (never a reason for setup to fail)
+        log("opening Mission Control: %r" % e)
+    say("\nMission Control could not be opened in a browser from here. Its address is %s" % door.URL)
 
 
 # ----------------------------------------------------------------------------- the verb
@@ -603,12 +646,13 @@ SETUP_USAGE = """
 python factory.py setup                 install what this computer needs (the core tier)
 python factory.py setup --tier video    also install the video tools
 python factory.py setup --force         reinstall even what looks installed
+python factory.py setup --no-open       never open Mission Control at the end (tests, try-out copies)
 Safe to stop and run again.
 """
 
 
 def setup(args):
-    opts, _words, rc = read_options(args, "setup", SETUP_USAGE, flags=("--force",), values=("--tier",))
+    opts, _words, rc = read_options(args, "setup", SETUP_USAGE, flags=("--force", "--no-open"), values=("--tier",))
     if rc is not None:
         return rc
     tier = opts.get("--tier", "core")
@@ -637,6 +681,7 @@ def setup(args):
             uv = install_uv()
         state = load_state()
         state["uv"] = uv
+        state["welcome"] = welcome_state(state)         # decided before any step below changes the record
         save_state(state)
 
         say("\nStep 2 of %d - the Social Media Factory's own Python" % total)
@@ -668,5 +713,12 @@ def setup(args):
             say(NETWORK_HINT)
         return 1
 
-    say("\nSetup finished. Next: python factory.py status")
+    state = load_state()
+    if tier == "core" and state.get("welcome") == "due":
+        state["welcome"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        save_state(state)                               # before opening, so it can never open twice
+        if not opts.get("--no-open"):
+            open_welcome()
+
+    say("\nSetup finished. To begin, say \"start\" to your AI.")
     return 0

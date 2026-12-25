@@ -1,20 +1,29 @@
 """guide.py - GUIDE.md is made from the same table as the menu and the status screen.
 
-    python factory.py guide            write GUIDE.md
-    python factory.py guide --check    exit 1 if GUIDE.md is out of date (the tests run this)
+    python factory.py guide            write GUIDE.md, SERVICES.md, the "choose your AI" part of
+                                       guides/start-here.html and the workflow pointers
+    python factory.py guide --check    exit 1 if any of them is out of date (the tests run this)
 
 The words that explain each section live in smf/features.json (sections[].about / .owner and
 each feature's name, say, output, needs). This file only lays them out, so the guide cannot
 promise something the Social Media Factory does not do.
+
+The workflow pointers are .agents/skills/<name>/SKILL.md. Codex, Antigravity, Perplexity and others
+look for workflows there; Claude and the Grok terminal look in .claude/skills, where the real ones
+live. A pointer holds the same name and description and sends the reader to the real file, so there
+is no second copy to drift.
 """
 from __future__ import annotations
 
+import json
 import os
 
 from smf import bootstrap, brands, keys, services, status
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GUIDE = os.path.join(ROOT, "GUIDE.md")
+SKILLS = os.path.join(ROOT, ".claude", "skills")
+POINTERS = os.path.join(ROOT, ".agents", "skills")
 
 # Which outside service each key belongs to, in a few words; from smf/services.json, the one price list.
 SERVICE_FOR_KEY = {k: "%s (%s)" % (s["name"].split(" (")[0], s["short"])
@@ -23,15 +32,15 @@ SERVICE_FOR_KEY = {k: "%s (%s)" % (s["name"].split(" (")[0], s["short"])
 INTRO = """# Social Media Factory: the guide
 
 This is the map of everything the Social Media Factory does, section by section. You do not need to read it
-to use the Social Media Factory: open the folder in Claude and say **start**. Read it when you want to know
-what is possible, what each part needs, or how to split the work across a team.
+to use the Social Media Factory: open the folder in your AI assistant and say **start**. Read it when you
+want to know what is possible, what each part needs, or how to split the work across a team.
 
 Installing it is covered in [README.md](README.md). This guide is made from the same table the
 Social Media Factory's own menu uses, so if it is listed here, it is in your copy.
 
 ## How it works, in one minute
 
-1. **You talk, Claude runs the tools.** You never type a command. Say what you want in your own
+1. **You talk, your AI assistant runs the tools.** You never type a command. Say what you want in your own
    words; the phrases under "You can say" are examples, not passwords.
 2. **Everything starts from your brand.** The onboarding interview captures who you are, in your
    own words. Every post, script, picture and clip is made from that, for that brand only.
@@ -44,21 +53,24 @@ Social Media Factory's own menu uses, so if it is listed here, it is in your cop
 
 ## The order most people work in
 
-**Set up** once → **onboard** your brand once → then, each week: **decide** what to talk about →
-**write** → **make visuals** (and **clips**, if you record) → **approve** → **post** → **check
-results**, which feeds next week's topics.
+**Set up** once → **onboard** your brand once → then, each time: **research** what people ask (offered
+first, and you can skip it) → **write** → **edit the words** → **record** (or **make the pictures**) →
+**edit the video** (or finish the pictures) → **check it is allowed to go out**, and approve it →
+**publish** → **look at the results**, which feed the next round of research.
+
+If you only post, there is no recording step. Ask **"where am I"** at any time to see each stage.
 
 One person can do all of it. On a team, each section below says who usually owns it.
 
 ## What it costs
 
 The Social Media Factory is free. Writing, scripts, visuals, review and the ready-to-post folder need **no
-account at all** beyond Claude. The outside services (Metricool, Apify, ElevenLabs, and OpenAI for
-AI-made pictures) are optional, and Claude tells you the cost before you sign up for any of them.
+account at all** beyond the AI assistant you use. The outside services (Metricool, Apify, ElevenLabs, and OpenAI for
+AI-made pictures) are optional, and your assistant tells you the cost before you sign up for any of them.
 
 What each is for, what it costs (with the date the price was checked), how to limit what you spend,
-and how to set it up step by step: **[SERVICES.md](SERVICES.md)**. Ask Claude for **"my accounts
-checklist"** and it lists only what your choices need, or say **"walk me through Metricool"** (or any
+and how to set it up step by step: **[SERVICES.md](SERVICES.md)**. Ask in the chat for **"my
+accounts checklist"** and it lists only what your choices need, or say **"walk me through Metricool"** (or any
 of the others) to set one up together.
 """
 
@@ -85,15 +97,15 @@ OUTRO = """## Words used in this guide
 
 ## When something goes wrong
 
-Say **"check my setup"**. Claude runs a self-test that actually uses each piece, and fixes what
+Say **"check my setup"**. Your assistant runs a self-test that actually uses each piece, and fixes what
 it finds. If a posting record, a brand file or a batch is reported as damaged, the Social Media Factory stops
-on purpose so nothing goes out twice; tell Claude and it will repair it from the scheduler's own
+on purpose so nothing goes out twice; say so in the chat and your assistant will repair it from the scheduler's own
 calendar. It will never delete something to make an error go away.
 
 ## Keeping it current
 
 Platform rules change every few months. Each rulebook in `playbooks/` carries the date it was
-last researched. Ask Claude to **"refresh the playbooks"** and it re-checks each platform's
+last researched. Ask in the chat to **"refresh the playbooks"** and your assistant re-checks each platform's
 current rules with web research and updates them.
 
 """
@@ -122,11 +134,12 @@ def _needs_line(feature):
     if services:
         parts.append("an account: " + "; ".join(services))
     if "video" in needs.get("tiers", []):
-        parts.append("the video tools (a second download; Claude installs them when you first ask for video)")
+        parts.append("the video tools (a second download; your assistant installs them when you first ask for video)")
     if needs.get("brand"):
         parts.append("an onboarded brand")
     for k, what in (needs.get("optional_keys") or {}).items():
         parts.append("%s only for %s" % (SERVICE_FOR_KEY.get(k, k).split(" (")[0], what))
+    parts.extend(needs.get("extras", []))
     return ", ".join(parts) if parts else "nothing"
 
 
@@ -160,9 +173,35 @@ def build():
 
 
 USAGE = """
-python factory.py guide            write GUIDE.md from smf/features.json
-python factory.py guide --check    only check GUIDE.md is current (exit 1 if it is out of date)
+python factory.py guide            write GUIDE.md, SERVICES.md and the workflow pointers in .agents/skills
+python factory.py guide --check    only check they are current (exit 1 if one is out of date)
 """
+
+
+def pointers():
+    """{pointer file: what it should say}, one for every workflow in .claude/skills."""
+    out = {}
+    for name in sorted(os.listdir(SKILLS)):
+        text = _current(os.path.join(SKILLS, name, "SKILL.md"))
+        found = [line for line in text.split("\n---", 1)[0].splitlines() if line.startswith("description: ")]
+        if not found:
+            continue
+        # Quoted, because a description with ": " in it is not valid in a stricter reader's header.
+        about = json.dumps(found[0][len("description: "):].strip(), ensure_ascii=False)
+        out[os.path.join(POINTERS, name, "SKILL.md")] = (
+            "---\nname: %s\ndescription: %s\n---\n\n"
+            "Open `.claude/skills/%s/SKILL.md` (from the top of this project folder), read all of it, and follow it\n"
+            "step by step. Files it mentions without a folder are beside it. The rules in `AGENTS.md` always apply.\n\n"
+            "Made by `factory.py guide`. Do not edit this file; edit the one it points to.\n" % (name, about, name))
+    return out
+
+
+def _left_over(wanted):
+    """Pointer files whose workflow is gone."""
+    if not os.path.isdir(POINTERS):
+        return []
+    there = [os.path.join(POINTERS, name, "SKILL.md") for name in sorted(os.listdir(POINTERS))]
+    return [p for p in there if p not in wanted and os.path.isfile(p)]
 
 
 def _current(path):
@@ -179,15 +218,27 @@ def main(args):
         return rc
     text = build()
     services_text = services.markdown()           # SERVICES.md: the outside services, from smf/services.json
+    page = _current(services.START_HERE)
+    start_page = services.start_here(page)        # its "choose your AI" part, from the same file
+    wanted = pointers()
     if opts.get("--check"):
-        stale = [name for name, path, want in (("GUIDE.md", GUIDE, text), ("SERVICES.md", services.MARKDOWN, services_text))
+        stale = [name for name, path, want in (("GUIDE.md", GUIDE, text), ("SERVICES.md", services.MARKDOWN, services_text),
+                                                 ("guides/start-here.html", services.START_HERE, start_page))
                  if _current(path) != want]
+        if _left_over(wanted) or any(_current(path) != want for path, want in wanted.items()):
+            stale.append("the workflow pointers (.agents/skills)")
         if stale:
-            print("%s out of date. Run: python factory.py guide" % (" and ".join(stale) + (" are" if len(stale) > 1 else " is")))
+            print("%s out of date. Run: python factory.py guide" % (" and ".join(stale) + (" are" if len(stale) > 1 or "pointers" in stale[0] else " is")))
             return 1
-        print("GUIDE.md is up to date.")
+        print("GUIDE.md, SERVICES.md, the Start Here page and the workflow pointers are up to date.")
         return 0
     brands.write_text_atomic(GUIDE, text, newline="\n")
     brands.write_text_atomic(services.MARKDOWN, services_text, newline="\n")
-    print("Wrote GUIDE.md (%d lines) and SERVICES.md (%d lines)." % (text.count("\n"), services_text.count("\n")))
+    brands.write_text_atomic(services.START_HERE, start_page, newline="\n")
+    for path, want in wanted.items():
+        brands.write_text_atomic(path, want, newline="\n")
+    for path in _left_over(wanted):
+        os.remove(path)
+    print("Wrote GUIDE.md (%d lines), SERVICES.md (%d lines), the Start Here page and %d workflow pointers."
+          % (text.count("\n"), services_text.count("\n"), len(wanted)))
     return 0

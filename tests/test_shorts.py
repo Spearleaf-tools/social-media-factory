@@ -125,6 +125,12 @@ class TestTheInboxIsJustAFolder(ShortsCase):
         self.assertEqual(by_platform["youtube"], "Rye bread: the three day method")
         self.assertEqual(by_platform["instagram"], "Why our rye takes three days.")
 
+    def test_with_no_linked_account_it_says_what_is_needed_and_that_it_costs_money(self):
+        brands.update("maple-and-main", {"accounts": {"targets": [{"identity": "person", "platform": "tiktok",
+                                                                   "connected": False}]}})
+        plan = self.plan(brands.load("maple-and-main"))
+        self.assertIn("booked through Metricool, which costs money", " ".join(plan["notes"]))
+
     def test_a_preview_writes_nothing_anywhere(self):
         self.drop("rye loaf", "class day")
         plan = self.plan()
@@ -179,6 +185,16 @@ class TestTheInboxIsJustAFolder(ShortsCase):
         clinic = self.plan(self.clinic)
         self.assertEqual({p.topic_id for p in clinic["posts"]}, {"calf raises"})
         self.assertEqual({p.brand for p in clinic["posts"]}, {"stride-physio"})
+
+
+class TestNoAccountYet(ShortsCase):
+    def test_the_reason_comes_first_and_the_videos_are_not_called_nothing_new(self):
+        self.bakery = brands.update(self.bakery.id, {"accounts": {"targets": []}})
+        self.drop("rye loaf")
+        said = SH.describe(self.plan())
+        self.assertIn("has no connected video account yet", said.splitlines()[0])
+        self.assertEqual(said.count("has no connected video account yet"), 1)
+        self.assertNotIn("Nothing new to plan", said)
 
 
 class TestBooking(ShortsCase):
@@ -264,7 +280,8 @@ class TestBooking(ShortsCase):
              "providers": [{"network": "instagram", "status": "PENDING"}], "draft": False}]
         plan = self.plan(provider=self.provider(False))
         insta = [(p.topic_id, p.scheduled_time_local[:10]) for p in plan["posts"] if p.platform == "instagram"]
-        self.assertEqual(insta, [("class day", "2030-01-05")])           # rye loaf is already there; resume after it
+        # rye loaf is already there, so resume after it; the 5th is taken by the post booked outside the Factory
+        self.assertEqual(insta, [("class day", "2030-01-06")])
         self.assertIn("rye loaf", {p.topic_id for p in plan["posts"] if p.platform == "tiktok"})
         self.assertEqual(self.writes(), [])
         self.service.calendar_is_down = True

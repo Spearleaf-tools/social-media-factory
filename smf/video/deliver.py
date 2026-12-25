@@ -138,6 +138,7 @@ def deliver(brand, recording, clip_ids=None, versions=None, watched_by="", allow
         if wanted is not None and clip["id"].upper() not in wanted:
             continue
         signed = V.current_sign_off(brand, recording, report, clip["report_entry"])
+        not_standing = V._graphics().standing(brand, recording, clip, report)
         for v in clip["versions"]:
             if only_versions is not None and v["version"].lower() not in only_versions:
                 continue
@@ -154,6 +155,12 @@ def deliver(brand, recording, clip_ids=None, versions=None, watched_by="", allow
             if not entry or entry.get("status") != "ok":
                 refuse(cid, ver, "it has not been made yet" if not entry
                        else "making it failed: %s" % entry.get("why", "unknown"))
+                continue
+            if not_standing:
+                refuse(cid, ver, not_standing.rstrip("."))
+                continue
+            if entry.get("design") != (clip.get("motion") or {}).get("seal"):
+                refuse(cid, ver, "it was made before the graphics in the plan were settled. Make it again")
                 continue
             band = entry.get("disclaimer") or {}
             if clip["gate"] == gate.HOLD and not band.get("required"):

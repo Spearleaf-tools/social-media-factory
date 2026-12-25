@@ -52,6 +52,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from smf.posting import finished
+from smf.studio import claims
 from smf.studio import posts as P
 from smf.studio.files import StudioError, read_json, write_json
 from smf.studio.review.store import BatchStore, append_history, now_iso, resolve_media
@@ -289,6 +291,7 @@ def _readme(brand, run_name, entries):
         "Work down this list. The times are in %s time and are the ones you approved. If a time has" % brand.timezone,
         "already passed, post at the next good moment and carry on. schedule.csv holds the same list as a",
         "table (it opens in Excel, Numbers or Google Sheets), with a column to tick posts off if you add one.",
+        *([brand.times_note] if (brand.data.get("accounts") or {}).get("timezone_from") == "unknown" else []),
         "",
     ]
     for n, e in enumerate(ordered, start=1):
@@ -329,6 +332,8 @@ def export_posts(brand, batch_paths, only_status="approved", run_date=None, chec
             if isinstance(e, dict) and e.get("post_id"):
                 earlier[e["post_id"]] = (folder, e)
 
+    from smf.posting import past_posts as PAST            # it reads the posting modules, so imported when used
+    past = PAST.Past(brand)                               # posting by hand must not repeat a post either
     todo, to_mark = [], {}
     taken = {str(e.get("folder", "")).lower() for folder, data in _manifests(brand).items()
              if os.path.normcase(folder) == os.path.normcase(run_dir) for e in data["posts"] if isinstance(e, dict)}
@@ -349,6 +354,9 @@ def export_posts(brand, batch_paths, only_status="approved", run_date=None, chec
             if not reason and known and known[1].get("sha") != sha:
                 reason = ("it was exported before with different words (folder '%s'). Rename or remove that folder "
                           "yourself if the new version should replace it, then run this again" % known[1]["folder"])
+            if not reason and not known:
+                held = past.check_post(post, digests, os.path.basename(path))["held"]
+                reason = held and PAST.HELD % held
             if reason:
                 report.refused.append({"post_id": post.id, "reason": reason})
                 continue
@@ -450,7 +458,8 @@ def _why_not(store, post, batch_path, digests):
         return "it no longer passes this brand's checks (%s)" % first.rstrip(".")
     if post.sourcing == "blocked":
         return "the fact check found something in it that does not match the brand's own material"
-    return None
+    return finished.hold(store.brand, post.media_paths, digests) \
+        or claims.hold(store.brand, P.publishable_text(post)).rstrip(".") or None
 
 
 def _same_words(folder, post):

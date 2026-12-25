@@ -6,8 +6,8 @@ topics (`source_ref` "journal:<id>") and the writer may use it for their voice.
 
 Three rules hold everywhere:
 
-  * THEIR WORDS ONLY count as theirs. An entry is either the owner's words or a note from Claude
-    (a question it asked, a suggestion it made). Claude's notes are context for planning, never
+  * THEIR WORDS ONLY count as theirs. An entry is either the owner's words or a note from the AI
+    assistant (a question it asked, a suggestion it made). Its notes are context for planning, never
     the owner's voice and never something to quote as theirs.
   * PRIVATE stays private. A private entry is kept for the owner and is left out of planning, the
     writer's brief and the voice. A draft that repeats one is stopped by the draft check.
@@ -16,12 +16,14 @@ Three rules hold everywhere:
 
         ### entry 2026-10-23-1 · owner's words
         ### entry 2026-10-23-2 · owner's words · PRIVATE
-        ### entry 2026-10-23-3 · note from Claude
+        ### entry 2026-10-23-3 · note from your AI
 
-    An answer to a question Claude asked starts with "> Claude asked: <the question>", so the
-    question is never mistaken for their words. Anything written by hand outside entries (an
-    older, hand-made journal) is kept as "older notes"; a line or a section heading marked
-    PRIVATE in it is left out the same way.
+    An answer to a question the AI asked starts with "> Your AI asked: <the question>", so the
+    question is never mistaken for their words. Journals written before 2026-12-23 say "note from
+    Claude" and "> Claude asked:"; both are still read, and mean the same.
+
+    Anything written by hand outside entries (an older, hand-made journal) is kept as "older
+    notes"; a line or a section heading marked PRIVATE in it is left out the same way.
 """
 from __future__ import annotations
 
@@ -33,16 +35,17 @@ from smf.studio.files import StudioError, as_brand, read_text
 from smf.brands import replace_patiently
 
 JOURNAL_FILE = ("Brand", "journal.md")
-KINDS = {"owner": "owner's words", "claude": "note from Claude"}
+KINDS = {"owner": "owner's words", "claude": "note from your AI"}     # "claude": any AI's note (the stored name stays)
 HEADER = ("# Thinking journal",
           "Your own thinking, saved word for word and dated. Rough is fine; nothing here is tidied.",
           "Planning reads this page for topics and for how you sound. Entries marked PRIVATE stay out of posts.",
           "To add to it, say \"save this\" in the chat.")
-ASKED = "> Claude asked: "
+ASKED = "> Your AI asked: "
+ASKED_READ = (ASKED, "> Claude asked: ")          # what a question line may start with; the second is the old one
 PRIVATE_WORD = re.compile(r"\bPRIVATE\b")
 RUN_WORDS = 6                    # this many words in a row from a private entry, in a draft, is a leak
 
-_ENTRY = re.compile(r"^### entry (\d{4}-\d{2}-\d{2})-(\d+) · (owner's words|note from Claude)( · PRIVATE)?\s*$")
+_ENTRY = re.compile(r"^### entry (\d{4}-\d{2}-\d{2})-(\d+) · (owner's words|note from your AI|note from Claude)( · PRIVATE)?\s*$")
 _DAY = re.compile(r"^## (\d{4}-\d{2}-\d{2})\s*$")
 _HEADING = re.compile(r"^(#{1,6})\s")
 _LOOKS_LIKE_ENTRY = re.compile(r"^#{2,3} (entry )?\d{4}-\d{2}-\d{2}")
@@ -72,8 +75,9 @@ def _parse(text):
             current, private_level = None, 0
             continue
         if current is not None:
-            if not current["lines"] and not current["asked"] and line.startswith(ASKED):
-                current["asked"] = line[len(ASKED):].strip()
+            asked = next((p for p in ASKED_READ if line.startswith(p)), None)
+            if asked:                                      # wherever it stands, a question is never their words
+                current["asked"] = (current["asked"] + " " + line[len(asked):].strip()).strip()
             else:
                 current["lines"].append(line)
             continue
@@ -124,7 +128,7 @@ def public_entries(brand):
 
 
 def owner_words(brand):
-    """The owner's own public words, for their voice. Claude's notes and private entries are not in it."""
+    """The owner's own public words, for their voice. The AI's notes and private entries are not in it."""
     return "\n\n".join(e["text"] for e in public_entries(brand) if e["kind"] == "owner")
 
 
@@ -143,10 +147,10 @@ def _write(path, text):
 
 def add(brand, text, kind="owner", private=False, asked="", when=None):
     """Save one entry, word for word. `kind` is "owner" for their words, "claude" for a note from
-    Claude. Returns the entry. Nothing is changed in the words except blank lines at either end."""
+    the AI assistant. Returns the entry. Nothing is changed in the words except blank lines at either end."""
     brand = as_brand(brand)
     if kind not in KINDS:
-        raise JournalError("A journal entry is either the owner's words (owner) or a note from Claude (claude).")
+        raise JournalError("A journal entry is either the owner's words (owner) or a note from their AI (claude).")
     body = str(text or "").strip("\r\n")
     if not body.strip():
         raise JournalError("There is nothing to save: the entry is empty.")

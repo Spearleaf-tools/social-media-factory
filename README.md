@@ -1,6 +1,7 @@
 # Social Media Factory
 
-A complete content system for your own brand, run by Claude on your computer.
+A complete content system for your own brand, run on your computer by the AI assistant you choose:
+Claude, ChatGPT (Codex), Google Antigravity (Gemini), Grok Build and others.
 
 You tell it about your brand once. After that you ask for things in plain words:
 "plan my week", "write LinkedIn posts about this", "make carousels for those", "turn this
@@ -12,8 +13,9 @@ Built by Spearleaf. Free to use. Not to be resold. Agencies may use it for their
 **New here? Start with the setup guide:
 [How to Set Up and Run the Social Media Factory (PDF)](How%20to%20Set%20Up%20and%20Run%20the%20Social%20Media%20Factory.pdf).**
 Every step comes with the words to type, from installing to your first approved post. It's also in
-your Social Media Factory folder: double-click it. The same steps open in your browser from
-`guides/start-here.html`, and every tool, with what to type, is in `guides/playbook.html`.
+your Social Media Factory folder: double-click it. That PDF is written for Claude. With any other AI,
+open `guides/start-here.html` in your browser instead: the same steps, and it helps you choose. Every
+tool, with what to type, is in `guides/playbook.html`.
 
 ---
 
@@ -37,23 +39,26 @@ posts, make carousels, review them, and save a ready-to-post folder.**
 
 | To do this | You need | What that costs |
 |---|---|---|
-| Use the Social Media Factory at all | Claude (the desktop app or Claude Code) | A paid Claude plan |
+| Use the Social Media Factory at all | One AI assistant that can work in a folder on your computer | Depends on the one you choose: some have a free plan with limits, others need a paid one. [Compare them](SERVICES.md#choosing-your-ai) |
 | Write, make visuals, review, save a ready-to-post folder | nothing else | free |
 | Schedule posts to your accounts | Metricool | Their **Advanced plan or higher** (the smaller plans have no API) |
 | Turn recordings into clips | ElevenLabs | Pay as you go, about 22 cents per hour of audio |
 | Research what is working | Apify | Free plan with a small monthly credit, then fractions of a cent per result |
-| AI-made pictures (optional) | OpenAI | A separate developer account; roughly 1 to 20 cents per picture |
+| AI-made pictures (optional) | OpenAI | A separate developer account; roughly 2 to 5 cents per picture |
 
-Claude tells you the cost before you sign up for anything, and builds you a checklist of only
+Your AI tells you the cost before you sign up for anything, and builds you a checklist of only
 the accounts your choices need. Every service, its current price, how to limit what you spend and
-step-by-step setup: **[SERVICES.md](SERVICES.md)**.
+step-by-step setup: **[SERVICES.md](SERVICES.md)**. It also lists exactly
+[what leaves your computer](SERVICES.md#what-leaves-your-computer-and-what-costs-money).
 
 ---
 
 ## Install (about ten minutes, no technical knowledge needed)
 
-**1. Get Claude.** Install the Claude desktop app from claude.ai/download and sign in.
-(If you already use Claude Code in a terminal, that works too.)
+**1. Choose your AI assistant.** Use the one you already have if it can work in a folder on your
+computer. **[Choosing your AI](SERVICES.md#choosing-your-ai)** compares them in one table: what to install,
+whether you need a paid plan, what to say first, how your keys are protected, and which ones we have
+tried. Install it and sign in. An ordinary chat website can't run the Social Media Factory.
 
 **2. Download the Social Media Factory.** Open the
 [latest release](https://github.com/Spearleaf-tools/social-media-factory/releases/latest), and under
@@ -62,33 +67,34 @@ find, such as your Documents folder.
 *On Windows, keep it near the top of your drive (for example `Documents\social-media-factory`).
 Very long folder paths cause trouble on Windows.*
 
-**3. Open the folder in Claude.** In the desktop app, go to the **Code** tab, choose
-**Open folder**, and pick the folder you just unzipped. If it asks whether you trust the
-folder, say yes.
+**3. Open the folder in your AI.** Choose **Open folder** and pick the folder you just unzipped (in the
+Claude app, that's in the **Code** tab). If it asks whether you trust the folder, say yes. If it asks you
+to approve the folder's checks, say yes too: they help keep your keys private.
 
 **4. Type:** `set this up`
-Claude installs everything the Social Media Factory needs, inside this folder. It needs no admin password
+(If the comparison gives your AI a different first message, type that instead.)
+Your AI installs everything the Social Media Factory needs, inside this folder. It needs no admin password
 and changes nothing else on your computer. The first time takes a few minutes because it
 downloads about 450 MB (the part that draws your carousels is the big one). If you later ask for
 video, it downloads roughly another 700 MB.
 
 **5. Type:** `start`
-Claude asks about your brand (about fifteen minutes, skip anything you like), shows you your
+Your AI asks about your brand (about fifteen minutes, skip anything you like), shows you your
 first visuals in your own colours, and asks what you want to make.
 
 That is the whole install. You never type a command, and you never paste a key into the chat.
 
 ### If something goes wrong
 
-Type `check my setup`. Claude runs a self-test that actually draws a card and, if you have the
+Type `check my setup`. Your AI runs a self-test that actually draws a card and, if you have the
 video tools, makes and cuts a test video, then fixes what it finds.
 
-- **On a work computer**, company security software sometimes blocks the downloads. Claude will
+- **On a work computer**, company security software sometimes blocks the downloads. Your AI will
   tell you exactly which websites your IT team needs to allow.
 - **Windows is in beta.** Every piece is tested automatically on a clean Windows computer on
   every change (from a ZIP, in a folder with spaces and accents, with nothing pre-installed). It
-  has not yet been run by many real people on many real laptops. If you hit a problem, tell
-  Claude what you see.
+  has not yet been run by many real people on many real laptops. If you hit a problem, say
+  in the chat what you see.
 
 ### To remove it
 
@@ -100,7 +106,7 @@ caches that are safe to delete: the page renderer (`ms-playwright`) and the spee
 
 ## Using it
 
-Open the folder in Claude and say what you want. You can always just say **`start`**.
+Open the folder in your AI and say what you want. You can always just say **`start`**.
 
 | Say something like | What happens |
 |---|---|
@@ -130,14 +136,20 @@ Everything it can do, section by section, with who on a team might own each part
 - **There is no default brand.** Every action names the brand, so one brand's words cannot reach
   another brand's accounts.
 - **Your brand stays on your computer.** The `Client` folder is kept out of version control on
-  purpose. Your keys live in one file that is never uploaded, and Claude is told not to read it.
+  purpose. Your keys live in one file that is never uploaded, and your AI is told
+  not to read it. What your AI does read goes to the company that runs it.
 - **It tells you the cost first.**
 
 ## Your keys
 
-You only need keys for the paid services you choose. Claude opens a file called `keys.env` for
+You only need keys for the paid services you choose. Your AI opens a file called `keys.env` for
 you; you paste each key after its equals sign, save, and say "done". Never paste a key into the
 chat. If you already keep keys in Doppler, the Social Media Factory can read them from there instead.
+
+Most AI assistants can run a check that stops a command that would show a key. In some it's on once
+you trust the folder, in some you have to approve it, and in some there is none. **Before you add a key,
+look up yours in [Choosing your AI](SERVICES.md#choosing-your-ai).** You can also
+[keep your keys out of the folder](HELP.md#keep-your-keys-out-of-the-folder).
 
 ## Updating
 
@@ -146,11 +158,16 @@ Download the newest file from the
 copy your `Client` folder and your `keys.env` file from the old folder into the new one. Then type
 `set this up` once.
 
-To report a security problem, see [SECURITY.md](SECURITY.md). Never put a key in an issue.
+To report a security problem, see [SECURITY.md](.github/SECURITY.md). Never put a key in an issue.
+
+**If you copied your keys file, or you're opening the folder in a different AI than before,
+[check your key protection](HELP.md#check-your-key-protection) first.** An approval you gave for the old
+folder, or in the old AI, doesn't carry over. Once the new folder works, delete the old one, so there's
+no second copy of your keys.
 
 ## Licence and credit
 
 Free to use, including for client work. Not to be sold, rented or repackaged as a product.
-See [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+See [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES.md](guides/THIRD-PARTY-NOTICES.md).
 
 Built by Spearleaf.

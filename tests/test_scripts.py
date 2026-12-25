@@ -274,6 +274,19 @@ class TestTheBrandsRulesApplyToSpokenLines(ScriptsCase):
         self.assertEqual(report["sign_off_by"], "Tomas Okafor")
 
 
+class TestStandingLines(ScriptsCase):
+    LINE = TestTheBrandsRulesApplyToSpokenLines.LONG
+
+    def test_an_approved_line_is_never_too_long_and_a_script_without_it_gets_a_note(self):
+        path = Path(self.bakery.path("Brand", "standing-lines.md"))
+        path.write_text("# Standing lines\n\nSaid in every video.\n\n- %s\n" % self.LINE, encoding="utf-8")
+        self.assertIn(("WARN", "standing-line"), rules_of(V.check_script(script(), self.bakery)))
+        with_it = V.check_script(script(line1=self.LINE), self.bakery)
+        self.assertFalse({r for _s, r in rules_of(with_it)} & {"standing-line", "sentence-words", "long-line"})
+        other = V.check_script(script(line1=self.LINE.replace("bench", "table")), self.bakery)     # only that exact line
+        self.assertIn(("ERROR", "sentence-words"), rules_of(other))
+
+
 class TestTheShapeOfAScript(ScriptsCase):
     def test_every_spoken_line_needs_a_visual_direction(self):
         report = V.check_script(script(line1_show=""), self.bakery)
@@ -402,6 +415,23 @@ class TestTeleprompter(ScriptsCase):
         self.assertEqual(T.state(self.bakery, BATCH, entry, B.parse(changed))[0], "current")
         self.assertIn("bake it now", Path(tele).read_text(encoding="utf-8"))
 
+    def test_a_warm_up_and_an_unexplained_long_script_are_notes(self):
+        for say in ("In this video I explain why a loaf is dense.", "Hi, a dense loaf is rarely the flour."):
+            self.assertIn(("WARN", "warm-up"), rules_of(V.check_script(script(say=say), self.bakery)))
+        long_one = script().replace("30 seconds", "150 seconds")
+        self.assertIn(("WARN", "length"), rules_of(V.check_script(long_one, self.bakery)))
+        said_why = script().replace("30 seconds", "150 seconds, because all three checks have to be seen")
+        self.assertNotIn(("WARN", "length"), rules_of(V.check_script(said_why, self.bakery)))
+        self.assertNotIn(("WARN", "warm-up"), rules_of(V.check_script(script(), self.bakery)))
+
+    def test_a_batch_that_ends_every_script_the_same_way_is_told_so(self):
+        def rows(*kinds):
+            return [{"entry": {"id": str(i), "status": "recorded"}, "where": "recorded", "written": True, "teleprompter": "current",
+                     "brief": B.parse(script(cta_kind=k))} for i, k in enumerate(kinds)]
+        self.assertIn("All 4 written scripts end the same way (question)", " ".join(I.open_items(rows(*["question"] * 4))))
+        self.assertEqual(I.open_items(rows("question", "question", "question", "save")), [])
+        self.assertEqual(I.open_items(rows(*["question"] * 3)), [])
+
     def test_a_changed_picture_voids_the_check_but_not_the_teleprompter(self):
         self.batch_with()
         path = self.write_script(script())
@@ -485,6 +515,10 @@ class TestManifestSteps(ScriptsCase):
         self.write_script(script())
         self.assertEqual(self.run_cli("validate", "--brand", "maple-and-main", "--batch", BATCH)[0], 0)
         self.assertEqual(M.find(M.load(self.bakery, BATCH), "1")["status"], "validated")
+        code, said = self.run_cli("status", "--brand", "maple-and-main", "--batch", BATCH, "--recorded", "1")
+        self.assertEqual(code, 1)
+        self.assertIn("yes to its exact words", said)                     # checked is not the same as read
+        self.assertEqual(self.run_cli("approve", "--brand", "maple-and-main", "--batch", BATCH, "--words", "1")[0], 0)
         code, _ = self.run_cli("status", "--brand", "maple-and-main", "--batch", BATCH, "--recorded", "1")
         self.assertEqual((code, M.find(M.load(self.bakery, BATCH), "01")["status"]), (0, "recorded"))
 
@@ -538,6 +572,19 @@ class TestManifestLock(ScriptsCase):
             M.update(self.bakery, BATCH, broken)
         self.assertFalse(os.path.exists(os.path.join(P.batch_dir(self.bakery, BATCH), M.LOCK_NAME)))
         self.assertEqual(M.load(self.bakery, BATCH)["scripts"][0]["status"], "pitched")
+
+    def test_a_lock_file_that_is_being_deleted_is_waited_for(self):
+        self.batch_with(approve=False)
+        folder, really_open, refusals = P.batch_dir(self.bakery, BATCH), os.open, [PermissionError(), PermissionError()]
+
+        def being_deleted(path, *a, **kw):                       # what Windows says for a moment
+            if str(path).endswith(M.LOCK_NAME) and refusals:
+                raise refusals.pop()
+            return really_open(path, *a, **kw)
+        with mock.patch.object(M.os, "open", being_deleted), M.Lock(folder):
+            self.assertEqual(refusals, [])
+        with mock.patch.object(M.os, "open", side_effect=PermissionError()), self.assertRaises(M.ManifestBusy):
+            M.Lock(folder, wait_seconds=0.1).__enter__()
 
     def test_a_lock_left_behind_by_a_crash_is_taken_over(self):
         self.batch_with(approve=False)

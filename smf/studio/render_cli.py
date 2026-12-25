@@ -56,10 +56,22 @@ def _library(brand, a):
 
     person = {"yes": True, "no": False}.get(a.shows_person)
     if a.looks:
+        from smf.studio.render import free
+        style = free.brand_style(brand)
+        if style:
+            print("%s's own style (start every picture from this unless the person asks for another): %s"
+                  % (brand.name, style))
+        else:
+            print("%s has no style of its own in words yet. Start from its colours and fonts." % brand.name)
+        for key, says in (("likes", "Looks it likes"), ("dislikes", "Looks it dislikes")):
+            if brand.data["visual"].get(key):
+                print("%s: %s" % (says, "; ".join(brand.data["visual"][key])))
         looks = library.list_looks(brand)
         print("%s has %d saved look%s." % (brand.name, len(looks), "" if len(looks) == 1 else "s"))
         for row in looks:
             print("  %-24s %s" % (row["name"], row["about"]))
+            if row["style"]:
+                print("  %-24s style: %s" % ("", row["style"]))
             print("  %-24s design: %s" % ("", row["design"]))
             if row["sample"]:
                 print("  %-24s sample: %s" % ("", row["sample"]))
@@ -69,6 +81,11 @@ def _library(brand, a):
                   "not repeated without saying so):")
             for row in recent:
                 print("  %s  %s  (%s)" % (row["made"], row["name"] or "unnamed", row["identity"]))
+                if isinstance(row["plan"], dict):
+                    print("      shown as: %s, look: %s. %s" % (row["plan"].get("way"), row["plan"].get("look"),
+                                                              row["plan"].get("idea")))
+                    if row["plan"].get("style"):
+                        print("      style: %s" % row["plan"]["style"])
                 print("      design: %s" % row["design"])
                 for picture in row["pictures"]:
                     print("      picture: %s" % picture)
@@ -201,6 +218,25 @@ def cli_visuals(args):
         print("To judge them at phone size, open the overview%s:" % ("" if len(sheets) == 1 else "s"))
         for sheet in sheets:
             print("  %s" % sheet)
+    films = [(Path(report["folder"]) / f["file"], f) for _files, report in results for f in report["films"]]
+    if films:
+        print("%d of them also move%s. The still is the film's last frame:" % (len(films), "s" if len(films) == 1 else ""))
+        for path, f in films:
+            print("  %s  (%g seconds, silent; the words stay still for the last %.1f)" % (path, f["seconds"], f["words_still_for"]))
+            if f.get("strip"):
+                print("    six moments from it, to look at before showing it: %s" % f["strip"])
+    for report in [report for _files, report in results if report["style"]]:
+        print("Style: \"%s\" (%s). The Factory cannot see style: open the picture and compare it with those words."
+              % (report["style"]["words"], "%s's own" % brand.name if report["style"]["from"] == "brand"
+                 else "for this set only; the brand's own style is unchanged"))
+    covered = [report["words_covered"] for _files, report in results if report.get("words_covered")]
+    if covered:
+        print("The same with the words hidden, to see whether the picture still makes the point without them:")
+        for sheet in covered:
+            print("  %s" % sheet)
+    if not a.demo:
+        print("Every line of words on them, with the source it was given, is listed in the words file beside the "
+              "pictures (it ends in -words.txt). Read it before showing them.")
     if a.demo and not a.size and render.default_size(brand) == "story":
         print("They are tall (9:16), because %s posts only to TikTok." % brand.name)
     seen = []

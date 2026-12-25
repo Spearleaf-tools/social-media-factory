@@ -24,6 +24,7 @@ INDEX_NAME = "INDEX.md"
 PITCHES_NAME = "pitches.md"
 AUDIT_NAME = "audit.md"
 TELEPROMPTER_SUFFIX = ".teleprompter.txt"
+BEFORE_EDIT_SUFFIX = ".before-edit.txt"
 
 _BATCH_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,60}$")
 _WINDOWS_RESERVED = {"con", "prn", "aux", "nul"} | {"com%d" % i for i in range(1, 10)} | {"lpt%d" % i for i in range(1, 10)}
@@ -75,7 +76,7 @@ def file_in_batch(brand, batch, name):
     if (not isinstance(name, str) or not name.strip() or name != os.path.basename(name)
             or name in (".", "..") or "/" in name or "\\" in name or ":" in name):
         raise ScriptsError("The batch '%s' names a file that is not inside its own folder ('%s'). "
-                           "Nothing was read or written. Ask Claude to repair the batch record." % (batch, name))
+                           "Nothing was read or written. Ask your AI to repair the batch record." % (batch, name))
     full = os.path.join(folder, name)
     home = os.path.realpath(folder)
     if os.path.dirname(os.path.realpath(full)) != home:

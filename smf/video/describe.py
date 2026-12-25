@@ -15,7 +15,7 @@ CODE NEVER WRITES PROSE. `build_contract` gathers, for ONE clip, everything a wr
     the rules          the brand's style rules, its never-mention list, its regulated terms, and
                        the disclaimer a HOLD clip's words must carry
 
-Claude writes from that page and saves the words in ONE file, the store
+The assistant writes from that page and saves the words in ONE file, the store
 (`variants/descriptions.json`). `check_descriptions` then reads the store and gives every entry
 the same verdict a written post gets (smf/studio/contract.py):
 
@@ -317,6 +317,16 @@ def _required_passages(brand, ctx):
     return [p for p in passages if p and p.strip()]
 
 
+def _brand_links(brand):
+    """The links on the brand's own offers and endings. The writing page tells the assistant to use them."""
+    links = [o.get("link", "") for o in brand.data.get("offers") or []]
+    try:
+        links += [c.get("link", "") for c in cta_mod.load_library(brand).get("ctas", [])]
+    except StudioError:
+        pass
+    return [x.strip() for x in links if x and x.strip()]
+
+
 # ----------------------------------------------------------------------------- the store
 def store_path(brand, recording):
     return V.variants_dir(brand, recording, STORE_FILE)
@@ -460,7 +470,7 @@ def build_contract(brand, recording, clip_id, only_platforms=None, today=None):
                  "signed_off": ctx.signed_off},
         "speaker": {"identity": who["id"] if who else "", "display_name": who["display_name"] if who else "",
                     "role": (who or {}).get("role", ""), "voice": voice, "own_words": own},
-        "versions": ctx.versions, "platforms": wanted, "posts_as": posts_as, "mechanics": mechanics,
+        "versions": ctx.versions, "one_caption": _one_caption(brand), "platforms": wanted, "posts_as": posts_as, "mechanics": mechanics,
         "short_video_guidance": _short_form_guidance(),
         "limits": {p: PLATFORM_CHAR_LIMITS.get(p) for p in wanted},
         "offers": [{k: o.get(k, "") for k in ("id", "name", "what", "call_to_action", "link")}
@@ -519,8 +529,11 @@ def _markdown(c):
     else:
         out.append("There are no samples of their own writing yet. Write plainly, in the register above.")
 
-    out += ["", "## 3. Every version needs words of its own",
+    out += ["", "## 3. One caption for the clip" if c["one_caption"] else "## 3. Every version needs words of its own",
             "Versions of this clip: %s. Platforms: %s." % (", ".join(c["versions"]), ", ".join(c["platforms"])),
+            "Write ONE short caption for the clip and use it under every version: one sentence, or three to six words "
+            "that make people curious, 15 words at most. On YouTube each version still gets a title and description of "
+            "its own." if c["one_caption"] else
             "Write one description for each version on each platform. No two versions may share their words: start "
             "from a different line of the clip, or take a different angle on it, each time. Varying the length from "
             "one version to the next is a good way to do it, and tells you later which length did better."]
@@ -654,6 +667,9 @@ def check_text(text, brand, platform, ctx, rules=None, gate_rules=None, passages
                         "title. Write this clip's words for each platform by name, not one set for all." % brand.name)
 
     body = own_words(text, passages)
+    # Only the exact link: a longer or altered address is still an unconfirmed claim.
+    for link in _brand_links(brand):
+        body = re.sub(re.escape(link) + r"(?![\w/\-=&#]|\?\w|\.\w)", " ", body)
     clip_stems = set(key_terms(" ".join([ctx.said, ctx.hook, ctx.title, ctx.on_screen_text])))
     brand_stems = brand_stems if brand_stems is not None else _known_stems(brand)
     nearby_off = set(key_terms(ctx.off_camera_nearby)) - clip_stems
@@ -723,6 +739,13 @@ def _known_stems(brand):
     return set(key_terms(_brand_words(brand) + " " + " ".join(f["claim"] for f in facts)))
 
 
+def _one_caption(brand):
+    """The brand wants the same caption under every version of a clip. Never while versions are tested against each other:
+    their words are how the results are told apart."""
+    video = brand.data.get("video") or {}
+    return video.get("one_caption_per_clip") is True and video.get("test_and_promote") is not True
+
+
 def check_descriptions(brand, recording, only=None, save=True):
     """Check every description in the store. Returns the report (and writes it beside the store).
 
@@ -767,6 +790,7 @@ def check_descriptions(brand, recording, only=None, save=True):
             entry[k] += found[k]
         entry["own_words"] = found["own_words"]
 
+    one_caption = _one_caption(brand)
     for i, a in enumerate(results):                                  # every pair, across the whole store
         for b in results[i + 1:]:
             if not a["own_words"] or not b["own_words"]:
@@ -774,6 +798,8 @@ def check_descriptions(brand, recording, only=None, save=True):
             same_clip = a["clip"] == b["clip"]
             if same_clip and a["version"] == b["version"]:
                 continue                                           # one version's words for two platforms may be alike
+            if same_clip and one_caption and "youtube" not in (a["platform"], b["platform"]):
+                continue                                           # the brand asked for one caption per clip
             if not same_clip and a["platform"] and b["platform"] and a["platform"] != b["platform"]:
                 continue                                           # two clips only collide on the same platform
             share = same_words(a["own_words"], b["own_words"])

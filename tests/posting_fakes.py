@@ -57,7 +57,12 @@ class Service(FakeService):
         self.results = defaultdict(list)            # (account id, platform) -> result rows
         self.accept_then_fail_with = None           # raise this AFTER taking the next post
         self.calendar_is_down = False
-        self.order = []                             # "upload" / "post", in the order they happened
+        self.order = []                             # "upload" / "post" / "delete", in the order they happened
+        self.deletes = []                           # (account id, post id) for every delete it was asked for
+        self.refuse_delete_with = None              # raise this INSTEAD of the next delete
+        self.delete_then_fail_with = None           # raise this AFTER the next delete
+        self.delete_says = True                     # what a delete that worked answers
+        self.keeps_to_the_window = False            # True: the calendar answers only for the days it is asked about
 
     def __call__(self, req, timeout=None):
         method, url = req.get_method(), req.full_url
@@ -80,7 +85,24 @@ class Service(FakeService):
         if "/v2/scheduler/posts" in url and method == "GET":
             if self.calendar_is_down:
                 raise http_error(503)
-            return FakeResponse({"data": list(self.calendar[account])})
+            start, end = query["start"][0], query["end"][0]
+            return FakeResponse({"data": [e for e in self.calendar[account] if not self.keeps_to_the_window
+                                          or start <= e["publicationDate"]["dateTime"] <= end]})
+        if "/v2/scheduler/posts/" in url and method == "DELETE":
+            post_id = parsed.path.rsplit("/", 1)[1]
+            self.deletes.append((account, post_id))
+            self.order.append("delete")
+            if self.refuse_delete_with is not None:
+                exc, self.refuse_delete_with = self.refuse_delete_with, None
+                raise exc
+            kept = [e for e in self.calendar[account] if str(e["id"]) != post_id]
+            if len(kept) == len(self.calendar[account]):
+                raise http_error(404)
+            self.calendar[account] = kept
+            if self.delete_then_fail_with is not None:
+                exc, self.delete_then_fail_with = self.delete_then_fail_with, None
+                raise exc
+            return FakeResponse({"data": self.delete_says})
         if "/v2/scheduler/posts" in url and method == "POST":
             if self.fail_next_post_with is not None:
                 exc, self.fail_next_post_with = self.fail_next_post_with, None
@@ -95,11 +117,14 @@ class Service(FakeService):
                 exc, self.accept_then_fail_with = self.accept_then_fail_with, None
                 raise exc
             return FakeResponse({"data": {"id": entry["id"]}})
-        for platform in ("tiktok", "threads"):
+        for platform in ("tiktok", "threads", "linkedin"):
             if "/v2/analytics/posts/%s" % platform in url:
                 return FakeResponse({"data": list(self.results[(account, platform)])})
+        for platform in ("instagram", "facebook"):
+            if "/v2/analytics/reels/%s" % platform in url:
+                return FakeResponse({"data": list(self.results[(account, platform + " reels")])})
         for platform, tail in (("instagram", "/stats/instagram/posts"), ("facebook", "/stats/facebook/posts"),
-                               ("linkedin", "/stats/linkedin/posts"), ("twitter", "/stats/twitter/posts"),
+                               ("twitter", "/stats/twitter/posts"),
                                ("youtube", "/stats/youtube/videos")):
             if tail in url:
                 return FakeResponse(list(self.results[(account, platform)]))
@@ -201,6 +226,7 @@ def drop_video(folder, name, words=None, width=1080, height=1920, seconds=42, tu
     path = os.path.join(folder, name)
     with open(path, "wb") as f:
         f.write(video_bytes(width, height, seconds, turned, filler=64 + len(name)))
+        f.write(_box(b"free", name.encode("utf-8")))     # two different videos never hold the same bytes
     stem = os.path.splitext(name)[0]
     if words is not None:
         Path(folder, stem + ".txt").write_text(words, encoding="utf-8")

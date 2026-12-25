@@ -10,6 +10,8 @@ success. So nothing here looks at the plan's arithmetic. Every clip file is open
   seams      every later segment (the body after a lifted hook) starts on its quoted words, at the
              point in the clip where that segment begins.
   tail       the clip closes on the last words the cut list quoted.
+  retakes    when wrong takes were cut out, none of their words is still heard: neither a word the clip
+             should not hold at all, nor the line said one more time than it should be.
   voices     no stretch that was ACTUALLY cut overlaps someone who is off camera. (This one does
              read labels rather than sound, so it catches assembly mistakes, not mislabelling.)
 
@@ -30,10 +32,11 @@ words in the cut list, run the rough cut again (saved parts make it quick), and 
 from __future__ import annotations
 
 import os
+from collections import Counter
 
 from smf.video import gate
 from smf.video.common import (Transcript, VideoError, as_brand, decodes_cleanly, lcs, output_dir, read_json,
-                              stream_of, tokens_of, write_json_atomic)
+                              stream_of, tokens_of, words_in_clip, write_json_atomic)
 from smf.video.rough_cut import speech_model
 
 THRESHOLD = 0.55       # share of the quoted words that must be heard, in order
@@ -100,6 +103,19 @@ def judge(clip, heard, total, unchecked=None):
     return checks
 
 
+def still_heard(removed, expected_words, heard_words):
+    """The words of a wrong take that are still heard in the clip, [] when it is really gone, or None when
+    there was nothing to compare. A line said again shares its words with the take that was kept, so what
+    counts is a word the clip should not hold at all, or most of the line heard more often than it should be."""
+    gone = Counter(tokens_of(removed))
+    if not gone:
+        return None
+    expected = Counter(t for _i, t in stream_of(expected_words))
+    extra = (Counter(t for _i, t in stream_of(heard_words)) - expected) & gone
+    foreign = [t for t in extra if not expected[t]]
+    return sorted(extra) if foreign or sum(extra.values()) >= THRESHOLD * sum(gone.values()) else []
+
+
 def off_camera_inside(clip, turns, policy, offset):
     """Seconds of off-camera talking inside the ranges that were really cut. The ranges come from
     the report (what was rendered), and are put back on the transcript's clock first."""
@@ -161,6 +177,14 @@ def validate(brand, recording, which="auto", only=None, say=None, hear=None):
                 if ratio < THRESHOLD:
                     entry["problems"].append("%s: the quoted words were not heard there (%.0f%% matched)"
                                              % (name, ratio * 100))
+            should = [w["word"] for w in words_in_clip(clip.get("pieces") or [], transcript.words, offset)]
+            for take in clip.get("retakes") or []:
+                left = still_heard(take["words"], should, [w for _s, _e, w in heard])
+                if left is None:
+                    entry["unchecked"]["retake %s" % take["n"]] = ONLY_NUMBERS
+                elif left:
+                    entry["problems"].append("words from a wrong take that was cut are still heard in it (%s)"
+                                             % ", ".join(left))
             leaked = off_camera_inside(clip, turns, policy, offset)
             entry["checks"]["off-camera seconds"] = leaked
             if leaked > VOICE_TOLERANCE:

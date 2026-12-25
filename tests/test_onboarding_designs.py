@@ -107,14 +107,15 @@ class PageCase(unittest.TestCase):
 
 class TestTheTwoDesigns(PageCase):
     def test_each_layout_serves_its_design_with_the_shared_engine_inline(self):
-        for layout, marker in (("one-page", "design A: one long page"), ("steps", "design B: one question at a time")):
+        for layout, marker, look in (("one-page", "design A: one long page", "--ink:#111111"),
+                                     ("steps", "design B: one question at a time", '<link rel="stylesheet" href="/mc/app.css">')):
             self.open(layout)
             r = self.get()
             self.assertEqual(r.status_code, 200)
             page = r.get_data(as_text=True)
             self.assertIn(marker, page, layout)
             self.assertIn("window.V2 = {", page, layout)               # the engine is inline
-            self.assertIn("--ink:#111111", page, layout)                # and so is the shared look
+            self.assertIn(look, page, layout)                           # its own look, or Mission Control's
             self.assertNotIn("@V2_COMMON", page, layout)                # no marker left behind
             self.assertNotIn("<script src", page, layout)               # nothing loaded from anywhere
             self.assertIn("default-src 'none'", r.headers["Content-Security-Policy"])
@@ -343,7 +344,6 @@ class TestTheSharedRules(unittest.TestCase):
         for name in ("one-page.html", "steps.html"):
             page = (STATIC / name).read_text(encoding="utf-8")
             self.assertIn("/*@V2_COMMON_JS@*/", page, name)
-            self.assertIn("/*@V2_COMMON_CSS@*/", page, name)
             self.assertIn("V.start({ mount: mount, saved: saved, next: next, back: back, finished: finished, handoff: handoff, packChanged: packChanged", page, name)
 
 

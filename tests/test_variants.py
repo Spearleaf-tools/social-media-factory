@@ -188,6 +188,25 @@ class TestThePlan(VariantCase):
         self.assertFalse(V.effective(V.RECIPES[3], mirror_ok=False)["mirror"])
         self.assertFalse(V.mirror_allowed(self.clinic))
 
+    def test_a_screen_and_face_clip_is_never_cropped_or_mirrored_and_still_differs(self):
+        self.bakery = brands.update("maple-and-main", {"video": {"allow_mirror": True}})
+        shape = {"orientation": "vertical", "width": 1080, "height": 1920}
+        self.write_report(self.bakery, self.bakery_clips, shape=shape)
+        path = os.path.join(common.output_dir(self.bakery, REC, "fine"), "fine-cut-report.json")
+        report = common.read_json(path, "The report")
+        common.write_json_atomic(path, dict(report, made_with=V.FACE_AND_SCREEN))
+        for seed in ("", "monday"):
+            for clip in self.plan(n=V.MAX_VERSIONS, seed=seed, no_text_in_footage=True)["clips"]:
+                recipes = [v["recipe"] for v in clip["versions"]]
+                self.assertEqual(len(recipes), V.MAX_VERSIONS)
+                for i, a in enumerate(recipes):
+                    for framing in (clip["framing"], {"found": True, "x": 0.3, "y": 0.8, "h": 0.1}):
+                        crop = V.crop_for(shape, a["format"], framing, a["zoom"])
+                        self.assertEqual([crop[k] for k in "xywh"], [0, 0, 1080, 1920])
+                    self.assertFalse(a["mirror"])
+                    for b in recipes[i + 1:]:
+                        self.assertGreaterEqual(len(V.axes_apart(a, b)), V.MIN_AXES_APART)
+
     def test_a_trim_only_ever_takes_silence_the_clip_report_shows(self):
         tail = next(r for r in V.RECIPES if r["trim"] == "tail")
         self.assertEqual(V.effective(tail, slack={"head": 0.3, "tail": 0.3})["trim"], "none")
@@ -722,6 +741,18 @@ class TestDescriptions(VariantCase):
         self.assertTrue(any("Two clips from the same passage" in p for p in other_clip["problems"]))
         self.assertEqual(D.same_words("Watch the dough!", "watch the dough"), 1.0)
 
+    def test_a_brand_may_ask_for_one_caption_per_clip_but_never_on_youtube_or_while_testing_versions(self):
+        words = "Watch the dough, not the clock."
+        def shared(video, platform="tiktok"):
+            self.bakery.data["video"] = dict(self.bakery.data.get("video") or {}, **video)
+            v2 = {"clip": "A1", "version": "v2", "platform": platform, "text": words}
+            return any("shares its words" in p for p in self.verdict(words, platform=platform, others=[v2])["problems"])
+        self.assertTrue(shared({}))
+        self.assertFalse(shared({"one_caption_per_clip": True}))
+        self.assertTrue(shared({}, "youtube"))
+        self.assertIn("Write ONE short caption", D.build_contract(self.bakery, REC, "A1").markdown)
+        self.assertTrue(shared({"test_and_promote": True}))
+
     def test_the_clinics_health_rules_apply_to_the_clinic_and_not_to_the_bakery(self):
         bakery = self.verdict("A longer proof cures a dense loaf.")
         self.assertFalse(any("never publishes" in p for p in bakery["problems"]), bakery["problems"])
@@ -753,6 +784,12 @@ class TestDescriptions(VariantCase):
         self.assertTrue(any("first line is the title" in p for p in title["problems"]))
         unknown = self.verdict("Watch the dough, not the clock.", version="v9")
         self.assertTrue(any("no version called 'v9'" in p for p in unknown["problems"]))
+
+    def test_the_brands_own_link_is_not_an_unbacked_claim_and_an_altered_one_is(self):
+        link = "https://example.com/classes"
+        self.bakery = brands.update("maple-and-main", {"offers": [dict(self.bakery.data["offers"][0], link=link)]})
+        self.assertEqual(self.verdict("Watch the dough, not the clock.\n%s" % link)["sourcing"], "passed")
+        self.assertEqual(self.verdict("Watch the dough, not the clock.\n%s/free-ovens" % link)["sourcing"], "unverified")
 
     def test_checking_nothing_is_never_a_pass(self):
         with self.assertRaises(D.DescribeError) as cm:
@@ -1313,6 +1350,15 @@ class TestWithRealVideo(RealClipsCase):
                          ["A1-knee-pain-starts-at-the-hip__v1.mp4", "B1-when-loading-is-not-enough__v1.mp4"])
         self.assertEqual(VF.verify(self.clinic, REC, hear=lambda p: [])["failed"], ["A1 v1", "B1 v1"])
         self.assertEqual(VF.passed(self.clinic, REC), {})
+
+    def test_a_subtitle_transcript_still_fails_the_check_and_says_what_to_do_instead(self):
+        transcribe.write_transcript(self.bakery, REC, words=[], segments=[{"start": 0.0, "end": 5.0, "text": "Hello."}],
+                                    source={"media": "talk.mp4", "made_by": "a test"})
+        self.plan(n=1, clip_ids=["B1"])
+        V.render_variants(self.bakery, REC, clip_ids=["B1"])
+        row = VF.verify(self.bakery, REC, hear=lambda p: [(0.0, 0.5, "Hello")])["versions"][0]
+        self.assertFalse(row["pass"])
+        self.assertIn("--watched-by", "; ".join(row["problems"]))
 
     def test_with_the_disclaimer_kept_off_the_picture_the_held_clip_is_made_clean(self):
         self.plan(self.clinic, n=1)

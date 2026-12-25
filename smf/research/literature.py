@@ -198,7 +198,7 @@ def render(brand, query, papers, total, looked_for_free_copies):
                                                                    p["kind_of_study"]),
                   "Link: %s%s" % (p["url"], "  |  Free copy: %s" % p["free_copy"] if p["free_copy"] else ""), "",
                   p["abstract"] or "_No abstract is published for this paper._", ""]
-    lines += ["## Worksheet (Claude fills this in with you)", "",
+    lines += ["## Worksheet (your AI assistant fills this in with you)", "",
               "1. Which papers actually bear on the question? Drop the rest.",
               "2. For each one kept: what did they study, in whom, how many, and what did they find? In the paper's "
               "own numbers, with the link.",

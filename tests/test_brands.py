@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -79,11 +80,19 @@ class TestEmptyBrandIsANormalBrand(BrandCase):
         b = brands.load("maple-and-main")
         problems, warnings = brands.validate(b.data)
         self.assertEqual(problems, [])
-        self.assertTrue(any("placeholders" in w for w in warnings))
+        self.assertIn("some answers are still to fill in", warnings)
 
     def test_with_no_accounts_linked_planning_still_has_platforms(self):
         b = brands.create("maple-and-main", "Maple & Main Bakery")
         self.assertEqual(b.platforms_for("company"), ["linkedin", "instagram", "facebook"])
+
+    def test_with_no_accounts_linked_the_platforms_they_chose_are_used(self):
+        b = brands.create("maple-and-main", "Maple & Main Bakery")
+        b.data["intended_platforms"] = {"by_speaker": {"company": ["instagram", "facebook"]}, "other": ""}
+        self.assertEqual(b.platforms_for("company"), ["instagram", "facebook"])
+        for nothing in ({}, {"by_speaker": {}}, {"by_speaker": {"company": []}}, {"by_speaker": ["company"]}, "instagram"):
+            b.data["intended_platforms"] = nothing
+            self.assertEqual(b.platforms_for("company"), ["linkedin", "instagram", "facebook"], nothing)
 
     def test_creating_twice_changes_nothing(self):
         brands.create("maple-and-main", "Maple & Main Bakery")
@@ -412,13 +421,17 @@ class TestSafeSave(BrandCase):
         b = brands.create("maple-and-main", "Maple & Main Bakery")
         from smf import checklist, services
         # (save, patches, files it writes): one refused try, then each file saves. The guide writes
-        # GUIDE.md and SERVICES.md, so it makes one more call.
+        # GUIDE.md, SERVICES.md, the Start Here page and one pointer for each workflow.
+        start_page = shutil.copy(services.START_HERE, os.path.join(self.tmp.name, "start-here.html"))
         for save, patches, files in (
                 (lambda: bootstrap.save_state({"venv": "x"}),
                  [mock.patch.object(bootstrap, "STATE_DIR", self.tmp.name),
                   mock.patch.object(bootstrap, "STATE_FILE", state)], 1),
                 (lambda: guide.main([]), [mock.patch.object(guide, "GUIDE", guide_file),
-                                          mock.patch.object(services, "MARKDOWN", services_file)], 2),
+                                          mock.patch.object(services, "MARKDOWN", services_file),
+                                          mock.patch.object(services, "START_HERE", start_page),
+                                          mock.patch.object(guide, "POINTERS", os.path.join(self.tmp.name, "skills"))],
+                 3 + len(guide.pointers())),
                 (lambda: checklist.build(b), [], 1)):
             replace, calls = windows_says_no(1)
             with mock.patch.object(brands.os, "replace", replace), mock.patch("builtins.print"):

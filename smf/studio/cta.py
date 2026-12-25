@@ -85,7 +85,7 @@ def load_library(brand):
         return {"brand": brand.id, "ctas": _from_offers(brand), "saved": False}
     data = read_json(path, "%s's call-to-action library (Studio/cta_library.json)" % brand.name)
     if not isinstance(data, dict) or not isinstance(data.get("ctas", []), list):
-        raise CtaError("%s's call-to-action library is not in the expected shape. Ask Claude to repair it." % brand.name)
+        raise CtaError("%s's call-to-action library is not in the expected shape. Ask your AI assistant to repair it." % brand.name)
     if data.get("brand") not in (None, brand.id):
         raise CtaError("This call-to-action library belongs to %s, not to %s. Nothing was used from it."
                        % (data.get("brand"), brand.id))

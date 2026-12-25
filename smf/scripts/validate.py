@@ -20,27 +20,58 @@ Three families of check:
      material it comes from. Numbers are traced to the brand's evidence. What cannot be traced is
      labelled unverified, and the opening may never lean on it.
 
+Five newer checks sit beside those:
+
+  * THE HOOK TEST, THE OPEN LOOP and THE LAST-LINE RULE, for a batch started from the menu. Whether
+    an opening has one subject and raises one question, whether something is left open and paid
+    off, and whether a last line stands alone and leads back to the opening, are judgements code
+    cannot make. So the writer states each answer in the script's header and a person agrees or
+    sends it back. A missing answer is an ERROR; what
+    the answer says is only ever a note.
+  * HOW EACH PART IS FILMED, for a script whose style was chosen from the menu. One style per part,
+    a strip in the header that matches, and `point` or `characters` only when the batch's mix names
+    them. What the editor puts on screen is published, so it is held to the brand's rules and sources.
+  * THE LONG LINE, for every script. A spoken sentence over about 20 words is a note, never an
+    ERROR: plenty of people can say one, and the brand's own cap is the hard limit.
+  * THE PRIVATE JOURNAL, for every script. Words from an entry the owner marked private are an
+    ERROR, the same as in a written post.
+
+  * THE STANDING LINES, for a brand with a `Brand/standing-lines.md`: the lines its person says in every
+    video, exactly as approved, one bullet each. They are never flagged for length, and a script
+    without one gets a note with the words.
+
+Not checked: whether a script reads as a string of clipped statements. Sentence length, runs of
+short sentences and joining words were measured on scripts a person had turned down as clipped and
+on the rewrites, and the two overlapped too much to tell apart. That is judged by reading aloud.
+
     from smf.scripts.validate import check_script
     report = check_script(text, brand, batch="october-week-1", script_id="03")
     report["ok"], report["sourcing"], report["findings"]
 """
 from __future__ import annotations
 
+import os
 import re
 
 from smf.scripts import brief as B
+from smf.scripts import menu
+from smf.studio import craft_library
 from smf.studio import cta as cta_lib
-from smf.studio import grounding, topics
-from smf.studio.files import as_brand
+from smf.studio import grounding, journal, topics
+from smf.studio.files import StudioError, as_brand, read_text
 from smf.studio.lint import Finding, Rules, lint_caption
+from smf.video.common import lcs, tokens_of
 
 # How fast people talk on camera, in words per second. Used only to warn that a script will not
 # fit its length; a person's own pace varies, so this never blocks.
 SLOW_PACE, FAST_PACE = 2.0, 3.0
 ON_SCREEN_WORDS = 8
 MIN_LINES, MAX_LINES = 2, 9
+SHORT_SECONDS = 90                   # past this the header says why the subject needs the time
 MAX_SENTENCES_PER_LINE = 3
 IDEA_WORDS = 32
+NEARLY_SAME = 0.8                    # share of two first lines' words that match, in order
+LONG_LINE_WORDS = 20                 # a spoken sentence over this is a note, never a block
 
 # Findings the written-post checker raises that do not apply to a single spoken line.
 _NOT_FOR_SPEECH = {"paragraph-words", "paragraph-sentences", "char-limit", "no-tags"}
@@ -49,6 +80,10 @@ _STRICTER_WHEN_SPOKEN = {"sentence-words"}
 
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 _TODO = re.compile(r"\bTODO\b")
+_WARM_UP = re.compile(r"(?:so,? |okay,? |ok,? )?(?:hi|hey|hello|welcome|what'?s up|good morning|in (?:this|today'?s) video|"
+                      r"today (?:i|we)(?:'m| am|'re| are)? (?:want|going|gonna|talking)|(?:i|we)(?:'m| am|'re| are) (?:going to|gonna) "
+                      r"(?:talk|show|tell)|let me (?:tell|show) you|so basically)\b", re.IGNORECASE)
+_LINE_NAMED = re.compile(r"\blines?\s+(\d{1,2})\b", re.IGNORECASE)
 _WORD = re.compile(r"[a-z0-9]+(?:'[a-z]+)?")
 _PERCENT = re.compile(r"%|\bper ?cent\b", re.IGNORECASE)
 
@@ -172,6 +207,26 @@ def _never_mention_findings(where, text, rules):
             for f in lint_caption(text, "", rules) if f.rule == "never-mention"]
 
 
+def standing_lines(brand):
+    """The lines this brand's person says in every video, word for word, or []."""
+    path = brand.path("Brand", "standing-lines.md")
+    text = read_text(path)[0] if os.path.isfile(path) else ""
+    return [ln.strip()[2:].strip() for ln in text.splitlines() if ln.strip().startswith(("- ", "* "))]
+
+
+def _flat(text):
+    return " ".join(_WORD.findall((text or "").lower().replace("\u2019", "'")))
+
+
+def _standing_findings(brief, standing, findings):
+    """`findings` without the length notes on a standing line, plus a note for each one the script leaves out."""
+    approved = {_flat(s[:60]) for line in standing for s in _sentences(line)}
+    kept = [f for f in findings if not (f.rule in ("sentence-words", "long-line") and _flat(f.excerpt) in approved)]
+    said = " %s " % _flat(" ".join(text for _where, text in brief.spoken()))
+    return kept + [Finding("WARN", "standing-line", "This brand says this in every video, word for word, and the script "
+                           "does not: \"%s\"" % line) for line in standing if " %s " % _flat(line) not in said]
+
+
 # ----------------------------------------------------------------------------- 2. the shape
 def _agreement_findings(opening):
     """The three parts of an opening must each carry the subject of the promise, and the words a
@@ -238,6 +293,9 @@ def _shape_findings(brief, brand, batch, script_id):
     elif not 10 <= seconds <= 180:
         out.append(Finding("ERROR", "length", "A length of %d seconds is outside what a short video can be (10 to 180)."
                            % seconds))
+    elif seconds > SHORT_SECONDS and not re.search(r"because\s+\w", brief.header.get("length") or ""):
+        out.append(Finding("WARN", "length", "%d seconds is fine when the subject needs it. Say why in the header, so "
+                           "whoever reads it can judge: 'Length: %d seconds, because ...'." % (seconds, seconds)))
 
     # one idea
     if not brief.idea or _TODO.search(brief.idea):
@@ -264,14 +322,19 @@ def _shape_findings(brief, brand, batch, script_id):
         out.append(Finding("WARN", "on-screen-words", "The opening: %d words on screen. A viewer reads about %d before "
                            "deciding to stay." % (_words(o.on_screen), ON_SCREEN_WORDS), o.on_screen[:60]))
 
+    if o.say and _WARM_UP.match(o.say.strip()):
+        out.append(Finding("WARN", "warm-up", "The first spoken line warms up before it starts. Begin on the line that "
+                           "surprises.", o.say[:60]))
+
     # the lines
     real_lines = [ln for ln in brief.lines if ln.say or ln.show]
+    most = max(MAX_LINES, (seconds or 0) // 10)          # a longer video holds more lines and still makes one point
     if len(real_lines) < MIN_LINES:
         out.append(Finding("ERROR", "lines", "The script has %d line(s) after the opening. It needs at least %d."
                            % (len(real_lines), MIN_LINES)))
-    elif len(real_lines) > MAX_LINES:
+    elif len(real_lines) > most:
         out.append(Finding("WARN", "lines", "The script has %d lines. More than %d usually means more than one idea."
-                           % (len(real_lines), MAX_LINES)))
+                           % (len(real_lines), most)))
     for ln in brief.lines:
         where = "Line %d" % ln.number
         if not ln.say or _TODO.search(ln.say):
@@ -351,6 +414,94 @@ def _cta_findings(brief, brand):
     return out
 
 
+# ----------------------------------------------------------------------------- how each part is filmed
+def _borrowed_findings(opening):
+    """An opening that is nearly a first line saved in the library. Only a note, and only while the brand tries the sheet."""
+    try:
+        saved = craft_library.hooks()
+    except (StudioError, OSError, ValueError):
+        return [Finding("WARN", "borrowed-opening", "The library could not be read, so the opening was not compared with "
+                        "the first lines saved there.")]
+    said = [tokens_of(t, keep_numbers=True) for t in [opening.say, opening.on_screen] + _sentences(opening.say)[:1]]
+    for hook in saved:
+        theirs = tokens_of(hook["line"], keep_numbers=True)
+        if any(min(len(mine), len(theirs)) >= 4 and 2 * lcs(mine, theirs) >= NEARLY_SAME * (len(mine) + len(theirs))
+               for mine in said):
+            return [Finding("WARN", "borrowed-opening", "The opening is nearly the same as a first line saved in the "
+                            "library: \"%s\". Keep the shape and say it in the person's own words." % hook["line"][:200])]
+    return []
+
+
+def _style_findings(brief, styled, asked):
+    """One style on every spoken part, and a strip at the top that says what the tags say. A script from before
+    the tags has neither and is left as it was."""
+    if not styled and not B.is_styled(brief):
+        return []
+    out, known = [], [s["name"] for s in menu.styles()]
+    spoken = [(key, part) for key, part in B.sections(brief) if B.is_filled(part.say)]
+    for key, part in spoken:
+        where, style = B.place(key), menu.style_name(part.style)
+        where = where[0].upper() + where[1:]
+        if not style:
+            out.append(Finding("ERROR", "style", "%s %s. Add 'Style:' with one of: %s."
+                               % (where, "has a style that is not on the menu ('%s')" % part.style if part.style
+                                  else "does not say how it is filmed",
+                                  ", ".join(n for n in known if n not in menu.only_when_asked() - set(asked)))))
+        elif style in menu.only_when_asked() - set(asked):
+            out.append(Finding("ERROR", "style", "%s is filmed as '%s', which is used only when the person asks for it by "
+                               "name, and this batch's mix does not name it. Choose another style." % (where, style)))
+    if spoken and not out and (brief.header.get("styles") or "") != B.strip(brief):
+        out.append(Finding("ERROR", "style", "The strip at the top does not match how the parts are filmed. In the header, "
+                           "write: Styles: %s" % B.strip(brief)))
+    return out
+
+
+# ----------------------------------------------------------------------------- the hook test, the open loop, the last line
+def _stated_findings(brief):
+    """The writer's own answers about the opening and the ending. A missing answer blocks: the
+    question was never asked. What the answer says is for a person, so it only ever earns a note."""
+    out, o = [], brief.opening
+    subject = brief.header.get("hook subject") or ""
+    question = brief.header.get("hook question") or ""
+    if not B.is_filled(subject):
+        out.append(Finding("ERROR", "hook-test", "The opening: the header does not say what the opening's one subject "
+                           "is. Add 'Hook subject:' with the one thing the opening is about, in a few words. If it "
+                           "takes two, the opening has two subjects: rewrite it until there is one.", o.say[:60]))
+    elif not (subject_words(subject) & subject_words("%s %s" % (o.on_screen, o.say))):
+        out.append(Finding("WARN", "hook-test", "The opening: neither the words on screen nor the first spoken line "
+                           "names the subject written in the header ('%s'). If the opening is really about something "
+                           "else, it has two subjects." % subject[:50], o.say[:60]))
+    if not B.is_filled(question):
+        out.append(Finding("ERROR", "hook-test", "The opening: the header does not say which one question the opening "
+                           "raises. Add 'Hook question:' with the single question a viewer is left asking. If there "
+                           "are two, rewrite the opening until one is left.", o.say[:60]))
+    elif question.count("?") > 1:
+        out.append(Finding("WARN", "hook-test", "The opening: 'Hook question' holds %d questions. An opening raises "
+                           "exactly one. Rewrite the opening until one is left." % question.count("?"), question[:60]))
+    loop = brief.header.get("open loop") or ""
+    if not B.is_filled(loop):
+        out.append(Finding("ERROR", "open-loop", "The opening: the header does not say what is left open. Add 'Open "
+                           "loop:' with what the viewer sees or hears early that is not finished, and which line pays "
+                           "it off (for example 'line 4'). If nothing is left open, there is no reason to stay: "
+                           "rewrite the opening.", o.say[:60]))
+    else:
+        named = {int(n) for n in _LINE_NAMED.findall(loop)}
+        missing = sorted(named - {ln.number for ln in brief.lines})
+        if missing:
+            out.append(Finding("WARN", "open-loop", "The open loop names line %s, and the script has no such line. Say "
+                               "which line pays it off." % ", ".join(map(str, missing)), loop[:60]))
+        elif not named and "call to action" not in loop.lower():
+            out.append(Finding("WARN", "open-loop", "The open loop does not say which line pays it off. Name it, for "
+                               "example 'line 4' or 'the call to action'.", loop[:60]))
+    if not B.is_filled(brief.header.get("last line") or ""):
+        where, text = (brief.spoken() or [("None is written yet", "")])[-1]
+        out.append(Finding("ERROR", "last-line", "The last spoken line (%s): the header does not say how it loops back. "
+                           "Add 'Last line:' saying why this line makes sense to someone who hears only this line, "
+                           "and how it leads back into the opening when the video plays again. If it does neither, "
+                           "rewrite the line." % (where[0].lower() + where[1:]), text[:60]))
+    return out
+
+
 # ----------------------------------------------------------------------------- 3. sourcing
 def _source_findings(where, text, source, brand, proof_ids, in_opening):
     """Findings for one line that states a fact, plus whether it ended up unverified."""
@@ -394,13 +545,13 @@ def _sourcing_findings(brief, brand):
     out, unverified = [], False
     o = brief.opening
     checks = []
-    hook_text = " ".join(x for x in (o.on_screen, o.say) if x)
+    hook_text = " ".join(x for x in (o.on_screen, o.editor, o.say) if x)
     if hook_text:
         checks.append(("The opening", hook_text, o.source, True))
-    checks += [("Line %d" % ln.number, " ".join(x for x in (ln.say, ln.on_screen) if x), ln.source, False)
+    checks += [("Line %d" % ln.number, " ".join(x for x in (ln.say, ln.on_screen, ln.editor) if x), ln.source, False)
                for ln in brief.lines]
     if brief.cta.say:
-        checks.append(("The call to action", " ".join(x for x in (brief.cta.say, brief.cta.on_screen) if x),
+        checks.append(("The call to action", " ".join(x for x in (brief.cta.say, brief.cta.on_screen, brief.cta.editor) if x),
                        brief.cta.source, False))
     for where, text, source, in_opening in checks:
         if not states_a_fact(text) and not (source or "").strip():
@@ -412,8 +563,11 @@ def _sourcing_findings(brief, brand):
 
 
 # ----------------------------------------------------------------------------- put together
-def check_brief(brief, brand, batch=None, script_id=None):
-    """Every finding for one script, against ONE named brand's rules.
+def check_brief(brief, brand, batch=None, script_id=None, stated=False, styled=False, asked=()):
+    """Every finding for one script, against ONE named brand's rules. `stated` turns on the hook
+    test, the open loop and the last-line rule: it is true for every script in a batch started from the menu.
+    `styled` says a style was chosen for this script, so every part must name one. `asked` holds the
+    ask-only styles the person named for this batch.
 
     Returns {"ok", "sourcing", "findings", "errors", "warnings", "needs_sign_off", "sign_off_by",
              "spoken_words", "spoken_sha"}.
@@ -421,14 +575,32 @@ def check_brief(brief, brand, batch=None, script_id=None):
     brand = as_brand(brand)
     rules = Rules.for_brand(brand)
     findings = _shape_findings(brief, brand, batch, script_id)
+    if stated:
+        findings += _stated_findings(brief)
+    findings += _style_findings(brief, styled, asked)
+    if menu.hook_sheet_on(brand):
+        findings += _borrowed_findings(brief.opening)
 
     published = [(where, text, True) for where, text in brief.spoken()]
     published += [("The opening, on screen", brief.opening.on_screen, False)] if brief.opening.on_screen else []
     published += [("Line %d, on screen" % ln.number, ln.on_screen, False) for ln in brief.lines if ln.on_screen]
     if brief.cta.on_screen:
         published.append(("The call to action, on screen", brief.cta.on_screen, False))
+    published += [("What the editor adds at %s" % B.place(key), part.editor, False)        # it is seen, so it is published
+                  for key, part in B.sections(brief) if part.editor]
     for where, text, spoken in published:
         findings += _brand_rule_findings(where, text, rules, spoken)
+        if spoken:                                              # over the brand's own cap is already an ERROR above
+            findings += [Finding("WARN", "long-line", "%s: one sentence is %d words. Over about %d is hard to say in "
+                                 "one breath. This is a note, not a block: read it aloud, and split it if you run "
+                                 "short of air." % (where, _words(s), LONG_LINE_WORDS), s[:60])
+                         for s in _sentences(text) if LONG_LINE_WORDS < _words(s) <= rules.max_sentence_words]
+
+    findings = _standing_findings(brief, standing_lines(brand), findings)
+
+    for leaked in journal.private_overlap(brand, "\n".join(text for _where, text, _spoken in published)):
+        findings.append(Finding("ERROR", "private-journal", "The script repeats words from a private journal entry (%s). "
+                                "Private entries never go into a video. Take those words out." % leaked))
 
     # a name that is filmed is a name that is published
     directions = [("The title", brief.title), ("The one idea", brief.idea), ("The opening picture", brief.opening.show)]
@@ -455,9 +627,9 @@ def check_brief(brief, brand, batch=None, script_id=None):
             "spoken_words": brief.spoken_words(), "spoken_sha": B.spoken_sha(brief)}
 
 
-def check_script(text, brand, batch=None, script_id=None):
+def check_script(text, brand, batch=None, script_id=None, stated=False, styled=False, asked=()):
     """Check the text of a script file. See check_brief."""
-    return check_brief(B.parse(text), brand, batch=batch, script_id=script_id)
+    return check_brief(B.parse(text), brand, batch=batch, script_id=script_id, stated=stated, styled=styled, asked=asked)
 
 
 def explain(report, title=""):

@@ -184,8 +184,11 @@ Then:
   (`"crop"`) or per shot. **Never crop through a logo:** fit the whole frame instead
   (`"fit": "pad"`).
 - An opening logo animation is `"opening"`: shots with `"seconds"`, before the first line.
-- Music under the voice, one of three. Their licensed file (`{"file": ...}`). The built-in quiet
-  bed (`{"bed": "drone"}`). Or a bed **made to order** by ElevenLabs Music:
+- Music under the voice, one of three. Their licensed file (`{"file": ...}`; `factory.py
+  sounds add` levels it and keeps a note of its licence). A starter bed that comes with the Factory,
+  free, by name: `{"bed": "calm"}`, or `hopeful`, `serious`, `forward`, `uplifting`, `light-drive`
+  (`factory.py sounds --brand <id>` lists them; `drone` is a plain held note). Offer the mood that fits
+  the words; `playbooks/sound.md` says which suits what. Or a bed **made to order** by ElevenLabs Music:
   `{"compose": {}, "level_db": -12}`. **The words are the brand's, not yours.** Leave the prompt
   out and `montage music` drafts it from the brand's own settings (how its voice sounds, its
   industry, the looks it likes and dislikes from the deeper onboarding), writes it into the plan

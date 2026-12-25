@@ -29,11 +29,18 @@ When a clip has several versions, each account gets a different one.
 THE BOOKING RULES (checked against everything already booked, not just this run)
   * each account takes at most its daily number of shorts (1, or more where the brand says so)
   * a clip is never on two accounts on the same day
-  * a clip goes to each account once
+  * a clip goes to each account once, and to ONE account only on a platform the brand lists in
+    `accounts.one_account_per_clip`
   * new bookings start after what is already booked: gaps left earlier are never back-filled
+  * an account takes at most its weekly number too, where the brand set one (Monday to Sunday)
 "Already booked" is read from three places: what this planner booked before, the posting
-ledger, and (when a connection is given) the service's own calendar, where an entry counts only
-if its words are EXACTLY a video's description on that same account.
+ledger, and (when a connection is given) the service's own calendar. A post somebody booked there
+outside the Factory takes one of that day's places, whatever it is: the calendar does not say
+whether it is a video. When its words are a video's description, that video is not planned again.
+
+ALREADY POSTED
+A video that already went out on an account, by the Factory or not, is held back and listed with
+the day it went out. The check is `past_posts.Past.check`, the same one a send makes.
 
 THE ROUTING RULE (set September 2026; review it when platforms change their limits)
 A video that is wider than it is tall AND longer than three minutes is long-form. It goes to
@@ -54,12 +61,13 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from smf import brands
+from smf import brands, services
+from smf.posting import past_posts as PAST
 from smf.posting import send as SEND
 from smf.posting import state as S
 from smf.posting.ledger import ACTIVE, Ledger
-from smf.posting.provider import ProviderError
 from smf.studio import posts as P
+from smf.studio.links import tag_post, untagged
 from smf.brands import replace_patiently
 
 VIDEO_EXTENSIONS = (".mp4", ".mov", ".m4v")
@@ -72,9 +80,8 @@ VERSION_MARK = "__"
 MEDIA_TYPE = {"short": {"instagram": "reel", "facebook": "reel"}, "long": {"youtube": "video"}}
 STATE_FILE = "shorts.json"
 LANDING = ("Inputs", "Edited")
-MAX_PER_DAY = 10
+MAX_PER_DAY, MAX_PER_WEEK = 10, 70
 ACCOUNT_STAGGER_MIN = 4
-CALENDAR_BACK_DAYS, CALENDAR_FORWARD_DAYS, CALENDAR_CHUNK_DAYS = 30, 150, 60
 _MOOV_LIMIT = 64 * 1024 * 1024
 
 
@@ -307,6 +314,8 @@ class Bookings(object):
         self.done = set()                       # (clip hash, identity, platform)
         self.last_day = {}                      # (identity, platform, lane) -> latest booked day
         self.seen_posts = set()
+        self.outside = []                       # posts on the service's calendar the Factory did not book
+        self.found_outside = set()              # the part of `done` that is known only from there
 
     def add(self, clip_id, identity, platform, lane, day, occupies=True, post_id=None):
         if post_id is not None:
@@ -322,12 +331,22 @@ class Bookings(object):
         if day > self.last_day.get(stream, ""):
             self.last_day[stream] = day
 
-    def first_free(self, clip_id, identity, platform, lane, cap, not_before, not_after):
+    def on_another_account(self, clip_id, identity, platform):
+        return any(c == clip_id and p == platform and i != identity for c, i, p in self.done)
+
+    def week_is_full(self, identity, platform, lane, day, week_cap):
+        monday = day - timedelta(days=day.weekday())
+        booked = sum(self.count[(identity, platform, lane, (monday + timedelta(days=n)).strftime("%Y-%m-%d"))]
+                     for n in range(7))
+        return week_cap is not None and booked >= week_cap
+
+    def first_free(self, clip_id, identity, platform, lane, cap, not_before, not_after, week_cap=None):
         day = datetime.strptime(not_before, "%Y-%m-%d").date()
         end = datetime.strptime(not_after, "%Y-%m-%d").date()
         while day <= end:
             d = day.strftime("%Y-%m-%d")
-            if self.count[(identity, platform, lane, d)] < cap and d not in self.clip_days[clip_id]:
+            if (self.count[(identity, platform, lane, d)] < cap and d not in self.clip_days[clip_id]
+                    and not self.week_is_full(identity, platform, lane, day, week_cap)):
                 return d
             day += timedelta(days=1)
         return None
@@ -351,6 +370,12 @@ def _lane_of(post_id):
 def _hash_of(post_id):
     parts = (post_id or "").split("-")
     return parts[1] if len(parts) > 2 else ""
+
+
+def holds_its_day(booking, status):
+    """A short that was turned down, or taken back and not approved again since, leaves its day free.
+    It stays on the plan either way, so the same clip is never planned for that account twice."""
+    return status != "rejected" and not (booking.get("pulled_back") and status in ("draft", "lint_pass"))
 
 
 def existing_bookings(brand, data, provider=None, words_index=None, today=None):
@@ -379,7 +404,7 @@ def existing_bookings(brand, data, provider=None, words_index=None, today=None):
     for post_id, b in sorted((data.get("bookings") or {}).items()):
         if not isinstance(b, dict) or not all(b.get(k) for k in ("clip", "identity", "platform", "lane", "day")):
             raise S.StateError("The record of which shorts are booked has an entry that cannot be understood "
-                               "(%s). Nothing was planned, so nothing gets booked twice. Ask Claude to repair it."
+                               "(%s). Nothing was planned, so nothing gets booked twice. Ask your AI assistant to repair it."
                                % post_id)
         status = post_status(b.get("batch") or "", post_id)
         if status is None:
@@ -387,41 +412,37 @@ def existing_bookings(brand, data, provider=None, words_index=None, today=None):
                 dropped.append(post_id)                  # its batch is gone and it was never sent: free the day
             continue
         book.add(b["clip"], b["identity"], b["platform"], b["lane"], b["day"],
-                 occupies=(status != "rejected"), post_id=post_id)
+                 occupies=holds_its_day(b, status), post_id=post_id)
 
     if provider is not None and words_index:
-        ours = {str(op.get("provider_post_id")) for op in operations.values() if op.get("provider_post_id")}
         today = today or datetime.now(ZoneInfo(brand.timezone)).date()
-        start = datetime.combine(today - timedelta(days=CALENDAR_BACK_DAYS), datetime.min.time())
-        end = datetime.combine(today + timedelta(days=CALENDAR_FORWARD_DAYS), datetime.min.time())
-        by_account = defaultdict(dict)
-        for t in brand.targets(connected_only=True):
-            if isinstance(t.get("provider_brand_id"), int) and not isinstance(t.get("provider_brand_id"), bool):
-                by_account[t["provider_brand_id"]][t["platform"]] = t["identity"]
-        for pbid, platforms in sorted(by_account.items()):
-            try:
-                cursor = start
-                while cursor < end:
-                    nxt = min(cursor + timedelta(days=CALENDAR_CHUNK_DAYS), end)
-                    for e in provider.calendar(pbid, cursor.strftime("%Y-%m-%dT%H:%M:%S"),
-                                               nxt.strftime("%Y-%m-%dT%H:%M:%S"), brand.timezone):
-                        if e.get("draft") or str(e.get("id")) in ours:
-                            continue
-                        for platform in [n for n in (e.get("network") or "").split(",") if n in platforms]:
-                            found = words_index.get((platform, SEND.text_sha(e.get("text"))))
-                            if found:
-                                lane, clip_id = found
-                                book.add(clip_id, platforms[platform], platform, lane,
-                                         (e.get("when") or "")[:10], post_id="calendar:%s:%s" % (pbid, e.get("id")))
-                    cursor = nxt
-            except ProviderError as e:
-                notes.append("The scheduling service's calendar could not be read, so this plan only knows what "
-                             "this computer has booked. %s" % e)
-                break
+        book.outside, problems = PAST.outside_bookings(brand, provider, operations, today)
+        notes.extend("The scheduling service's calendar could not be read, so this plan only knows what this computer "
+                     "has booked. %s" % why for why in problems)
+        for e in book.outside:
+            identity, platform = e["identity"], e["platform"]
+            found = words_index.get((platform, SEND.text_sha(untagged(e["text"]))))
+            if found:
+                lane, clip_id = found
+                if (clip_id, identity, platform) not in book.done:
+                    book.found_outside.add((clip_id, identity, platform))
+                book.add(clip_id, identity, platform, lane, e["day"], post_id="%s:%s" % (e["id"], platform))
+            else:
+                book.count[(identity, platform, "short", e["day"])] += 1
     return book, dropped, notes
 
 
 # ----------------------------------------------------------------------------- planning
+def per_week_caps(brand):
+    """{platform: most shorts a week}, only for platforms the brand set one for. Empty by default."""
+    caps = (brand.data.get("video") or {}).get("shorts_per_week") or {}
+    for platform, n in caps.items():
+        if platform not in SHORT_PLATFORMS or isinstance(n, bool) or not isinstance(n, int) or not 0 <= n <= MAX_PER_WEEK:
+            raise ShortsError("The shorts-per-week setting should list platforms and whole numbers from 0 to %d, for "
+                              "example linkedin: 2. 0 means no shorts there." % MAX_PER_WEEK)
+    return caps
+
+
 def per_day_counts(brand, override=None):
     counts = {p: 1 for p in SHORT_PLATFORMS}
     for source in ((brand.data.get("video") or {}).get("shorts_per_day") or {}, override or {}):
@@ -519,15 +540,17 @@ def plan_shorts(brand, provider=None, days=14, start=None, per_day=None, save=Fa
             first_day = max(first_day, datetime.strptime(start, "%Y-%m-%d").date())
         except ValueError:
             raise ShortsError("The start date should look like 2030-01-31.")
-    caps = per_day_counts(brand, per_day)
+    caps, week_caps = per_day_counts(brand, per_day), per_week_caps(brand)
     accounts, left_out = video_accounts(brand)
     found = discover(brand)
     result = {"brand": brand.id, "saved": False, "batch": None, "posts": [], "calendar": {},
               "needs_description": [], "needs_a_look": list(found["needs_a_look"]), "held_for_later": 0,
-              "left_to_the_loop": [], "notes": list(left_out), "dropped": []}
+              "left_to_the_loop": [], "already_out": [], "looks_like": [], "notes": list(left_out), "dropped": [],
+              "no_account": not accounts}
     if not accounts:
-        result["notes"].append("%s has no connected video account yet. Link one in onboarding, then plan again."
-                               % brand.name)
+        result["notes"].insert(0, "%s has no connected video account yet. One short a day is booked through Metricool, "
+                               "which costs money. %s Once the accounts are linked, plan again."
+                               % (brand.name, services.cost_line(services.by_id("metricool"))))
         return result
 
     clips = []
@@ -554,7 +577,7 @@ def plan_shorts(brand, provider=None, days=14, start=None, per_day=None, save=Fa
             text, _name = description_for(f["path"], f["clip_stem"], platform)
             words[(clip["key"], identity, platform)] = (f, text)
             if text:
-                words_index.setdefault((platform, SEND.text_sha(text)), (lane, clip_hash(clip["key"])))
+                words_index.setdefault((platform, SEND.text_sha(untagged(text))), (lane, clip_hash(clip["key"])))
 
     store = state_file(brand)
 
@@ -562,6 +585,8 @@ def plan_shorts(brand, provider=None, days=14, start=None, per_day=None, save=Fa
         book, dropped, notes = existing_bookings(brand, data, provider, words_index, today)
         result["notes"].extend(notes)
         result["dropped"] = dropped
+        past = PAST.Past(brand, outside=book.outside)
+        result["notes"].extend(past.notes)
         resume = {}
         for identity, platform in accounts:
             for lane in ("short", "long"):
@@ -575,7 +600,11 @@ def plan_shorts(brand, provider=None, days=14, start=None, per_day=None, save=Fa
             for identity, platform in order:
                 if (clip["key"], identity, platform) not in words:
                     continue
-                if (cid, identity, platform) in book.done:
+                if lane == "short" and week_caps.get(platform) == 0:
+                    continue                             # the brand keeps its shorts off this network
+                if (cid, identity, platform) in book.done - book.found_outside:
+                    continue
+                if platform in past.one_account and book.on_another_account(cid, identity, platform):
                     continue
                 f, text = words[(clip["key"], identity, platform)]
                 if not text:
@@ -584,9 +613,19 @@ def plan_shorts(brand, provider=None, days=14, start=None, per_day=None, save=Fa
                 begin = resume[(identity, platform, lane)]
                 until = (datetime.strptime(begin, "%Y-%m-%d").date() + timedelta(days=days - 1)).strftime("%Y-%m-%d")
                 cap = caps[platform] if lane == "short" else 1
-                day = book.first_free(cid, identity, platform, lane, cap, begin, until)
+                day = book.first_free(cid, identity, platform, lane, cap, begin, until,
+                                      week_caps.get(platform) if lane == "short" else None)
                 if day is None:
                     result["held_for_later"] += 1
+                    continue
+                post_id = "%s-%s-%s-%s" % (lane, cid, identity, platform)
+                repeat = past.check(post_id, identity, platform, text, videos=[f["rel"]],
+                                    digests=lambda f=f: [P.file_sha256(f["path"])])
+                for why, listed in ((repeat["held"], "already_out"), (repeat["looks_like"], "looks_like")):
+                    if why:
+                        result[listed].append({"id": post_id, "clip": clip["key"], "identity": identity,
+                                               "platform": platform, "text": text, "why": why})
+                if repeat["held"]:
                     continue
                 try:
                     media = media_path_for(brand, found, f, copy=save)
@@ -595,18 +634,19 @@ def plan_shorts(brand, provider=None, days=14, start=None, per_day=None, save=Fa
                     continue
                 nth = book.count[(identity, platform, lane, day)]
                 local, iso = _slot(brand, day, accounts.index((identity, platform)), nth)
-                post_id = "%s-%s-%s-%s" % (lane, cid, identity, platform)
                 book.add(cid, identity, platform, lane, day, post_id=post_id)
-                posts.append(P.Post(id=post_id, brand=brand.id, identity=identity, platform=platform, text=text,
-                                    media_paths=[media], topic_id=clip["key"],
-                                    shape="long-video" if lane == "long" else "short-video",
-                                    media_type=MEDIA_TYPE[lane].get(platform, ""),
-                                    scheduled_time_local=local, scheduled_time_iso=iso))
+                posts.append(P.new_post(brand, id=post_id, identity=identity, platform=platform, text=text,
+                                        media_paths=[media], topic_id=clip["key"],
+                                        shape="long-video" if lane == "long" else "short-video",
+                                        media_type=MEDIA_TYPE[lane].get(platform, ""),
+                                        scheduled_time_local=local, scheduled_time_iso=iso))
                 new_bookings[post_id] = {"clip": cid, "clip_key": clip["key"], "identity": identity,
                                          "platform": platform, "lane": lane, "day": day, "file": f["rel"]}
         for key, platforms in sorted(missing.items()):
             result["needs_description"].append({"clip": key, "platforms": sorted(set(platforms))})
         posts.sort(key=lambda p: (p.scheduled_time_iso, p.identity, p.platform))
+        for p in posts:
+            tag_post(brand, p)
         if posts:
             P.check_batch(posts, brand)
             P.assert_drip(posts)                         # the hard guard: a clip on two accounts in one day stops here
@@ -640,12 +680,14 @@ def plan_shorts(brand, provider=None, days=14, start=None, per_day=None, save=Fa
 
 
 def describe(plan):
-    lines = []
+    lines, notes = [], list(plan["notes"])
     n = len(plan["posts"])
     if plan["saved"]:
         lines.append("%d short(s) planned and saved for review. Nothing has been sent." % n)
     elif n:
         lines.append("PREVIEW: %d short(s) could be planned. Nothing was saved or sent." % n)
+    elif plan["no_account"]:
+        lines.append(notes.pop(0))                          # the reason comes first; the videos may well be new
     else:
         lines.append("Nothing new to plan.")
     for day in sorted(plan["calendar"]):
@@ -657,17 +699,23 @@ def describe(plan):
                      % (item["clip"], ", ".join(item["platforms"])))
     for item in plan["needs_a_look"]:
         lines.append("  '%s' was left out: %s." % (item["clip"], item["why"]))
+    for item in plan["already_out"]:
+        lines.append("  HELD, not planned: '%s' for %s (%s): %s." % (item["clip"], item["platform"], item["id"],
+                                                                    PAST.HELD % item["why"]))
+    for item in plan["looks_like"]:
+        lines.append("  LOOKS LIKE an earlier post, for you to decide: '%s' for %s (%s): %s."
+                     % (item["clip"], item["platform"], item["id"], item["why"]))
     if plan["left_to_the_loop"]:
         lines.append("  %d clip(s) with several versions are left to the test-and-promote loop." % len(plan["left_to_the_loop"]))
     if plan["held_for_later"]:
         lines.append("  %d more booking(s) did not fit in this many days and will be planned next time." % plan["held_for_later"])
-    lines.extend("  " + note for note in plan["notes"])
+    lines.extend("  " + note for note in notes)
     if plan["saved"]:
         lines.append("Next: approve them in the review page, then schedule the batch.")
     return "\n".join(lines)
 
 
 __all__ = ["ShortsError", "discover", "plan_shorts", "describe", "probe_video", "classify", "inbox_folder",
-           "description_for", "per_day_counts", "video_accounts", "existing_bookings", "Bookings", "bring_in",
+           "description_for", "per_day_counts", "per_week_caps", "video_accounts", "existing_bookings", "Bookings", "bring_in",
            "clip_hash", "state_file", "loop_is_on", "SHORT_PLATFORMS", "LONG_PLATFORMS", "LONG_FORM_MIN_SECONDS",
            "VERSION_MARK"]

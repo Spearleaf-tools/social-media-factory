@@ -13,7 +13,10 @@ deliberately gentle:
     `min_removal`, and it is skipped. That makes filler removal self-limiting;
   * a kept piece shorter than `min_keep` is absorbed into its neighbour, so there is never a
     stutter of tiny cuts;
-  * no real word is ever removed, and no cut ever crosses into a neighbouring word.
+  * no real word is ever removed, and no cut ever crosses into a neighbouring word. The one exception
+    is a wrong take the person has said yes to: retakes.py finds them, `retakes=True` lists them and
+    makes nothing, and only `confirm=True` cuts that same list. It lives here, not in a step of its
+    own, because it needs the same real cut points, the same measured quiet and the same report.
 
 BOUNDARIES ARE MEASURED, NOT READ OFF THE TRANSCRIPT. A transcript says WHICH word; the loudness
 of the recording says WHERE it stops. A word held for effect is timed at the end of its
@@ -34,6 +37,8 @@ from __future__ import annotations
 import os
 import subprocess
 
+from smf.brands import replace_patiently
+from smf.video import edit_rules, gate
 from smf.video.common import (Transcript, VideoError, as_brand, fmt_ts, join_parts, locate, merge_report, norm_token,
                               output_dir, probe_duration, programs, read_json, resolve, run, usable_part,
                               write_json_atomic)
@@ -49,12 +54,34 @@ TAIL_PAD = 0.40        # room after the last word has died away
 CUT_OUT_PAD = 0.20     # room after speech stops, before an internal cut
 CUT_IN_PAD = 0.30      # room before the next word, after an internal cut
 
-DEFAULTS = {"gap_max": 1.20, "min_removal": 0.35, "min_keep": 0.50}
+DEFAULTS = {"gap_max": 1.80, "min_removal": 0.60, "min_keep": 0.80, "head_pad": HEAD_PAD, "tail_pad": TAIL_PAD,
+            "out_pad": CUT_OUT_PAD, "in_pad": CUT_IN_PAD, "stutters": False}
+# For a brand whose clips get a full edit (edit_rules.py, "pauses": "tight"): something new is on screen every
+# second or two, which hides the jumps, so every pause goes down to 0.15 seconds.
+TIGHT = {"gap_max": 0.15, "min_removal": 0.04, "min_keep": 0.10, "head_pad": 0.05, "tail_pad": 0.30, "out_pad": 0.04,
+         "in_pad": 0.11, "stutters": True}
+SAID_TWICE = frozenset("that had very really no so".split())     # often doubled on purpose, so never taken for a stutter
 SUSPICIOUS_EDGE_LOSS = 0.20
+RETAKES_SHOWN = "retakes-list.json"        # the list the person was shown, so their yes is to that list
 
 
 def is_filler(word):
     return norm_token(word) in FILLERS
+
+
+def stutters(span):
+    """The words of `span` that are a false start: one to three words said, and at once said again."""
+    span = [w for w in span if not is_filler(w["word"])]
+    said, out, i = [norm_token(w["word"]) for w in span], [], 0
+    while i < len(span):
+        for n in (3, 2, 1):
+            if said[i:i + n] == said[i + n:i + 2 * n] and (n > 1 or said[i] not in SAID_TWICE):
+                out += span[i:i + n]
+                i += n
+                break
+        else:
+            i += 1
+    return out
 
 
 def frame_snap(t, fps):
@@ -120,6 +147,10 @@ class Envelope(object):
             i += 1
         return len(self.e) * ENV_HOP
 
+    def quiet_between(self, left, right):
+        """Does the voice really stop between these two neighbouring words?"""
+        return self.speech_ends_after(left["end"] - 0.05) < right["start"]
+
     def speech_starts_before(self, t):
         """The latest moment at or before t where speech begins after a quiet stretch."""
         i, quiet = self._i(t), 0
@@ -162,8 +193,26 @@ def anchor_index(inside, quote, last):
     return single if single is not None else default
 
 
+def segment_span(seg_start, seg_end, words, starts_with="", ends_with=""):
+    """The words a segment is meant to hold, from its quoted first word to its quoted last word."""
+    # OVERLAP, not containment. The segment opens just before a word's attack and can close a hair
+    # before its last word is timed to end. Asking for words wholly inside would drop those two
+    # words, and the anchors would then settle on a LATER (or earlier) use of the same word,
+    # throwing away a large part of the clip while reporting only a handful of removals.
+    inside = [w for w in words if w["end"] > seg_start and w["start"] < seg_end]
+    if not inside:
+        return []
+    i0 = anchor_index(inside, starts_with, last=False)
+    i1 = anchor_index(inside, ends_with, last=True)
+    return inside[i0:i1 + 1] if i0 <= i1 else inside
+
+
+def without_retakes(span, retakes):
+    return [w for w in span if not any(r["from"] <= w["start"] and w["end"] <= r["to"] for r in retakes)]
+
+
 def plan_segment(seg_start, seg_end, words, settings=None, envelope=None, starts_with="", ends_with="",
-                 walls=(None, None)):
+                 walls=(None, None), retakes=()):
     """(keeps, removals) for one segment of a rough cut, all in VIDEO time.
 
     keeps      [(start, end)]            the ranges to keep, in order
@@ -171,21 +220,18 @@ def plan_segment(seg_start, seg_end, words, settings=None, envelope=None, starts
     `words` are the recording's words in VIDEO time. `envelope` is optional: without it the word
     times are used as they are, which is how this is tested without any media. `walls` are the
     rough cut's limits either side of an off-camera voice; the head and tail are allowed to reach
-    a little outside the rough cut to let a held word finish, but never past a wall."""
+    a little outside the rough cut to let a held word finish, but never past a wall. `retakes` are the
+    wrong takes the person agreed to lose here, each {"n", "from", "to"}."""
     cfg = dict(DEFAULTS, **(settings or {}))
-    # OVERLAP, not containment. The segment opens just before a word's attack and can close a hair
-    # before its last word is timed to end. Asking for words wholly inside would drop those two
-    # words, and the anchors would then settle on a LATER (or earlier) use of the same word,
-    # throwing away a large part of the clip while reporting only a handful of removals.
-    inside = [w for w in words if w["end"] > seg_start and w["start"] < seg_end]
-    if not inside:
-        return [(seg_start, seg_end)], []
-    i0 = anchor_index(inside, starts_with, last=False)
-    i1 = anchor_index(inside, ends_with, last=True)
-    if i1 < i0:
-        i0, i1 = 0, len(inside) - 1
-    span = inside[i0:i1 + 1]
-    kept = [w for w in span if not is_filler(w["word"])]
+    span = segment_span(seg_start, seg_end, words, starts_with, ends_with)
+    twice = {id(w) for w in stutters(span)} if cfg["stutters"] else ()
+
+    def goes(w):
+        return is_filler(w["word"]) or id(w) in twice
+    kept = [w for w in without_retakes(span, retakes) if not goes(w)]
+    if retakes and not kept:
+        raise VideoError("Every take between %s and %s is one that would be cut, so nothing would be left there. Choose "
+                         "a different moment in the cut list." % (fmt_ts(seg_start), fmt_ts(seg_end)))
     if not kept:
         return [(seg_start, seg_end)], []
 
@@ -216,7 +262,7 @@ def plan_segment(seg_start, seg_end, words, settings=None, envelope=None, starts
     # Head: open a little before the first kept word, never inside the word before it. When that
     # word runs straight into ours there is no room for a pad, so open exactly on the attack.
     onset = starts(kept[0])
-    head = onset - HEAD_PAD
+    head = onset - cfg["head_pad"]
     before = neighbour(kept[0], -1)
     if before is not None:
         head = max(head, stops(before) + 0.05)
@@ -224,7 +270,7 @@ def plan_segment(seg_start, seg_end, words, settings=None, envelope=None, starts
 
     # Tail: close after the last word has really died away, and before anyone else starts.
     decay = stops(kept[-1])
-    tail = decay + TAIL_PAD
+    tail = decay + cfg["tail_pad"]
     after = neighbour(kept[-1], 1)
     if after is not None:
         tail = min(tail, after["start"])
@@ -236,18 +282,36 @@ def plan_segment(seg_start, seg_end, words, settings=None, envelope=None, starts
     if tail <= head:
         return [(seg_start, seg_end)], []
 
-    removals = []
+    def named(gone):
+        return "retake %s" % ", ".join(str(r["n"]) for r in gone)
+
+    removals, firm = [], []
+    opening = [r for r in retakes if r["to"] <= kept[0]["start"]]
+    closing = [r for r in retakes if r["from"] >= kept[-1]["end"]]
+    if opening and head > seg_start:
+        removals.append((seg_start, head, named(opening)))
     for left, right in zip(kept, kept[1:]):
         a, b = stops(left), starts(right)
-        fillers = [w for w in span if is_filler(w["word"])
+        gone = [r for r in retakes if r["from"] >= left["end"] and r["to"] <= right["start"]]
+        if gone:
+            # The words beside this cut are being thrown away, so the usual room must not reach into
+            # them: when the quiet is short, the cut lands in the middle of it.
+            cut_a = min(a + cfg["out_pad"], (a + starts(neighbour(left, 1))) / 2)
+            cut_b = max(b - cfg["in_pad"], (b + stops(neighbour(right, -1))) / 2)
+            removals.append((cut_a, cut_b, named(gone)))
+            firm.append((cut_a, cut_b))
+            continue
+        fillers = [w for w in span if goes(w)
                    and w["start"] >= left["end"] - 0.01 and w["end"] <= right["start"] + 0.01]
         if (b - a) <= cfg["gap_max"] and not fillers:
             continue
-        cut_a, cut_b = a + CUT_OUT_PAD, b - CUT_IN_PAD
+        cut_a, cut_b = a + cfg["out_pad"], b - cfg["in_pad"]
         if cut_b - cut_a < cfg["min_removal"]:
             continue                                        # not worth a visible jump
         why = ("filler '%s'" % " ".join(w["word"].strip() for w in fillers)) if fillers else "pause of %.2fs" % (b - a)
         removals.append((cut_a, cut_b, why))
+    if closing and tail < seg_end:
+        removals.append((tail, seg_end, named(closing)))
 
     keeps, cursor = [], head
     for a, b, _why in removals:
@@ -262,11 +326,36 @@ def plan_segment(seg_start, seg_end, words, settings=None, envelope=None, starts
 
     merged = []
     for a, b in keeps:
-        if merged and (a - merged[-1][1] < 0.02 or b - a < cfg["min_keep"]):
+        # A sliver is never absorbed across a retake: that would put the wrong take back.
+        across = merged and any(x < a and y > merged[-1][1] for x, y in firm)
+        if merged and not across and (a - merged[-1][1] < 0.02 or b - a < cfg["min_keep"]):
             merged[-1] = (merged[-1][0], b)                 # absorb a sliver rather than stutter
         else:
             merged.append((a, b))
     return merged, removals
+
+
+def encode_whole(source, pieces, out_path, fps, fade=FADE):
+    """The clip made in ONE pass. A part saved on its own ends a few hundredths late, because sound is packed in
+    blocks, and with a cut every second or two that adds up until the captions trail the voice."""
+    ff, _fp = programs()
+    cmd, graph = [ff, "-y", "-hide_banner", "-loglevel", "error"], []
+    for i, (a, b) in enumerate(pieces):
+        length = b - a
+        cmd += ["-ss", "%.3f" % a, "-t", "%.3f" % length, "-i", source]
+        graph.append("[%d:v]fps=%.5f,trim=end_frame=%d,setpts=PTS-STARTPTS[v%d];[%d:a]asetpts=PTS-STARTPTS,atrim=0:%.3f,"
+                     "afade=t=in:d=%s,afade=t=out:st=%.3f:d=%s[a%d]"
+                     % (i, fps, max(1, int(round(length * fps))), i, i, length, fade, max(0.0, length - fade), fade, i))
+    graph.append("".join("[v%d][a%d]" % (i, i) for i in range(len(pieces))) + "concat=n=%d:v=1:a=1[v][a]" % len(pieces))
+    working = out_path[:-4] + ".working.mp4"
+    try:
+        run(cmd + ["-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "fast",
+                   "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", working],
+            "make %s" % os.path.basename(out_path))
+        replace_patiently(working, out_path)
+    finally:
+        if os.path.exists(working):
+            os.remove(working)
 
 
 def edge_loss(rough_len, keeps, removals):
@@ -292,9 +381,37 @@ def probe_fps(path):
     return fps if 1.0 <= fps <= 240.0 else 30.0
 
 
-def fine_cut(brand, recording, only=None, dry_run=False, settings=None, say=None, measure=True):
-    """Make the fine cuts for one recording from its rough-cut report. Returns the fine-cut report."""
+def find_retakes(todo, words, policy, cfg, envelope):
+    """The wrong takes inside these clips, numbered, with the time each one saves (see retakes.py)."""
+    from smf.video import retakes as R                  # here, because retakes.py uses this module's filler list
+    segments = {(clip["id"], k): seg for clip in todo for k, seg in enumerate(clip["segments"])}
+
+    def bounds(seg):
+        return float(seg["cut"][0]), float(seg["cut"][1])
+
+    found = R.gather([(cid, k, segment_span(*bounds(seg), words, seg.get("starts_with", ""), seg.get("ends_with", "")))
+                      for (cid, k), seg in segments.items()],
+                     lambda voice: not policy.labelled or policy.may_publish(voice),
+                     envelope.quiet_between if envelope is not None else None)
+    for item in found["cuts"]:
+        seg = segments[tuple(item["places"][0])]
+        lengths = [sum(y - x for x, y in plan_segment(*bounds(seg), words, cfg, envelope, seg.get("starts_with", ""),
+                                                      seg.get("ends_with", ""), tuple(seg.get("walls") or (None, None)),
+                                                      taken)[0]) for taken in ((), (item,))]
+        item["saves"] = round(lengths[0] - lengths[1], 1)
+    return found
+
+
+def fine_cut(brand, recording, only=None, dry_run=False, settings=None, say=None, measure=True, retakes=False,
+             confirm=False, leave_in=()):
+    """Make the fine cuts for one recording from its rough-cut report. Returns the fine-cut report.
+
+    With `retakes`, wrong takes are found too, and without `confirm` that is all: the list is shown and
+    remembered, and nothing is made. `confirm` cuts exactly that list, minus the numbers in `leave_in`."""
     say = say or (lambda _t: None)
+    if (confirm or leave_in) and not retakes:
+        raise VideoError("Saying yes, or leaving one in, is only for the list of mistakes. Ask for that list first.")
+    dry_run = dry_run or (retakes and not confirm)
     brand = as_brand(brand)
     rough_dir = output_dir(brand, recording, "rough")
     rough = read_json(os.path.join(rough_dir, "rough-cut-report.json"),
@@ -314,8 +431,8 @@ def fine_cut(brand, recording, only=None, dry_run=False, settings=None, say=None
         raise VideoError("The video the rough cuts were made from cannot be found any more. Put it back where it "
                          "was and try again.")
     offset = float(rough.get("offset") or 0.0)
-    words = [{"word": w["word"], "start": w["start"] + offset, "end": w["end"] + offset} for w in transcript.words]
-    cfg = dict(DEFAULTS, **(settings or {}))
+    words = [dict(w, start=w["start"] + offset, end=w["end"] + offset) for w in transcript.words]
+    cfg = {**DEFAULTS, **(TIGHT if edit_rules.rules(brand)["pauses"] == "tight" else {}), **(settings or {})}
     duration = probe_duration(source)
     fps = probe_fps(source)
     envelope = None
@@ -330,27 +447,59 @@ def fine_cut(brand, recording, only=None, dry_run=False, settings=None, say=None
     if not todo:
         raise VideoError("There are no finished rough cuts to work from%s."
                          % (" with that name" if wanted else ". Make the rough cuts first"))
+    found, chosen = {"cuts": [], "look": []}, []
+    shown_path = output_dir(brand, recording, RETAKES_SHOWN)
+    if retakes:
+        policy = gate.SpeakerPolicy.for_transcript(brand, transcript, rough.get("speaker_check") == gate.ATTESTED)
+        found = find_retakes(todo, words, policy, cfg, envelope)
+        unknown = sorted(set(leave_in) - {c["n"] for c in found["cuts"]})
+        if unknown:
+            raise VideoError("There is no number %s in the list, so nothing was cut." % ", ".join(map(str, unknown)))
+        if not dry_run:
+            shown = read_json(shown_path, "The list of mistakes to approve (show it to the person first)")
+            if shown.get("cuts") != found["cuts"]:
+                raise VideoError("The list of mistakes is not the one that was last shown, so nothing was cut. Show it "
+                                 "again and get a yes to the new one.")
+        chosen = [c for c in found["cuts"] if c["n"] not in leave_in]
     if not dry_run:
+        earlier = os.path.join(out_dir, "fine-cut-report.json")
+        if not retakes and os.path.isfile(earlier):
+            back = {c["id"] for c in read_json(earlier, "The earlier fine-cut report").get("clips", [])
+                    if c.get("retakes")} & {c["id"] for c in todo}
+            if back:
+                say("Note: wrong takes were cut out of %s before, and this run puts them back. To keep them out, ask "
+                    "for the list of mistakes again." % ", ".join(sorted(back)))
         os.makedirs(os.path.join(out_dir, "parts"), exist_ok=True)
 
     report = {"schema": 1, "kind": "fine", "brand": brand.id, "recording": recording, "source": locate(brand, source),
               "offset": offset, "settings": cfg, "dry_run": bool(dry_run), "clips": []}
     for carried in ("source_duration", "shape", "cut_list", "speaker_check", "on_camera", "kept_out"):
         report[carried] = rough.get(carried)
+    if retakes:
+        report["retakes"] = found
     broken = []
     for clip in todo:
         pieces, removals, segments, rough_len = [], [], [], 0.0
-        for seg in clip["segments"]:
+        for k, seg in enumerate(clip["segments"]):
+            taken = [c for c in chosen if [clip["id"], k] in c["places"]]
             a, b = float(seg["cut"][0]), float(seg["cut"][1])
             rough_len += b - a
             keeps, cuts = plan_segment(a, b, words, cfg, envelope, seg.get("starts_with", ""), seg.get("ends_with", ""),
-                                       tuple(seg.get("walls") or (None, None)))
+                                       tuple(seg.get("walls") or (None, None)), taken)
+            # When a wrong take opened or closed the segment, the words to listen for there are new ones.
+            quotes = {"starts_with": seg.get("starts_with", ""), "ends_with": seg.get("ends_with", "")}
+            if taken:
+                span = segment_span(a, b, words, **quotes)
+                left = without_retakes(span, taken)
+                if left[0] is not span[0]:
+                    quotes["starts_with"] = " ".join(w["word"] for w in left[:6])
+                if left[-1] is not span[-1]:
+                    quotes["ends_with"] = " ".join(w["word"] for w in left[-6:])
             keeps = [(frame_snap(x, fps), frame_snap(y, fps)) for x, y in keeps]
             keeps = [(x, min(y, duration)) for x, y in keeps if min(y, duration) - x > 0.02]
             pieces += keeps
             removals += cuts
-            segments.append({"role": seg.get("role", ""), "starts_with": seg.get("starts_with", ""),
-                             "ends_with": seg.get("ends_with", ""),
+            segments.append({"role": seg.get("role", ""), **quotes,
                              "duration": round(sum(y - x for x, y in keeps), 3)})
         fine_len = sum(y - x for x, y in pieces)
         lost_at_edges = edge_loss(rough_len, pieces, removals)
@@ -360,13 +509,19 @@ def fine_cut(brand, recording, only=None, dry_run=False, settings=None, say=None
                       "pieces": [[round(x, 3), round(y, 3)] for x, y in pieces], "segments": segments,
                       "removals": [{"from": round(a, 3), "to": round(b, 3), "seconds": round(b - a, 2), "reason": why}
                                    for a, b, why in removals]})
+        gone = [c for c in chosen if any(p[0] == clip["id"] for p in c["places"])]
+        if gone:
+            entry["retakes"] = [{"n": c["n"], "words": c["words"]} for c in gone]
         if lost_at_edges >= SUSPICIOUS_EDGE_LOSS:
             entry["check"] = ("It lost %d%% of its length from its start or end, not from pauses or fillers. That is "
                               "not a loose clip being tightened; its first or last quoted words probably matched the "
                               "wrong place. Check them in the cut list." % round(lost_at_edges * 100))
         fillers = sum(1 for r in removals if r[2].startswith("filler"))
-        say("%s  %s -> %s  (%d filler, %d pause%s)" % (clip["id"], fmt_ts(rough_len), fmt_ts(fine_len), fillers,
-                                                       len(removals) - fillers, "" if len(removals) - fillers == 1 else "s"))
+        pauses = sum(1 for r in removals if r[2].startswith("pause"))
+        say("%s  %s -> %s  (%d filler, %d pause%s%s)" % (clip["id"], fmt_ts(rough_len), fmt_ts(fine_len), fillers, pauses,
+                                                         "" if pauses == 1 else "s",
+                                                         ", %d wrong take%s" % (len(gone), "" if len(gone) == 1 else "s")
+                                                         if gone else ""))
         if entry.get("check"):
             say("  CHECK: " + entry["check"])
         if dry_run:
@@ -374,23 +529,27 @@ def fine_cut(brand, recording, only=None, dry_run=False, settings=None, say=None
             report["clips"].append(entry)
             continue
 
-        parts = []
-        for a, b in pieces:
+        parts, final, tight = [], os.path.join(out_dir, entry["file"]), cfg["out_pad"] < CUT_OUT_PAD
+        if tight:
+            encode_whole(source, pieces, final, fps)
+        for a, b in () if tight else pieces:
             p = os.path.join(out_dir, "parts", part_name(a, b))
             if not usable_part(p, b - a):
                 encode_part(source, a, b, p, fade=FADE)
             parts.append(p)
-        final = os.path.join(out_dir, entry["file"])
-        join_parts(parts, final, "join clip %s" % clip["id"])
+        if parts:
+            join_parts(parts, final, "join clip %s" % clip["id"])
         actual = probe_duration(final)
         entry["actual_duration"] = round(actual, 2)
         # Everything above reports the PLANNED length. Only measuring the finished file shows a
         # join that silently lost a piece.
-        entry["status"] = "ok" if abs(actual - fine_len) <= 1.0 else "duration-mismatch"
+        entry["status"] = "ok" if abs(actual - fine_len) <= (0.1 if tight else 1.0) else "duration-mismatch"
         if entry["status"] != "ok":
             broken.append("%s (made %.1fs, planned %.1fs)" % (clip["id"], actual, fine_len))
         report["clips"].append(entry)
 
+    if retakes and dry_run:
+        write_json_atomic(shown_path, {"schema": 1, "brand": brand.id, "recording": recording, "cuts": found["cuts"]})
     if not dry_run:
         report_path = os.path.join(out_dir, "fine-cut-report.json")
         write_json_atomic(report_path, merge_report(report_path, report, partial=bool(only)))

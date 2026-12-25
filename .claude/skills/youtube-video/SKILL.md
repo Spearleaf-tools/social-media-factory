@@ -1,6 +1,6 @@
 ---
 name: youtube-video
-description: Package a long-form YouTube video for a brand, from the topic to the teleprompter. Use when the person says "make a YouTube video", "I want to do a video about ...", "package this video", "write me YouTube titles", "is this title any good", "make a thumbnail", "make slides for my video", "write the description and chapters", "make my teleprompter", "which videos should I make", or hands over a keyword export and asks what to film. Works through a fixed order: is the idea worth making, three to five titles from patterns, thumbnail concepts drawn and looked at small, the first 30 seconds, the structure, the ask, the script in the person's own words, an optional slide deck, the teleprompter, the description with chapters. Everything lands in one folder per video inside the brand. Never invents a fact, a number, a customer or a line, and never reuses someone else's title or words.
+description: Package a long-form YouTube video for a brand, from the topic to the teleprompter, then publish the finished edit once the person has approved it. Use when the person says "make a YouTube video", "I want to do a video about ...", "package this video", "write me YouTube titles", "is this title any good", "make a thumbnail", "make slides for my video", "write the description and chapters", "make my teleprompter", "publish my YouTube video", "what is left to do on my video", "which videos should I make", or hands over a keyword export and asks what to film. Works through a fixed order: is the idea worth making, three to five titles from patterns, thumbnail concepts drawn and looked at small, the first 30 seconds, the structure, the ask, the script in the person's own words, an optional slide deck, the teleprompter, the description with chapters. Everything lands in one folder per video inside the brand. Never invents a fact, a number, a customer or a line, and never reuses someone else's title or words.
 ---
 
 # YouTube video
@@ -23,6 +23,21 @@ matters. You run every tool. They never type a command.
 Read `playbooks/youtube-packaging.md` before your first video (it is the method), and
 `playbooks/youtube-longform.md` for how the platform treats long videos. Openings are in
 `playbooks/hooks.md`. Decks are in `playbooks/slide-decks.md`.
+
+**Four yeses lock the work, in order:** the title and thumbnail idea, the opening, the full script,
+and the final video with its description. Ask for each one at the end of its step (4, 5, 7 and 11), the
+same way every time:
+
+1. `factory.py youtube approve --brand <id> --video <id> --step title` (or `opening`, `script`, `final`)
+   changes nothing. It shows what they would be approving and what has to be fixed first.
+2. Show them the thing itself: the title and the picture, the opening lines, the whole script, the
+   finished video. Ask for a yes.
+3. Only after they have said yes, run it again with `--quote "<exactly what they said>"`.
+
+**Never approve for them.** "Looks fine to me" is your opinion, not their yes. If they change something
+later, that step and every step after it unlocks and needs a new yes.
+`factory.py youtube status --brand <id> --video <id>` shows where each one stands, what changed, and the
+one next step.
 
 Always name the brand. If more than one exists and you are not sure which, ask. Everything below
 is free and runs on this computer, except the demand check in step 2.
@@ -69,7 +84,8 @@ Count which structures repeat. Never reuse a title.
 to use it, when not to, what it needs. Pick patterns the brand's material can fill **honestly**.
 If a pattern needs a number and they have no real one, choose another pattern.
 
-Write three to five, from different patterns, and add each one:
+Write three to five, from different patterns and really different angles, the viewer's outcome first
+(section 2 of the packaging playbook), and add each one:
 
     factory.py youtube titles --brand <id> --video <id> --add "<the title>" --pattern <pattern id>
     factory.py youtube titles --brand <id> --video <id> --from-keyword --tail "<a few words in brackets>"
@@ -93,30 +109,99 @@ Write two or three concepts that are really different, as a JSON list in `.facto
  {"name": "b", "layout": "photo-right", "text": "Poke it first", "photo": "Brand/brand-kit/photos/dense-loaf.jpg"}]
 ```
 
-Layouts: `words`, `photo-right`, `photo-left`, `photo-full`, `versus`, `number`. The full field
+Layouts: `words`, `photo-right`, `photo-left`, `photo-full`, `versus`, `number`, `scene`, `presenter`,
+`presenter-scene`. The full field
 list is at the top of `smf/youtube/thumbnail.py`. **A photo always comes from the brand's own
 photos folder,** used as it is. That folder can hold their own photos, stock photos filed there,
 and images generated with their own OpenAI key (the **make-visuals** skill, "Pictures inside a
 free design", has the steps and the cost). If the person asks for a generated person, make it,
-unless they have said this brand does not want generated people. With no photos at all, use
-`words`, `versus` or `number`.
+unless they have said this brand does not want generated people. **That is always an invented
+stranger. A real person is never made up:** not a customer, not a public figure, not anyone with a
+name. They appear only in their own real photo. The one exception is the presenter, with their
+recorded yes (below). With no photos at all, use `words`, `versus`, `number` or a made scene.
+
+**When a person talks in the video, offer the presenter layout first:** their real photo, large, one
+prop, big stacked words, in an A and a B. It is free. Read "When the presenter is in it" in the playbook.
+
+1. **Their photos, once per brand.** `factory.py youtube presenter --brand <id>` lists them. If there
+   are none, ask for two to four photos of the presenter (plain wall, chest up, a different
+   expression in each) and ask: **"May we use these on your thumbnails?"** Then, for each one:
+   `factory.py youtube presenter --brand <id> --add "<file>" --who <identity id> --expression "<what the face is doing>" --facing camera --may-use thumbnails`
+   (`--facing left` or `right` is as you look at the photo; `--may-use no` takes a photo back out of use,
+   and its cut-outs with it.) Never list a photo of anyone else.
+2. **Cut it out.** `factory.py youtube presenter --brand <id> --cut-out "<the listed photo>"`. A picture
+   whose background is already see-through always works. Phones and computers make those well, free,
+   and the command says how: suggest it first when the hair is loose or the room is busy. Otherwise the
+   video tools can cut out one person against a plain wall. **Open the result** and check the hair,
+   ears and shoulders. A rough edge is not good enough: use the phone or computer route.
+3. **The prop** is one picture of one object: a photo from the brand's photos folder, cut out the same
+   way by the person if they can. No photo of it? A made background can hold it: `--scene "<the object
+   and the light>" --beside-person` (price first, then `--confirm`, as below), then `"background": "<path>"`.
+4. **Draw an A and a B.** In the concept: `"layout": "presenter"`, `"photo": "<the cut-out>"`, `"prop"`,
+   `"side": "right"` or `"left"` (where the person stands), `"zoom": 1.3` to bring the face closer.
+   Break `text` into two or three short lines with `\n`.
+5. **Mark the face and the prop.** The first drawing always says FIX THIS: nobody has marked them. Open
+   each copy ending `-grid.png` (the lines are 80 apart), read off a generous box round each, and add
+   `"protect": {"face": [left, top, width, height], "prop": [left, top, width, height]}`. Draw again. If
+   you cannot open pictures, ask the person to read the numbers off the grid. Never guess a box. Mark
+   again whenever the photo, the side, the zoom or the prop changes.
+6. When both pass, show them the sheet `thumbnails-side-by-side.png` and ask **"A or B?"** One that
+   fails is left off the sheet and cannot be chosen: fix it, do not explain it away.
+
+**A made picture of the presenter** (`presenter-scene`) is optional and costs money. Offer it only when
+the idea cannot be photographed. First ask the presenter themselves, not somebody for them: **"May we
+make pictures that show you in scenes that did not happen?"** Then record what they said:
+`factory.py youtube presenter --brand <id> --made-scenes yes --who <identity id> --said "<their words>" --adult yes`
+Record a no too; it also stops the pictures already made. Mark the photo to work from
+`--may-use made-scenes`. Then:
+`factory.py youtube thumbnail --brand <id> --video <id> --person-scene "<expression, one object, light>" --photo "<the listed photo>"`
+That spends nothing. Read them the estimate, and say that **their photo itself goes to OpenAI**. Run it
+again with `--confirm` only after a yes, every time. It refuses a description that adds a person,
+names anyone or anywhere, or changes clothes or body. Do not reword your way round a refusal. Never
+describe a well-known person, place or event without its name either. Look at the result with them: is
+it really their face? Then draw it with `"layout": "presenter-scene"` and mark it as in step 5.
+
+**A made scene** (`scene`) is a background picture of an object or a place, made for this one
+thumbnail with its left side left empty for the words. Offer it when the brand has no photo that
+shows the subject, or its photos leave no room for words. Do not offer it when a real photo would
+do, or when the thumbnail needs a person. Say plainly that it is a generated picture: it sets the
+mood, and never stands in for the brand's own product, shop or result. It costs about 3 cents a
+try, on the person's own OpenAI account.
+
+1. `factory.py youtube thumbnail --brand <id> --video <id> --scene "<the object or place, and the light>"`
+   This **spends nothing**. It prints the price and the exact words that would be sent, which
+   include "there is nobody in this picture". Read both to the person. A description that
+   mentions a person is refused.
+2. Only after they say yes, run it again with `--confirm`. Every try is a new charge and needs its
+   own yes.
+3. Open the scene and look: nobody in it, the left side empty. Then use the line it prints in a
+   concept: `{"name": "c", "layout": "scene", "text": "Looked ready.\nWas not.", "photo": "<the path>"}`.
+   Drawing it again with other words costs nothing.
 
 `factory.py youtube thumbnail --brand <id> --video <id> --spec <file>`
 
 It draws each one at full size and at 320 pixels wide, and measures the small one: do the words
-stand out, are they tall enough. **Then open the small copies and actually look.** Is the subject
+stand out, are they tall enough. It also measures the words on the finished picture: they should
+cover about a third of it, and never sit on a face. Fix every line marked FIX THIS. A line marked
+LOOK is something it could not settle (on a computer without the video tools it cannot look for
+faces at all): open the picture, check it, and ask the person to look too. Never tell them it is
+fine because nothing was found. **Then open the small copies and actually look.** Is the subject
 obvious in one second? Do the words read? Would it stand out beside a dozen others? Fix the spec
-and draw again if not. Show the person the finalists and let them choose:
+and draw again if not. When two or more pass, they are also side by side on one sheet. Show the
+person that and let them choose (the choice is kept in the video's folder):
 `factory.py youtube thumbnail --brand <id> --video <id> --choose <name>`
 
 Tell them YouTube can test up to three thumbnails against each other and picks by watch time.
 
 ## 5. The first 30 seconds, and the structure
 
-**The opening.** Four fields, saved as a small JSON file: `promise`, `say`, `show`, `on_screen`.
-Within 30 seconds the viewer must be looking at what the thumbnail showed them. It does four
-jobs, in order: show the payoff, say why it matters, say what they leave with, say the route.
-Patterns are in `playbooks/hooks.md`. No greeting, no biography, no "in this video".
+**The opening.** Saved as a small JSON file: `promise`, `say`, `show`, `on_screen`, and four that show it
+holds up: `proof` (the words in `say` that give a reason to believe the promise), `proof_source` (where
+that is recorded: `fact:<id>`, `proof:<id>`, `journal:<id>` or a file) and `plan` (the words in `say` that
+tell the viewer the route) and `persona` (the words that say who it is for). `proof`, `plan` and
+`persona` are copied from `say`, word for word, and said in that order after the promise. The name goes in
+the proof line. Within 30 seconds the viewer must be looking at what the thumbnail showed them.
+Patterns are in `playbooks/hooks.md`. No greeting, no biography, no list of degrees.
 
 **The structure.** Pick a skeleton and a length, and name the counted parts as questions or claims
 (they become the chapters):
@@ -125,7 +210,9 @@ Patterns are in `playbooks/hooks.md`. No greeting, no biography, no "in this vid
 
 Skeletons: `straight-answer` (a searched question), `worked-example` (a real case), `live-test`
 (seeing is believing), `countdown` (mistakes you have watched many times). If the title promises
-"The 4 reasons", there are four parts.
+"The 4 reasons", there are four parts, and the plan says four.
+
+Now ask for the second yes: `--step opening`.
 
 ## 6. The ask
 
@@ -134,13 +221,18 @@ One ask per video, matched to where the viewer is, from the brand's OWN offers:
     factory.py youtube set --brand <id> --video <id> --stage comparing --offer <offer id>
 
 `learning`: no offer needed, close on the next video. `comparing`: the low-risk offer.
-`ready`: the main offer, said directly. An offer the brand does not have is refused. If they have
+`ready`: the main offer, said directly. An offer the brand does not have is refused. Changing one
+part (`--stage`, `--offer` or `--ask` alone) keeps the others as saved; `--offer none` takes a saved
+offer off, for example when a video moves back to `learning`. If they have
 none, close on the next video and suggest adding an offer with **onboard-brand**.
 
 ## 7. The script: their words, refined for speaking
 
 **Get them talking.** Ask them to talk the video through: a voice note, a recording, or answers
-here, part by part. Use their recordings and `Brand/voice-samples.md`. Then:
+here, part by part. Use their recordings and `Brand/voice-samples.md`. Never hand them a blank outline.
+Interview them, part by part, with neutral questions and follow-ups: where do you stand on this, and why? What have
+you seen? What would you compare it to? What do people get wrong? What should they do first, and how can they
+tell it worked? Then:
 
 1. `factory.py youtube teleprompter --brand <id> --video <id> --starter` writes an empty
    `script.md` laid out from the structure. Every spoken line in it is a TODO on purpose.
@@ -150,6 +242,12 @@ here, part by part. Use their recordings and `Brand/voice-samples.md`. Then:
    pointing into the brand's files (`fact:<id>`, `proof:<id>`, a file). If a number is true and
    not on file: `factory.py facts add --brand <id> ...` first.
 4. Say the search phrase aloud in the opening, in the words people type.
+5. Begin with the approved opening, word for word, and give every counted part a section with the same name.
+   If the opening ever changes, read the next section again: it must not point back at a line that has gone.
+6. Read it against section 5 of the packaging playbook. End on the result and the next step, never a caveat, and
+   never ask for a comment word.
+
+Ask for the third yes, `--step script`, before they film. They read the whole script, not a summary.
 
 ## 8. A slide deck, if they want one
 
@@ -175,10 +273,12 @@ greeting for an opening, a running time far from the plan), then writes `telepro
 what is said, in short lines. It is made from the script and never edited by hand. If they
 change a line, change the script and make it again.
 
+Before they read it to camera, offer the second readers once: one checks every claim, one hears it as a stranger (`.claude/skills/script-feedback/second-readers.md`).
+
 ## 10. The description, with chapters
 
-Save a small JSON file: `answer` (the short answer, 40 to 80 words, from the script), optional
-`opening`, `also_answers`, and three to five `hashtags`. Then:
+Save a small JSON file: `answer` (the short answer, 40 to 80 words, from the script), `opening` (the
+question the video answers, in one line: needed when the video has no search phrase), optional `also_answers`, and three to five `hashtags`. Then:
 
     factory.py youtube set --brand <id> --video <id> --description <file> --tags "a, b, c"
     factory.py youtube check --brand <id> --video <id> --final
@@ -192,6 +292,44 @@ under ten seconds, or YouTube shows none at all.
 
 When `check --final` is clean: `factory.py youtube status --brand <id> --video <id> --set packaged`
 (then `scripted` once the teleprompter is made, `filmed`, `published`).
+
+## 11. The finished video, and the last yes
+
+The edit has to sit inside the brand's folder (`Output/` is the place). Ask them YouTube's own question,
+"Is this video made for kids?", and save their answer, never yours:
+
+    factory.py youtube set --brand <id> --video <id> --final-video "Output/<the file>" --chapters <file> --made-for-kids no
+
+Optional: `--category EDUCATION` (`factory.py youtube set --help` lists them), `--first-comment "<words>"` (a new
+video starts with the brand's saved one, if it has one; `""` takes it off), and
+`--thumbnail-file "Output/<picture>"` when the thumbnail was made somewhere else. Then `--step final`. If it
+lists facts that are not in the brand's files, ask the person to check them; when they say they have, add
+`--facts-checked`. In a regulated field it may ask for a named sign-off: `--signed-by "<name>"`, only once
+that person has really given it.
+
+## 12. Publish it
+
+Ask when it should go up and who should see it. For a first video suggest **private**: they look at it on
+YouTube, then make it public there. Then show exactly what would go out:
+
+    factory.py youtube publish --brand <id> --video <id> --when "2030-01-15 09:00" --privacy private
+
+Read them the title, the time, who can see it, the thumbnail and the description. Nothing is sent until they
+say yes to that and you run it again with `--confirm`. A large file takes a while: keep the computer awake,
+and do not run a results check until it finishes. Afterwards, look at it together in the scheduling
+service's planner. Tell them the few things only YouTube Studio can set; the command lists them.
+
+**By hand** works for any size of file, and with no scheduling service at all:
+
+    factory.py youtube publish --brand <id> --video <id> --by-hand
+
+It makes a `ready-to-upload` folder: the video, title, description, tags, thumbnail, first comment and a short
+read-me. When it is up, ask for the link and save it, or its results are never counted:
+
+    factory.py results --brand <id> --by-hand youtube-<video id> --url "<link>" --when "2030-01-15 09:00" --confirm
+
+If a folder was made and never used, and they now want it scheduled, add `--not-uploaded` to the publish
+command. Ask first: if it is already up, that would put it up twice.
 
 ## Telling them where things are
 

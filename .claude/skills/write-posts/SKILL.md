@@ -35,7 +35,7 @@ by beat, the ending that fits the job, the brand's style rules and never-mention
   only ever see that.
 - A person says "I". A company says "you" and "we". The contract says which.
 - A topic from their **journal** comes with the entry in the contract. Echo their words, but only
-  entries marked as their words count as theirs; a note from Claude is context, never a quote.
+  entries marked as their words count as theirs; a note from an AI is context, never a quote.
   Private entries are never in a contract, and a draft that repeats one is stopped.
 - **Who inspires them** (when the contract lists anyone), and a topic **inspired by** one of them:
   the subject and the structure may echo them, never their words. The view in the post is the
@@ -75,13 +75,14 @@ suits the job.
 2. Instagram posts need a picture before they can be approved. Offer visuals for the batch
    (**make-visuals**), then attach them:
    `factory.py posts attach --brand <id> --batch <batch> --id <post id> --media <files>`
-3. Tell them in two or three sentences what you wrote: how many posts, for which accounts, across
+3. Offer the second readers once, before they review: one checks every claim, one reads it as a stranger (`.claude/skills/script-feedback/second-readers.md`).
+4. Tell them in two or three sentences what you wrote: how many posts, for which accounts, across
    which days, and anything unverified. Then: "Ready to look them over?" (**review**).
 
 ## Writing five or more
 
 Write them one platform-and-topic at a time, each from its own contract. Do not batch-generate
-variations from one draft. If you use subagents to go faster, each one gets exactly one
+variations from one draft. If you use helper agents to go faster, each one gets exactly one
 contract and the rule above: the contract is the whole world.
 
 ## What good looks like

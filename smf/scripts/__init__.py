@@ -1,4 +1,4 @@
-"""Short-form video scripts: pitch, approve, write, check, teleprompter, index, audit.
+"""Short-form video scripts: menu, pitch, approve, write, check, teleprompter, index, audit.
 
 Everything here belongs to ONE named brand and lives inside that brand's folder:
 

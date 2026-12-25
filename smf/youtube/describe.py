@@ -31,6 +31,7 @@ from __future__ import annotations
 import re
 
 from smf.studio import grounding
+from smf.studio.links import untagged
 from smf.studio.lint import PLATFORM_CHAR_LIMITS
 from smf.youtube import YouTubeError, as_brand
 from smf.youtube import titles as T
@@ -43,6 +44,12 @@ SHOWN_BEFORE_MORE = 150          # roughly what shows before "more", as of June 
 THIN_WORDS = 80
 HASHTAGS_AIM = 5
 HASHTAGS_IGNORED_ABOVE = 60
+TAGS_TOTAL_LIMIT = 500           # characters across all tags, and per tag below (YouTube's own API page, December 2026)
+TAG_LIMIT = 100
+# The scheduling service's names for YouTube's categories (from its own public documentation, December 2026).
+CATEGORIES = ("FILM_ANIMATION", "AUTOS_VEHICLES", "MUSIC", "PETS_ANIMALS", "SPORTS", "TRAVEL_EVENTS", "GAMING",
+              "PEOPLE_BLOGS", "COMEDY", "ENTERTAINMENT", "NEWS_POLITICS", "HOWTO_STYLE", "EDUCATION",
+              "SCIENCE_TECHNOLOGY", "NONPROFITS_ACTIVISM")
 ROUND_TO = 5                     # planned chapter times are rounded to five seconds
 
 _STAMP = re.compile(r"^\s*(?:(\d{1,2}):)?(\d{1,2}):(\d{2})(?!\d)[\s\-:|]*(.*)$")
@@ -220,6 +227,20 @@ def build(brand, brief):
 
 
 # ----------------------------------------------------------------------------- checking
+def tag_problems(tags):
+    """What YouTube would refuse or silently drop. It counts a tag with a space in it as two characters longer
+    (the quotation marks it adds), and one character between tags."""
+    tags = [str(t) for t in tags or []]
+    out = []
+    total = sum(len(t) + (2 if " " in t else 0) for t in tags) + max(0, len(tags) - 1)
+    if total > TAGS_TOTAL_LIMIT:
+        out.append("The tags are over %d characters together (%d, the way YouTube counts them), which is all YouTube accepts."
+                   % (TAGS_TOTAL_LIMIT, total))
+    out += ["The tag \"%s...\" is over %d characters, so YouTube would drop it." % (t[:30], TAG_LIMIT)
+            for t in tags if len(t) > TAG_LIMIT]
+    return out
+
+
 def prose_only(text):
     """The description without its chapter lines, links and hashtags: the part that makes claims."""
     kept = [ln for ln in str(text or "").splitlines() if not _STAMP.match(ln) and not _PLACEHOLDER.search(ln)]
@@ -281,7 +302,7 @@ def check(brand, text, keyword=None, link=None, proof_ids=(), length_seconds=Non
                         "linked proof. Record it as a fact with its source, or take it out."
                         % (", ".join(report["ungrounded"]), brand.name))
     warnings.extend(report["hints"])
-    more_problems, more_warnings = T.brand_findings(brand, text)
+    more_problems, more_warnings = T.brand_findings(brand, untagged(text))
     problems.extend(more_problems)
     warnings.extend(more_warnings)
     return problems, warnings

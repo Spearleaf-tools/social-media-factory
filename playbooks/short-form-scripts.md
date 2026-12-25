@@ -5,7 +5,7 @@
 > `short-form-video.md`, which carries that date. Every example is invented. See `README.md`.
 
 This is how a script gets written in the Factory: what to decide before the first word, how the
-opening is built, what every line needs, how a video ends, what happens after it, and how to get
+person's own words become the opening, what every line needs, how a video ends, what happens after it, and how to get
 better from your own numbers.
 
 Two neighbours cover what this one does not. Do not look for it here:
@@ -44,6 +44,36 @@ decides which endings are allowed, and later it decides which number the script 
 reach script is never marked down for bringing no bookings, and a leads script is never praised
 for views alone.
 
+**Then the style and the shape: every batch starts with the menu.** The job says what a video is for.
+The other two choices are separate from it, and from each other:
+
+- The **style** is how it is filmed: talking to the lens, your voice over clips, showing a screen,
+  answering somebody who asks, holding a prop or standing in a place.
+- The **shape** is how the content is laid out: one point, steps, side by side, a question answered, a
+  ranking, a tier list.
+
+Any style can carry any shape. Ava can rank three proofing mistakes to the lens, over clips of dough, or
+standing at the oven. It is the same ranking, and three different afternoons of filming. Your AI shows
+the menu before a batch is started. The list is kept in one place, so the menu and the tools never
+disagree about what a thing is called.
+
+**Mixing styles in one script.** One script may switch: the point said to the lens, then the proof on
+the bench, then back to the lens for the ending. Each part of the script is tagged with its style, and
+a strip at the top names every switch ("talk, then prop or place at line 2, then talk at the call to
+action"). Switch when the viewer needs to see something the last style cannot show. Every switch is
+another setup, so one or two is plenty. The filming page gathers all the lines of one style, across
+the whole batch, under one heading, so each setup is built once.
+
+Two styles, pointing at words and playing two characters, are used only when you ask for them by
+name. They suit some people and embarrass others, so nobody is handed one unasked.
+
+A batch is started from a **mix**: how many scripts of each kind, for example three talking to the
+lens and two rankings. A mix can name a style, a shape, a job, or several together. Choose what you
+can really film this week. A brand that films much
+the same mix every time saves it once as its **usual mix**. It is one of the brand's settings,
+and from then on "the usual" is a complete answer. A mix is a plan, not a promise: if a pitch is
+turned down, the gap is noted and the batch carries on.
+
 *Bakery.* "Why supermarket sourdough is often not sourdough" is reach: anyone who buys bread might
 send it on. "Why your loaf comes out dense" is trust: it answers the question Ava hears at the
 counter. "What you leave a Saturday class with" is leads: it ends by pointing at the class.
@@ -51,7 +81,23 @@ counter. "What you leave a Saturday class with" is leads: it ends by pointing at
 *Clinic.* "The stretch most runners do before a run does little for them" is reach. "Why heel pain
 comes back after you rest it" is trust. "What happens in a first running assessment" is leads.
 
-## 2. The opening: three layers, one promise
+## 2. The opening: their words, three layers, one promise
+
+**Start from what they really said.** Before a word is written, look up what the person has already
+said about the subject: their recordings, their voice samples, their journal. You are looking for
+the lines nobody else would say. The name they give a thing. A joke. A blunt verdict. A scene from
+their own day. Ava calls a loaf that did not rise "a doorstop", and no recipe site says that, so
+"doorstop" is worth more than any clever line written for her. A word the viewer has never heard
+used this way is a reason to stop.
+
+- Keep the phrase as they said it. Do not tidy it into good English.
+- The way they TALK beats the way they write. A website or a handbook gives the written voice only.
+- If their name for a thing needs explaining, say the plain version first, then "I call it ...".
+- **Facts come second.** Once the phrase is chosen, find the facts that support it. A fact is the
+  receipt for what they said, not the reason to watch. And what they said is their view, never
+  proof: a number in it still needs a source.
+- If they have said nothing on the subject, say so and ask them to talk about it for a minute.
+  Never write a phrase and call it theirs.
 
 A viewer meets an opening three ways at once. They read a few words, they see a picture, and they
 hear a sentence. Those are three chances to say the same thing, or three chances to confuse.
@@ -66,9 +112,24 @@ hear a sentence. Those are three chances to say the same thing, or three chances
 viewer get for staying? That line goes in the script as `Promise:`. It is never shown to anyone.
 It is the yardstick the three layers are held against.
 
-**Then build the layers in this order: words on screen, picture, spoken line.** Most people write
-the sentence first because it feels like writing. Do it last. Many viewers never hear it, and
-everyone sees the first frame.
+**Then build the layers around their phrase: phrase, picture, words on screen.** Ask what the viewer
+could watch while hearing the phrase, ideally the person doing something with an object. Then cut the
+words on screen from the same idea. Give the picture as much work as the sentence. Many viewers
+never hear the sentence, and everyone sees the first frame.
+
+**Draft three openings, keep one.** Each has all three layers, and one of the three is the person's own
+line exactly as they said it. Read them aloud and choose the one that fits the material and sounds
+like them. The second is a spare, to offer if the first does not feel right. The picture is agreed in
+the pitch, in plain words ("Two cut loaves, one dense, one open"), so nobody says yes to an opening they
+cannot see. Its kind goes in the header as `Picture pattern:`, by its name in `hooks.md`, so a later
+audit can compare pictures.
+
+**The first line breaks a pattern.** It says something the viewer did not expect to hear about this
+subject, to one person, in plain words. Ways that do it: a belief turned over ("A dense loaf is rarely
+the flour"), advice most of the trade would not give, a flat verdict, news, a short clock ("You have
+ten minutes before it sinks"), a small game ("One of these two is raw. Guess"). Vary the way across a batch, and
+never open every video with "Did you know". If the line could open anybody's video, it breaks nothing. The
+check points out a first line that warms up ("In this video", "Today I want to").
 
 **The agreement test.** Each layer has to carry the subject of the promise, and the words a
 viewer reads have to share a subject with the words they hear.
@@ -104,6 +165,38 @@ Say:       A dense loaf is rarely the flour. It is the proof.
 2. *Something is left open.* The opening raises a question and the video answers it. If the
    opening already contains the whole answer, there is no reason to stay.
 
+**The hook test: one subject, one question.** Read the words on screen and the first spoken line
+together, then answer two things. What is the ONE subject? What is the ONE question a viewer is
+left asking? Anything short of a firm answer to both means the opening is rewritten. Two subjects
+split a viewer's attention before the video has begun, and two questions mean the video owes two
+answers.
+
+The writer puts both answers in the script's header, as `Hook subject:` and `Hook question:`.
+No tool can judge them. A person reads them and agrees, or sends the opening back.
+
+- Passes: "A dense loaf is rarely the flour. It is the proof." Subject: a dense loaf. Question:
+  if it is not the flour, what is it?
+- Passes: "This doorstop came out of a perfectly good oven. If you make pizza, it is your dough too."
+  Subject: a loaf like a doorstop. Question: what went wrong, if not the oven? Calling out a second
+  group is not a second subject. Do it only when it is true, and give them their reason later
+  in the script. If nobody else is affected, leave it out.
+- Fails: "Our oven runs hot, and most people shape their dough wrong." Two subjects, the oven
+  and the shaping, and a question about each. Keep one. The other is its own script.
+
+**The picture test: no riddles.** Say the first line to someone who cannot see the screen. Can they
+tell you what the video is about? "It happens twice, and only one of them counts." leaves
+a question, and it still fails: there is nothing to picture. Hold back the answer,
+never the subject.
+
+**The open loop: seen or heard early, paid off later.** Something in the first seconds is plainly
+unfinished, and the viewer stays to see it finished. *Seen:* two loaves sit under cloths and only
+one cloth comes off. *Heard:* "there is one thing I check before the oven, and it is not the clock."
+The hook question is what the viewer asks; the loop is the thing on the screen or in the sentence
+that keeps them asking. Pay it off fully, in a line you can point to. The writer states both in the
+header, as `Open loop:`, for example "two loaves under cloths, only one lifted; the second is
+lifted in the call to action". When the loop is something seen, the last shot shows it finished, and
+that is the line to name. A person judges it, as with the hook test.
+
 **Two things an opening never does.**
 
 - *It never states a fact the brand cannot back.* A number or a result in the opening must trace
@@ -115,6 +208,10 @@ Say:       A dense loaf is rarely the flour. It is the proof.
 
 Each pattern below is a complete opening, all three layers together, because the layers are
 designed as one thing. For first lines and first pictures as separate lists, see `hooks.md`.
+
+A pattern is a frame for the person's own phrase, never the starting point. Choose the phrase first,
+then the pattern that shows it best, and let their wording replace the pattern's wording. If one
+pattern keeps winning, vary it: a batch where every video opens the same way reads as one video.
 
 Fill the blanks only with what the brand's files can support. If a pattern needs a number and the
 brand has none, pick another pattern.
@@ -218,29 +315,65 @@ comes out.
 (`Show:`). There are no spoken lines without a picture. If you cannot think of a picture for a
 line, the line is probably abstract. Rewrite it until there is something to point a camera at.
 
-A shape that holds for most scripts (the timings for each platform are in `short-form-video.md`
-section 3):
+**The beats, in order.** Establish the belief before you explain anything (the timings for each
+platform are in `short-form-video.md` section 3). The example is one invented script, beat by beat.
 
-1. **The opening** makes the promise.
-2. **Why it matters**, to this viewer, in one line.
-3. **The delivery**: two to four lines, one step or one reason each, each with its own picture.
-   The first useful thing arrives early. Do not save everything for the end.
-4. **Something to do today.** The last line before the ending hands the viewer one action.
-5. **The ending**: the one ask that fits the job.
+| Beat | What it does | Ava says |
+|---|---|---|
+| 1. The opening | A question or a picture that plants the idea, in their own words | "What if the doorstop you baked on Sunday was only cold?" (a loaf lands on the bench with a thud) |
+| 2. The belief and the promise | One thing everybody agrees with, then the turn, then what it means for the viewer | "Cold dough keeps longer, everybody knows that. But cold dough is also asleep, and if you bake it asleep you get this." |
+| 3. Who is speaking | One line, so the viewer knows why to listen. If the brand has a fixed line, word for word | "I'm Ava, and I bake bread for a living." |
+| 4. What is really going on | The explanation, in their words first, then ONE everyday comparison, set up before it is used | "So what is really going on in that bowl? Yeast is like a teenager on a Saturday. Leave it somewhere cold and it is not getting up." |
+| 5. The proof | The fact that supports it, with its source, and the honest limit if there is one | "Ours gets at least 18 hours. That's not a rule, that's just what our kitchen needs." |
+| 6. Something to do | One to three plain things, ones they really tell people | "So take the bowl out, leave it on the counter, and wait until it wobbles." |
+| 7. The ending | Back to the opening picture, and the one ask that fits the job | "Is there a doorstop in your fridge right now?" (the same loaf now holds the door open) |
 
-**Write for the mouth, not the page.**
+A beat is a job, not a line number. Every beat in full runs to about a minute, so
+set the length to match. A 30-second script does two of them in one line, and a script
+with nothing to prove skips the proof. When the subject needs it, a script may run to three minutes.
+Never cut a needed step or an honest limit just to land under 90 seconds. Past 90, give the reason in
+the header, where the person will read it: `Length: 150 seconds, because all three checks have to be seen`. Something useful still arrives early. The shape from the menu
+decides what the viewer watches: a ranking or a set of steps keeps its own order inside beats 4
+to 6, with the same opening and the same way home. One comparison only. A second one makes the
+viewer start again.
 
-- Short sentences. The brand's own sentence limit applies to every spoken line, and a line over
-  it does not pass: a sentence that cannot be said in one breath cannot be recorded.
+**Three columns.** Read a script across as well as down: what is said (`Say:`), what the person does
+while saying it (`Show:`), and what the editor puts on screen (`On screen:` for words to read,
+`Editor:` for a drawing, a clip cut in or an arrow). The person films the second column and the editor
+builds the third. Only the first is ever on the teleprompter.
+
+*Bakery.* Say: "This is the tub it sleeps in." Show: Ava lifts the lid and tilts the tub to the lens.
+Editor: an arrow from the date on the lid to the dough. On screen: "Yesterday's dough".
+
+**Write for the ear, not the page.**
+
+- **Each sentence leads into the next.** A script is one person talking, not a row of statements.
+  Use the small words people really use to join things: so, but, and, now, because, well. Ask a
+  question and answer it.
+  - Clipped: "Dough is alive. Cold slows it. Your kitchen is cold. Wait longer."
+  - Talking: "Dough is alive, so when your kitchen is cold it slows right down. Nothing is wrong
+    with it. It just needs longer than the recipe told you."
+  - A short sentence still lands, once, after a longer one. If the person naturally talks in short
+    sentences, their way wins.
+- A line in the script is one thought. It can hold one to three sentences.
+- The brand's own sentence limit applies to every spoken sentence, and one over it does not pass:
+  a sentence that cannot be said in one breath cannot be recorded.
+- **The long-line flag.** A spoken sentence over about 20 words is pointed out even when it is
+  inside the brand's limit. It is a note and never stops a script: read the line aloud, and
+  split it if you run short of air.
 - Use the words the person actually uses. The brand's voice samples are the reference. A script
   should sound like those samples read aloud.
 - No greeting, no "in this video", no recap of what you are about to say. Start on the subject.
-- Read it out loud before it is finished. Anything you stumble on gets rewritten, not rehearsed.
+- Read the whole script out loud, start to finish, before anyone sees it. Anything you stumble on
+  gets rewritten, not rehearsed. Listen for two more things no tool can hear: statements landing one
+  after another with nothing joining them, and a line that could be in anybody's advert.
+- Passing every check is not the same as being good. Checks catch faults. They do not find the line
+  that makes someone stop.
 
 **Write pictures an editor could shoot.** A good `Show:` names a thing, an action and a framing:
 "Close on a floured finger pressing into shaped dough." A weak one names a mood: "Ava looking
 thoughtful." Change the picture with every line. Hands doing something hold the eye better than a
-face talking.
+face talking. If a line will not turn into a picture, `words-to-pictures.md` has ways to show an idea.
 
 **The sourcing law.**
 
@@ -252,6 +385,12 @@ face talking.
   labelled **unverified**, and the person is told. Nothing is ever quietly passed.
 - Names on the brand's never-mention list stay out of the pictures as well as the words. A name
   that is filmed is a name that is published.
+
+**Show one or two before writing the rest.** The first one or two scripts of a batch are written all
+the way through, read aloud, and shown to the person in full. Nothing else is written until they
+have answered. Ten minutes spent on one script saves a whole batch written in the wrong voice. What
+they change is the model for the rest: keep their wording exactly, and fix only grammar or a word
+used before it has been explained, telling them each time.
 
 ## 5. The ending: the ask that fits the job
 
@@ -266,6 +405,30 @@ One ask per video. Two asks get neither.
 The Factory chooses the ending when a pitch is approved, from the brand's own call-to-action
 library, and rotates it across the batch so the same offer is not repeated in every video. A
 leads script for a brand with no offer ready gets a soft ending and a note saying what to set up.
+
+**Mix the endings over a batch.** There are three kinds: a closing line that lands the point with no
+ask, a real question, and something to take away (save this, send this, the offer). Within what each job
+allows, use all three, so a week of videos does not end on the same note. The index says so when four
+or more scripts all end one way.
+
+**A comment word** is one plain word anyone can spell, in quotation marks wherever it is written, and
+only when its reply is really set up.
+
+**The last-line rule: it stands alone, and it loops back.** Whatever is said last (the ask, or
+the final line when there is no ask) has two jobs. Heard by someone who saw nothing else, it
+still makes sense: it names its subject instead of leaning on "it" or "this one". And it leads
+back into the opening, so that when the video plays again the first line lands as the answer to
+the last. A line that calls back to a picture the video built counts, because it lands for
+anyone who watched. The strongest ending returns to the opening picture and changes it: the
+loaf that landed with a thud at the start is holding the door open at the end.
+
+The writer says why in the script's header, as `Last line:`. Again a person is the judge.
+
+- Passes: the opening is "A dense loaf is rarely the flour. It is the proof." The last line is
+  "What does your dough do when you press it?" It names the dough, and pressing the dough is the
+  proof check the opening promised.
+- Fails: "So which one is yours?" Alone, nobody knows what "one" means, and nothing points back
+  to the opening. Rewrite: "Dense loaf, or dough that needed another hour?"
 
 **Make the ask follow from the subject.** A video about dense loaves can end on the class that
 teaches proofing. It cannot end on the bread subscription without a jolt.
@@ -334,7 +497,7 @@ The aim of a first session is to finish, not to be good. Skill comes from finish
 **After.**
 
 - Publish all of them before judging any of them. One video tells you nothing.
-- Tell Claude which scripts were filmed, so the batch record stays true.
+- Press "I filmed this" on the board, or tell your AI which scripts were filmed, so the batch record stays true.
 - The first ones will feel awkward to you and ordinary to everyone else. That gap closes on its own.
 
 ## 8. Getting better: one change at a time
@@ -369,9 +532,9 @@ did it, and the next batch teaches nothing.
 - If two things always changed together in your batch, the numbers cannot separate them. Test
   the one that acts earlier in the video and hold the other still.
 
-**When one script clearly wins, make it again.** Same opening pattern, same format, same length,
-same kind of ending. Change only the subject. If the next ones also do well, you have found a
-shape worth repeating. If they do not, the first was its subject, or luck.
+**When one script clearly wins, make it again.** Same opening pattern, same kind of first picture,
+same format, same length, same kind of ending. Change only the subject. If the next ones also do
+well, you have found a shape worth repeating. If they do not, the first was its subject, or luck.
 
 **What not to conclude.**
 
@@ -388,12 +551,29 @@ The checker reads every script against the brand's own rules before it can be fi
 | The three layers of the opening agree with the promise and with each other | Section 2 |
 | The opening states no fact the brand cannot back | Section 2 |
 | One idea, in one sentence | Section 4 |
+| Every part says how it is filmed, and the strip at the top names every switch (scripts whose style was chosen from the menu) | Section 1 |
+| What the editor puts on screen follows the brand's rules, and any figure in it has a source | Section 4 |
 | Every spoken line has a picture beside it | Section 4 |
 | Every spoken sentence is within the brand's limit, with none of its banned words or long dashes | The brand's style |
 | No never-mention name is spoken, shown on screen or filmed | The brand's rules |
 | Regulated brands: terms that must never publish, and terms that need a disclaimer and a named sign-off | The brand's compliance settings |
 | Every fact has a source, and every number traces to the brand's evidence or is labelled unverified | Section 4 |
 | The ending fits the job, points only at a real offer, and uses only a keyword that is set up | Section 5 |
+| The header states the opening's one subject and one question (the hook test) | Section 2 |
+| The header states what is left open early and which line pays it off (the open loop) | Section 2 |
+| No words from a private journal entry are said or shown | The brand's rules |
+| The header states why the last spoken line stands alone and loops back (the last-line rule) | Section 5 |
+
+The hook test, the open loop and the last-line rule apply to every batch started from the menu. A batch from before the menu is
+left as it was. A missing answer stops a script. What the answer says is for a person to agree
+with, so the checker only ever adds a note about it. A long spoken line (section 4) is also only
+ever a note.
+
+Two things are never checked by a tool, because no tool can hear them: whether the script sounds like
+the person, and whether its sentences flow. That is what reading it aloud is for.
 
 A script that passes gets its teleprompter file made in the same step. If the script changes
 afterwards, it is a draft again and its teleprompter is marked out of date until it passes again.
+
+Then a person reads it and says yes to the exact words, on the board or in the chat. Only then is it ready
+to film. Any change after that yes, however small, ends it and asks for a new one.

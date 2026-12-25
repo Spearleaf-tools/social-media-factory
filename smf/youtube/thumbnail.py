@@ -18,6 +18,22 @@ LAYOUTS
     versus        two halves, a word or two on each, an optional photo behind each
     number        one very large number and up to four words. The number must trace to the
                   brand's facts, like any number a viewer can read
+    scene         a made scene edge to edge, words over the side it leaves empty. The scene is
+                  made first with `make_scene`, and never holds a person
+    presenter     the person who presents, cut out of their own real photo and placed large, with
+                  one prop, over a plain colour or a made `background` scene
+    presenter-scene   a made picture that shows the presenter, edge to edge. Only with their
+                  recorded yes. Both rules, and the cut-out, are in presenter.py
+
+THE PRESENTER LAYOUTS take these as well:
+
+    {"name": "a", "layout": "presenter", "text": "Looked ready.\\nWas not.", "accent": "not",
+     "photo": "<the cut-out>", "side": "right", "zoom": 1.2, "prop": "<a picture of one object>",
+     "protect": {"face": [860, 60, 260, 330], "prop": [650, 420, 250, 260]}}
+
+`protect` holds what the words may never touch, as [left, top, width, height] on the 1280x720
+picture. Whoever LOOKED at the picture writes it, from the grid copy that is saved for this
+(`thumb-<name>-grid.png`). Until the face and the prop are both marked, the thumbnail fails.
 
 `ground` picks the background from the brand's own colours: bold (its headline colour, words
 reversed), main, soft, accent or black. `face` is `poster` (condensed capitals, the default) or
@@ -25,8 +41,8 @@ reversed), main, soft, accent or black. `face` is `poster` (condensed capitals, 
 left or right.
 
 PHOTOS COME FROM THE BRAND'S OWN FOLDER
-A photo is only ever a file in the brand kit's photos folder. It is used as it is: no cut-out
-is needed, and none is made. That folder may hold the brand's own photos, stock photos filed
+A photo is only ever a file in the brand kit's photos folder. It is used as it is; only the
+`presenter` layout needs a cut-out. That folder may hold the brand's own photos, stock photos filed
 there, and images generated for the brand at the person's request (smf/studio/render/library.py
 records which is which). Nothing is generated or fetched here. A brand with no photos uses
 `words`, `versus` or `number`, which need none.
@@ -39,7 +55,19 @@ pixels). A thumbnail that fails is still saved, so a person can see why, and is 
 not legible with what to change. Then LOOK at the small one. The measurement catches faint and
 tiny; only eyes catch confusing.
 
-The bottom right corner is kept clear, because the platform draws the running time there.
+THE WORD CHECKS
+Each thumbnail is drawn a second time without its words. The difference between the two pictures
+is exactly where the words are, so this too is measured on the finished picture: how much of the
+frame the words take up (about a third is right), and whether any of them sit on a face. Faces are
+looked for by the video tools' face finder, in the copy without words, because words across a face
+can hide it from the finder. Without the video tools the answer is "could not check", never "fine".
+
+The bottom right corner is kept clear, because the platform draws the running time there, and that
+is measured too.
+
+A AND B
+When two or more thumbnails pass every check they are put on one sheet, each large and at feed size
+(`thumbnails-side-by-side.png`), to choose from. One that fails is left off, and cannot be chosen.
 """
 from __future__ import annotations
 
@@ -52,11 +80,13 @@ from pathlib import Path
 
 from smf.studio import grounding
 from smf.studio.render import layout as L
+from smf.studio.render import library
 from smf.studio.render.engine import RenderError, Renderer
 from smf.brands import contrast, replace_patiently
 from smf.studio.render.kit import ensure_contrast, resolve
 from smf.youtube import YouTubeError, as_brand, slugify
 from smf.youtube import canvas as C
+from smf.youtube import presenter as P
 from smf.youtube import titles as T
 
 SIZE = C.THUMBNAIL
@@ -66,13 +96,17 @@ MIN_CONTRAST = 4.5
 MIN_TEXT_HEIGHT = 12            # pixels, in the 320-wide copy
 FLOOR_PX = 72                   # the words are never drawn smaller than this at full size
 REPORT_NAME = "thumbnails-report.json"
+SHEET_NAME = "thumbnails-side-by-side.png"
 
-LAYOUTS = ("words", "photo-right", "photo-left", "photo-full", "versus", "number")
+PRESENTER = ("presenter", "presenter-scene")
+LAYOUTS = ("words", "photo-right", "photo-left", "photo-full", "versus", "number", "scene") + PRESENTER
 GROUNDS = ("bold", "main", "soft", "accent", "black")
 FACES = ("poster", "display")
 FOCUS = {"top": "center 12%", "centre": "center center", "center": "center center", "bottom": "center 88%",
          "left": "18% center", "right": "82% center"}
 KEYS = {"name", "layout", "text", "accent", "photo", "ground", "face", "focus", "left", "right", "number", "source"}
+PRESENTER_KEYS = {"protect"}
+CUTOUT_KEYS = {"background", "prop", "side", "zoom"}
 SIDE_KEYS = {"text", "photo", "focus"}
 
 # Where the words sit, per layout: (x, y, width, height) at 1280x720. The small-size check
@@ -84,11 +118,44 @@ TEXT_BOXES = {
     "photo-full": [(64, 56, 600, 608)],
     "versus": [(40, 190, 510, 410), (730, 190, 510, 410)],
     "number": [(72, 40, 1136, 370), (72, 430, 1000, 230)],
+    "scene": [(48, 48, 656, 624)],
+    "presenter": [(40, 36, 610, 648)],
+    "presenter-left": [(640, 28, 604, 604)],               # the person on the left: words stop above the running time
+    "presenter-scene": [(40, 36, 640, 648)],
 }
 # In `photo-full` the photo fills everything to the right of the words and fades into the
 # background beneath them, so a subject in the middle of the photo stays in view.
-PHOTO_BOXES = {"photo-right": (768, 0, 512, 720), "photo-left": (0, 0, 512, 720), "photo-full": (400, 0, 880, 720)}
+PHOTO_BOXES = {"photo-right": (768, 0, 512, 720), "photo-left": (0, 0, 512, 720), "photo-full": (400, 0, 880, 720),
+               "scene": (0, 0, 1280, 720), "presenter-scene": (0, 0, 1280, 720)}
+PERSON = {"right": 990, "left": 290}                        # the middle of the cut-out person, across the frame
+PROP_BOXES = {"right": (650, 400, 270, 300), "left": (360, 400, 270, 300)}
+CLOCK = (1100, 640, 180, 80)                                # where the platform draws the running time
 TARGET_CONTRAST = MIN_CONTRAST + 0.4       # aimed a little high: soft edges cost some contrast when shrunk
+
+# The share of the frame the words take up, as a tight rectangle round each block of words. About a
+# third is the aim. Under a quarter they are lost at the size of a stamp; over 45 in a hundred they
+# crowd out the picture they are there to finish (so the most only counts where there is a picture).
+MIN_WORDS_SHARE = 0.25
+MAX_WORDS_SHARE = 0.45
+PRESENTER_WORDS_SHARE = 1 / 3.0  # with a person and a prop beside them, smaller words are lost
+MIN_FACE_HEIGHT = 170           # of 720: a face smaller than this says nothing at the size of a stamp
+WORD_PIXEL = 24                 # how far a pixel must change, of 255, to count as part of a word
+
+# Sent after the person's own description, every time. The left 55 in a hundred is the `scene` text box.
+SCENE_RULES = (
+    "This is the background of a video thumbnail. Put the one main object large on the right side. Leave the left "
+    "55 percent of the frame empty: only plain, soft, out-of-focus background there, because words are added later. "
+    "Keep everything that matters away from the top and bottom edges, which are trimmed. "
+    "There is nobody in this picture: no people, no faces, no hands, no figures, and no photo, painting, statue or "
+    "screen that shows a person. Never show a real person, living or dead, even if one is named above. "
+    "No words, letters, numbers, logos or brand marks.")
+# The same picture when the presenter's own cut-out will stand on the right of it.
+BACKDROP_RULES = SCENE_RULES.replace(
+    "Put the one main object large on the right side.",
+    "Put the one main object large, low, and just right of the middle. Keep the right third plain and out of focus: "
+    "something else is placed there later.")
+_PEOPLE = re.compile(r"(?<![\w-])(me|myself|us|person|people|m[ae]n|wom[ae]n|boys?|girls?|child|children|kids?|bab(?:y|ies)|"
+                     r"owners?|founders?|customers?|clients?|patients?|staff|team|crowd|family|portraits?|selfie|hands?)(?![\w-])", re.I)
 
 CSS = """
 .scrim{position:absolute;inset:0;}
@@ -106,7 +173,12 @@ CSS = """
 .disp{font-family:"smf-display",sans-serif;font-weight:800;letter-spacing:-0.035em;line-height:1.0;color:var(--head);
   text-wrap:balance;}
 .disp .mark{color:var(--accent);}
+.line{white-space:nowrap;line-height:1;}
+.person{position:absolute;top:28px;max-width:none;transform:translateX(-50%);filter:drop-shadow(3px 0 0 var(--head))
+  drop-shadow(-3px 0 0 var(--head)) drop-shadow(0 -3px 0 var(--head));}
+.prop{position:absolute;object-fit:contain;object-position:center bottom;filter:drop-shadow(0 6px 14px rgba(0,0,0,.45));}
 """
+NO_WORDS = ".box *{color:transparent !important;}"      # the same page with only its words taken away
 
 
 def _words(*parts):
@@ -120,13 +192,90 @@ def _side_of(spec, side):
     return part if isinstance(part, dict) else {}
 
 
+def text_boxes(spec):
+    layout = spec["layout"]
+    return TEXT_BOXES["presenter-left" if layout == "presenter" and spec.get("side") == "left" else layout]
+
+
 def all_text(spec):
     bits = [spec.get("text"), spec.get("number")]
     bits += [_side_of(spec, side).get("text") for side in ("left", "right")]
     return " ".join(str(b) for b in bits if b)
 
 
+# ----------------------------------------------------------------------------- a made scene
+def scene_request(brand, description, beside_person=False):
+    """The exact words that would be sent for a made scene. Refuses a description that asks for a
+    person, before anything is spent: a real person only ever comes from the brand's own photo."""
+    brand = as_brand(brand)
+    text = " ".join(str(description or "").split()).rstrip(".")
+    if not text:
+        raise YouTubeError("Say what the scene should show: one object or place, and the light.")
+    names = [i.get("display_name") for i in brand.data["identities"] if i.get("kind") == "person"]
+    names += (brand.data.get("video") or {}).get("host_names") or []
+    found = _PEOPLE.search(text)
+    named = [n for n in names if n and (re.search(r"\b%s\b" % re.escape(n), text, re.I) or any(
+        len(part) > 2 and re.search(r"\b%s\b" % re.escape(part), text) for part in n.split()))]
+    if found or named:
+        raise YouTubeError("A made scene never shows a person, and this description mentions '%s'. Nothing was made or "
+                           "spent. Describe the object or the place only (the request already says nobody is in it). To "
+                           "show the presenter, use their own photo (the presenter, photo-right, photo-left or "
+                           "photo-full layout)."
+                           % (named[0] if named else found.group(0)))
+    return "%s. %s" % (text, BACKDROP_RULES if beside_person else SCENE_RULES)
+
+
+def make_scene(brand, description, confirm=False, beside_person=False):
+    """Make one background scene through the Factory's one image road (smf/studio/render/imagegen.py):
+    the price and the exact request first, nothing spent without confirm=True, a record saved
+    beside the picture. Returns its path, for "photo" in a `scene` thumbnail, or with
+    `beside_person` for "background" in a `presenter` one."""
+    from smf.studio.render import imagegen
+    brand = as_brand(brand)
+    return imagegen.generate(brand, scene_request(brand, description, beside_person), shape="wide", shows_person=False, confirm=confirm)
+
+
+def _picture_records(brand, spec):
+    """Where each picture on this thumbnail came from, from the record beside it."""
+    rels = [spec.get(key) for key in ("photo", "background", "prop")] + [_side_of(spec, side).get("photo") for side in ("left", "right")]
+    return [library.read_record(C.brand_picture(brand, rel)) for rel in rels if rel]
+
+
 # ----------------------------------------------------------------------------- checking a spec
+def _presenter_problems(brand, spec):
+    """What is wrong with the settings only the two presenter layouts have."""
+    out = []
+    if spec["layout"] == "presenter":
+        if spec.get("side") not in (None, "left", "right"):
+            out.append("The person stands on the left or on the right.")
+        zoom = spec.get("zoom", 1)
+        if isinstance(zoom, bool) or not isinstance(zoom, (int, float)) or not 1 <= zoom <= 4:
+            out.append("'zoom' is a number from 1 to 4 (1 shows the whole cut-out, more brings the face closer).")
+        for key, says in (("background", "background"), ("prop", "prop")):
+            if not spec.get(key):
+                continue
+            try:
+                record = library.read_record(C.brand_picture(brand, spec[key], says))
+            except YouTubeError as e:
+                out.append(str(e))
+                continue
+            if key == "background" and (record["source"] != "generated" or record["shows_person"] is not False):
+                out.append("The background is a scene made for a thumbnail, with nobody in it. A real place behind a cut-out "
+                           "person would say they were there. Leave it out for a plain colour.")
+            elif key == "prop" and (record["shows_person"] is True or record.get("presenter")):
+                out.append("The prop is one object, never a person.")
+    protect = spec.get("protect")
+    if protect is not None:
+        if not isinstance(protect, dict):
+            return out + ["'protect' is a group of boxes, each with a name: face, prop."]
+        for name, box in protect.items():
+            numbers = isinstance(box, (list, tuple)) and len(box) == 4 and all(
+                isinstance(v, (int, float)) and not isinstance(v, bool) for v in box)
+            if not numbers or min(box) < 0 or min(box[2:]) < 20 or box[0] + box[2] > SIZE[0] or box[1] + box[3] > SIZE[1]:
+                out.append("The box round the %s must be [left, top, width, height], inside a picture of 1280 by 720." % name)
+    return out
+
+
 def validate_spec(brand, spec, proof_ids=()):
     """Problems with one thumbnail spec, as plain sentences. An empty list means it can be drawn."""
     brand = as_brand(brand)
@@ -136,8 +285,11 @@ def validate_spec(brand, spec, proof_ids=()):
     layout = spec.get("layout")
     if layout not in LAYOUTS:
         return ["'%s' is not a thumbnail layout. Choose from: %s." % (layout, ", ".join(LAYOUTS))]
-    for key in sorted(set(spec) - KEYS):
-        problems.append("'%s' is not a thumbnail setting. The settings are: %s." % (key, ", ".join(sorted(KEYS))))
+    known = KEYS | (PRESENTER_KEYS if layout in PRESENTER else set()) | (CUTOUT_KEYS if layout == "presenter" else set())
+    for key in sorted(set(spec) - known):
+        problems.append("'%s' is not a thumbnail setting. The settings are: %s." % (key, ", ".join(sorted(known))))
+    if layout in PRESENTER:
+        problems += _presenter_problems(brand, spec)
     if spec.get("ground") not in (None,) + GROUNDS:
         problems.append("The background is one of: %s." % ", ".join(GROUNDS))
     if spec.get("face") not in (None,) + FACES:
@@ -161,8 +313,8 @@ def validate_spec(brand, spec, proof_ids=()):
         elif len(str(spec["number"]).strip()) > 7:
             problems.append("The number is %d characters. At most 7 read at a glance (for example 18h, 72%%, 4,420)."
                             % len(str(spec["number"]).strip()))
-    elif not str(spec.get("text") or "").strip() and layout == "words":
-        problems.append("A 'words' thumbnail needs its words.")
+    elif not str(spec.get("text") or "").strip() and layout in ("words", "scene") + PRESENTER:
+        problems.append("A '%s' thumbnail needs its words." % layout)
 
     # A side written as plain words instead of a group of settings has already been reported
     # above; it must not crash the check on the way past.
@@ -173,8 +325,14 @@ def validate_spec(brand, spec, proof_ids=()):
     if str(spec.get("text") or "").count("\n") > 2:
         problems.append("The words are on %d lines. Three lines at most." % (str(spec["text"]).count("\n") + 1))
 
-    needs_photo = layout in PHOTO_BOXES
-    if needs_photo and not spec.get("photo"):
+    needs_photo = layout in PHOTO_BOXES or layout == "presenter"
+    if layout == "scene" and not spec.get("photo"):
+        problems.append("The 'scene' layout needs a made scene. Make one first (its price is shown before anything is "
+                        "spent), then name it as the photo.")
+    elif layout in PRESENTER and not spec.get("photo"):
+        problems.append("The '%s' layout needs a picture of the presenter: %s." % (
+            layout, "their own photo, cut out" if layout == "presenter" else "one made for it, after they have said yes"))
+    elif needs_photo and not spec.get("photo"):
         problems.append("The '%s' layout needs one of %s's own photos (from its brand kit's photos folder). With no "
                         "photo, use 'words', 'versus' or 'number'." % (layout, brand.name))
     photos = [("photo", spec.get("photo"))] + [("%s photo" % s, _side_of(spec, s).get("photo")) for s in ("left", "right")
@@ -185,6 +343,17 @@ def validate_spec(brand, spec, proof_ids=()):
                 C.brand_picture(brand, rel, what)
             except YouTubeError as e:
                 problems.append(str(e))
+            else:
+                try:
+                    why = P.photo_problem(brand, layout, rel)
+                except YouTubeError as e:
+                    why = str(e)
+                if why:
+                    problems.append(why)
+                elif layout == "scene" and any(r["source"] != "generated" or r["shows_person"] is not False
+                                             for r in _picture_records(brand, {"photo": rel})):
+                    problems.append("The 'scene' layout only takes a scene made for it, with nobody in it. For a photo, "
+                                    "or a picture of a person, use photo-right, photo-left or photo-full.")
     if spec.get("photo") and not needs_photo and layout != "versus":
         problems.append("The '%s' layout has no place for a photo. Use photo-right, photo-left or photo-full." % layout)
 
@@ -226,10 +395,46 @@ def _headline(spec, field, text, accent, warnings, designed, lead, group=""):
     return L.fit(field, L.rich(text, accent, warnings, "the words"), designed, FLOOR_PX, cls, group=group, lead=lead)
 
 
+def _stacked(kit, spec, rect, warnings):
+    """The words as a tight stack of lines that each fill the width on their own, so a short line grows.
+    That is what makes a few words cover a third of the frame."""
+    from PIL import ImageFont
+    lines = [line.strip() for line in str(spec["text"]).split("\n") if line.strip()]
+    if spec.get("accent") and not any(str(spec["accent"]).lower() in line.lower() for line in lines):
+        warnings.append("The words to highlight, '%s', are not on one line of the words, so nothing was coloured." % spec["accent"])
+    poster = (spec.get("face") or "poster") == "poster"
+    try:                                                    # everything per pixel of type size
+        font = ImageFont.truetype(str(next(f.path for f in kit.faces if f.role == ("poster" if poster else "display"))), 100)
+        wide = [font.getlength(line.upper() if poster else line) / 100 for line in lines]
+        rise, drop = (v / 100 for v in font.getmetrics())
+        tall = -font.getbbox("H", anchor="ls")[1] / 100
+    except (OSError, StopIteration):                        # a font that cannot be measured here: a fair guess; L.fit has the last word
+        wide, rise, drop, tall = [0.55 * len(line) for line in lines], 1.0, 0.3, 0.75
+    x, y, w, h = rect
+    sizes = [0.97 * w / each for each in wide]
+    sizes = [min(size, 1.8 * min(sizes)) for size in sizes]                      # a tiny word never shouts down the rest
+    step = tall + (0.1 if poster else 0.3)                  # small letters hang below the line, capitals do not
+    most = max(sizes)
+    while step * sum(sizes) > h and most > min(sizes):      # too tall: the biggest lines give way first, so the stack stays wide
+        most *= 0.98
+        sizes = [min(size, max(most, min(sizes))) for size in sizes]
+    sizes = [max(FLOOR_PX, int(size * min(1.0, h / (step * sum(sizes))))) for size in sizes]
+    top, out = y + max(0, h - step * sum(sizes)) / 2, ""
+    for i, (line, size) in enumerate(zip(lines, sizes), 1):
+        name = "line %d of the words" % i
+        room = (rise + drop) * 1.1 * size                   # the box holds the font's own full height; the letters are smaller
+        letters_top = room / 2 + ((rise - drop) / 2 - tall) * size
+        out += C.box(name, (x, round(top - letters_top), w, round(room)), L.fit(
+            name, L.rich(line, spec.get("accent")), size, FLOOR_PX, ("poster" if poster else "disp") + " line"))
+        top += step * size
+    return out
+
+
 def build(brand, kit, spec):
     """One thumbnail spec -> a Slide the renderer can draw."""
     layout = spec["layout"]
-    ground = spec.get("ground") or ("black" if layout == "photo-full" else kit.strong())
+    ground = spec.get("ground") or ("black" if layout in ("photo-full", "scene", "presenter-scene") or spec.get("background")
+                                    else kit.strong())
     pal = dict(kit.palette(ground))
     # Card-sized type may use a highlight at 3 to 1. At the size of a stamp that is too faint, so
     # the highlight and the number are moved toward the headline colour until they read.
@@ -239,7 +444,7 @@ def build(brand, kit, spec):
     if spec.get("accent") and contrast(pal["accent"], pal["head"]) < 1.25:
         warnings.append("On this background no second colour stays readable, so the highlighted word is drawn in the "
                         "same colour as the rest. Use the bold or main background if the highlight matters.")
-    boxes = TEXT_BOXES[layout]
+    boxes, side = text_boxes(spec), spec.get("side") or "right"
     inner = ""
 
     if layout in PHOTO_BOXES:
@@ -250,7 +455,21 @@ def build(brand, kit, spec):
         if layout == "photo-full":
             inner += ('<div class="scrim" style="background:linear-gradient(90deg,%s 0px,%s 400px,%s 580px,'
                       'transparent 820px);"></div>' % (pal["bg"], pal["bg"], _rgba(pal["bg"], .74)))
-    if layout not in ("versus", "photo-left"):            # the brand's edge: only where the left is not a photo
+        elif layout in ("scene", "presenter-scene"):       # an even shade under the words, gone before the object
+            inner += ('<div class="scrim" style="background:linear-gradient(90deg,%s 0px,%s 560px,transparent 860px);">'
+                      '</div>' % (_rgba(pal["bg"], .72), _rgba(pal["bg"], .72)))
+    if layout == "presenter":
+        if spec.get("background"):
+            inner += '<div class="photo" style="inset:0;">%s</div><div class="scrim" style="background:linear-gradient(%s,%s 0px,' \
+                     '%s 560px,transparent 860px);"></div>' % (
+                         _img(C.brand_picture(brand, spec["background"], "background"), None),
+                         "90deg" if side == "right" else "270deg", _rgba(pal["bg"], .72), _rgba(pal["bg"], .72))
+        inner += '<img class="person" src="%s" alt="" style="left:%dpx;height:%dpx;">' % (
+            L.esc(C.brand_picture(brand, spec["photo"], "photo").as_uri()), PERSON[side], round(692 * spec.get("zoom", 1)))
+        if spec.get("prop"):
+            inner += '<img class="prop" src="%s" alt="" style="left:%dpx;top:%dpx;width:%dpx;height:%dpx;">' % (
+                (L.esc(C.brand_picture(brand, spec["prop"], "prop").as_uri()),) + PROP_BOXES[side])
+    if layout not in ("versus", "photo-left") + PRESENTER:            # the brand's edge: only where the left is not a photo
         inner += '<div class="edge"></div>'
 
     if layout == "versus":
@@ -272,6 +491,8 @@ def build(brand, kit, spec):
         if spec.get("text"):
             inner += C.box("words", boxes[1], _headline(spec, "the words", spec["text"], spec.get("accent"), warnings, 110, 1.4),
                            "box top")
+    elif layout in PRESENTER:
+        inner += _stacked(kit, spec, boxes[0], warnings)
     elif spec.get("text"):
         inner += C.box("words", boxes[0], _headline(spec, "the words", spec["text"], spec.get("accent"), warnings,
                                                     150 if layout == "words" else 130, 2.4 if layout == "words" else 1.9))
@@ -382,6 +603,147 @@ def measure_small(png_path, boxes, small_path=None):
             "why": "; ".join(reasons) or "The words read at feed size."}
 
 
+# ----------------------------------------------------------------------------- the word checks
+def find_faces(png_path):
+    """Every face in a picture as (x, y, width, height) in its own pixels, or None when nobody can
+    look: the face finder comes with the video tools, which a thumbnail does not need."""
+    os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")
+    try:
+        import cv2
+        import numpy as np
+        from PIL import Image
+        from smf.video.variants import FACE_MODEL
+
+        with Image.open(png_path) as im:
+            scale = im.size[0] / 640.0
+            small = im.convert("RGB").resize((640, int(round(im.size[1] / scale))))
+        finder = cv2.FaceDetectorYN.create(FACE_MODEL, "", small.size, 0.6, 0.3, 5000)
+        _n, faces = finder.detect(np.ascontiguousarray(np.asarray(small)[:, :, ::-1]))
+    except Exception:                                       # not installed, too old, or a damaged model file
+        return None
+    return [tuple(int(round(float(v) * scale)) for v in face[:4]) for face in (faces if faces is not None else [])]
+
+
+def check_words(png_path, bare_path, spec, records=()):
+    """Measure the words on a finished thumbnail against the same picture drawn without them.
+
+    Returns {"words_share", "word_problems", "word_notes", "please_look"}. A problem has to be
+    fixed. `please_look` is what could not be settled here, for a person's own eyes."""
+    from PIL import Image, ImageChops
+
+    out = {"words_share": 0.0, "word_problems": [], "word_notes": [], "please_look": ""}
+    problems, scene, with_person = out["word_problems"], spec["layout"] == "scene", spec["layout"] in PRESENTER
+    least = PRESENTER_WORDS_SHARE if with_person else MIN_WORDS_SHARE
+    has_words = bool(all_text(spec).strip())
+    with Image.open(png_path) as drawn, Image.open(bare_path) as bare:
+        words = ImageChops.difference(drawn.convert("RGB"), bare.convert("RGB")).convert("L").point(
+            lambda v: 255 if v > WORD_PIXEL else 0)
+    blocks = [words.crop((x, y, x + w, y + h)).getbbox() for x, y, w, h in text_boxes(spec)]
+    share = sum((b[2] - b[0]) * (b[3] - b[1]) for b in blocks if b) / float(words.size[0] * words.size[1])
+    out["words_share"] = round(share, 2)
+    if has_words and not share:
+        problems.append("the words cannot be seen on the finished picture. Choose a different background")
+    elif has_words and share < least:
+        # Only a made scene and the presenter are built round the words. Elsewhere few words can be a choice.
+        (problems if scene or with_person else out["word_notes"]).append(
+            "the words cover %d%% of the picture, and about a third is right (at least %d%%). Use two or three short "
+            "lines of similar length%s" % (round(share * 100), round(least * 100),
+                                          ", four to seven letters each" if with_person else ""))
+    elif records and share > MAX_WORDS_SHARE:
+        problems.append("the words cover %d%% of the picture, which crowds it out (%d%% at most). Use fewer words"
+                        % (round(share * 100), MAX_WORDS_SHARE * 100))
+
+    def touched(x, y, w, h):
+        return bool(words.crop((int(x), int(y), int(x + w), int(y + h))).getbbox())
+
+    if touched(CLOCK[0], CLOCK[1], CLOCK[2], CLOCK[3]):
+        problems.append("the words run under the running time in the bottom right corner. Use fewer or shorter words")
+    protect = spec.get("protect") or {}
+    if with_person:
+        missing = [name for name in ("face", "prop") if name not in protect]
+        if missing:
+            problems.append("nobody has marked the %s yet. Open the copy with the grid, read off the box and add it to "
+                            "'protect'. A thumbnail with a person needs one clear prop too" % " and the ".join(missing))
+        problems += ["the words cover the %s. Use shorter lines, or move the picture" % name
+                     for name, box in protect.items() if touched(*box)]
+        if "face" in protect and protect["face"][3] < MIN_FACE_HEIGHT:
+            problems.append("the face is small (%d of 720 high, and %d is the least). Raise the zoom, or make a closer picture"
+                            % (protect["face"][3], MIN_FACE_HEIGHT))
+
+    if records and (has_words or scene):
+        faces = find_faces(bare_path)
+        if faces is None:
+            out["please_look"] = ("could not check for a face (the face finder comes with the video tools, which are not "
+                                  "installed). Look yourself: %s" % ("nobody may be in a made scene" if scene else
+                                                                    "no word may sit on a face"))
+        elif scene and faces:
+            problems.append("the made scene seems to show a face. A made scene never shows a person, so make another")
+        elif with_person and len(faces) > 1:
+            problems.append("there seems to be more than one face. Only the presenter is ever shown")
+        elif with_person and "face" in protect and any(
+                not (protect["face"][0] <= x + w / 2 <= protect["face"][0] + protect["face"][2]
+                     and protect["face"][1] <= y + h / 2 <= protect["face"][1] + protect["face"][3]) for x, y, w, h in faces):
+            problems.append("the face is not where it was marked. Look at the grid copy again and mark it where it is now")
+        elif any(touched(*face) for face in faces):
+            problems.append("the words sit on a face. Move the words to the other side, or use a photo with more room")
+        elif not faces and not scene:
+            out["please_look"] = ("the face finder saw no face. It can miss one that is turned away or small, so look: no "
+                                  "word may sit on a face")
+    return out
+
+
+# ----------------------------------------------------------------------------- to look at
+def _grid_copy(bare_path, out_path):
+    """The picture without its words under numbered lines every 80 pixels, to read a box off."""
+    from PIL import Image, ImageDraw, ImageFont
+    with Image.open(bare_path) as im:
+        page = im.convert("RGB")
+    pen, font = ImageDraw.Draw(page), ImageFont.load_default(18)
+    for at in range(0, SIZE[0], 80):
+        for line, place in (((at, 0, at, SIZE[1]), (at + 3, 2)), ((0, at, SIZE[0], at), (3, at + 2))):
+            pen.line(line, fill=(255, 0, 200), width=1)
+            pen.text(place, str(at), fill=(255, 255, 255), font=font, stroke_width=2, stroke_fill=(0, 0, 0))
+    page.save(out_path, "PNG")
+
+
+def _passed(row):
+    return row["legible"] and not row["word_problems"]
+
+
+def _side_by_side(rows, out_dir):
+    """One sheet with every thumbnail that passed, large, and at feed size under it."""
+    from PIL import Image, ImageDraw, ImageFont
+    path = out_dir / SHEET_NAME
+    rows = [row for row in rows if _passed(row)]
+    if len(rows) < 2:
+        path.unlink(missing_ok=True)                        # an old sheet would offer what no longer passes
+        return None
+    page = Image.new("RGB", (40 + 680 * len(rows), 680), (255, 255, 255))
+    pen, font = ImageDraw.Draw(page), ImageFont.load_default(34)
+    for i, row in enumerate(rows):
+        x = 40 + 680 * i
+        pen.text((x, 18), str(row["name"]).upper(), fill=(20, 20, 20), font=font)
+        with Image.open(out_dir / row["file"]) as big, Image.open(out_dir / row["small"]) as small:
+            page.paste(big.convert("RGB").resize((640, 360), Image.LANCZOS), (x, 70))
+            page.paste(small.convert("RGB"), (x, 460))
+    page.save(path, "PNG")
+    return path
+
+
+def why_not_choose(out_dir, spec):
+    """Why this concept cannot be picked, from the last drawing, or "". A failing one is not offered."""
+    try:
+        with open(Path(out_dir) / REPORT_NAME, "r", encoding="utf-8") as f:
+            rows = {row["name"]: row for row in json.load(f)["thumbnails"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        rows = {}
+    row = rows.get(spec.get("name"))
+    if row and row.get("drawn_from", spec) == spec:
+        return "" if _passed(row) else "it did not pass its checks: %s" % "; ".join(
+            ([] if row["legible"] else [row["why"]]) + row["word_problems"])
+    return "it has not been drawn and checked as it is now. Draw it first" if row or spec.get("layout") in PRESENTER else ""
+
+
 # ----------------------------------------------------------------------------- drawing
 def _write_json_atomic(path, data):
     fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=str(Path(path).parent))
@@ -424,11 +786,22 @@ def render(brand, specs, out_dir, proof_ids=(), title="", renderer=None):
             path = out_dir / ("thumb-%s.png" % slide.name)
             small = out_dir / ("thumb-%s-small.png" % slide.name)
             info = r.render(slide.html, path, slide.size, slide.label)
-            measured = measure_small(path, TEXT_BOXES[spec["layout"]], small)
+            measured = measure_small(path, text_boxes(spec), small)
+            records = _picture_records(brand, spec)
+            with tempfile.TemporaryDirectory(prefix="smf-thumb-") as tmp:
+                bare = Path(tmp) / "bare.png"
+                r.render(slide.html.replace("</style>", NO_WORDS + "</style>", 1), bare, slide.size, slide.label)
+                checked = check_words(path, bare, spec, records)
+                if spec["layout"] in PRESENTER:
+                    _grid_copy(bare, out_dir / ("thumb-%s-grid.png" % slide.name))
             files.extend([path, small])
+            if spec["layout"] == "presenter":
+                slide.warnings.extend(P.facing_note(brand, spec))
             rows.append({"name": spec["name"], "layout": spec["layout"], "file": path.name, "small": small.name,
-                         "words": _words(all_text(spec)), "shrunk_to_fit": info["shrunk"],
-                         "notes": list(slide.warnings) + advice(spec, title), **measured})
+                         "drawn_from": spec, "words": _words(all_text(spec)), "shrunk_to_fit": info["shrunk"],
+                         "pictures": [library.SPOKEN[record["source"]] for record in records],
+                         "notes": list(slide.warnings) + advice(spec, title) + checked.pop("word_notes"),
+                         **checked, **measured})
         return r.refused[before:]
 
     try:
@@ -439,9 +812,12 @@ def render(brand, specs, out_dir, proof_ids=(), title="", renderer=None):
                 asked = draw(r)
     except RenderError as e:
         raise YouTubeError(str(e))
-    report = {"brand": brand.id, "size": list(SIZE), "small_width": SMALL_WIDTH, "folder": str(out_dir),
+    sheet = _side_by_side(rows, out_dir)
+    report = {"brand": brand.id, "side_by_side": sheet.name if sheet else "", "size": list(SIZE), "small_width": SMALL_WIDTH, "folder": str(out_dir),
               "thumbnails": rows, "fonts": {f.role: "%s (%s)" % (f.path.name, f.origin) for f in kit.faces},
               "notes": list(kit.notes), "network_requests": asked,
-              "all_legible": all(row["legible"] for row in rows), "made_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+              "all_legible": all(row["legible"] for row in rows),
+              "words_pass": not any(row["word_problems"] for row in rows),
+              "made_at": time.strftime("%Y-%m-%d %H:%M:%S")}
     _write_json_atomic(out_dir / REPORT_NAME, report)
     return files, report

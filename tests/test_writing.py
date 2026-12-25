@@ -186,6 +186,18 @@ class TestPlatformRules(WritingCase):
         self.assertTrue(platforms.is_stale(today=today))
         self.assertEqual(platforms.age_days(today=today), 243)
 
+    def test_a_platform_re_checked_on_its_own_goes_by_its_own_date(self):
+        self.write_rules("2026-01-01")
+        path = Path(self.tmp.name, "playbooks", "profiles.json")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["linkedin"]["last_researched"] = "2026-08-20"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        rules, today = platforms.load(), date(2026, 9, 1)
+        self.assertIsNone(rules.warning(today, "linkedin"))
+        self.assertEqual(rules.researched("linkedin"), "2026-08-20")
+        self.assertIn("243 days old", rules.warning(today, "facebook"))      # the others stay as old as they are
+        self.assertIn("243 days old", rules.warning(today))
+
     def test_exactly_at_the_limit_is_still_fresh(self):
         self.write_rules("2026-01-01")
         rules = platforms.load()
@@ -239,6 +251,16 @@ class TestPlanningInputsComeFromTheBrand(WritingCase):
         self.assertIn("Can I freeze sourdough?", files["Brand/audience.md"])
         self.assertIn("Do you sell starter?", files["Inputs/Questions/from the counter's notebook.txt"])
         self.assertIn("Propose topics only from", got["rule"])
+
+    def test_design_notes_deep_in_the_brand_folder_never_push_the_questions_out(self):
+        notes = Path(self.brand.path("Brand", "graphics"))
+        notes.mkdir()
+        for n in range(9):
+            (notes / ("%d.md" % n)).write_text("Keep the title high on the screen.\n" * 200, encoding="utf-8")
+        Path(self.brand.path("Inputs", "Questions", "counter.txt")).write_text("Do you sell starter?\n", encoding="utf-8")
+        files = [m["file"] for m in topics.planning_inputs(self.brand)["material"]]
+        self.assertEqual(files[:2], ["Inputs/Questions/counter.txt", "Brand/graphics/0.md"])
+        self.assertNotIn("Brand/graphics/8.md", files)
 
     def test_untouched_templates_are_not_material(self):
         got = topics.planning_inputs(self.brand)
@@ -652,6 +674,10 @@ class TestGrounding(WritingCase):
         with self.assertRaises(grounding.GroundingError):
             grounding.add_fact(self.brand, "We sell 300 loaves a day.", "")
 
+    def test_a_fact_just_recorded_carries_the_day_it_was_checked(self):
+        self.assertEqual(grounding.add_fact(self.brand, "We sell 300 loaves a day.", "the till")["checked"],
+                         date.today().isoformat())
+
     def test_an_explicit_value_counts_as_well_as_the_words(self):
         grounding.add_fact(self.brand, "We have taught two hundred and forty people.", "class sign-up sheets", values=240)
         self.assertTrue(grounding.ground_draft("240 people have baked with us.", self.brand)["ok"])
@@ -882,6 +908,13 @@ class TestTakeawayGate(WritingCase):
             self.assertFalse(quality.hook_promise(hook + "\n\nBody.")["made"], hook)
         self.assertTrue(quality.hook_promise("Which of these 3 mistakes are you making?")["made"])
 
+    def test_on_linkedin_an_opening_inside_a_moment_counts_and_an_empty_one_still_does_not(self):
+        for hook in ("I burnt the first tray.", "We nearly closed the shop.", "Last Saturday the oven died."):
+            self.assertTrue(quality.hook_promise(hook + "\nBody.", "linkedin")["made"], hook)
+            self.assertFalse(quality.hook_promise(hook + "\nBody.", "facebook")["made"], hook)
+        for hook in ("Bread is life.", "We need better bread.", "We are passionate about bread.", "Is your bread boring?"):
+            self.assertFalse(quality.hook_promise(hook + "\nBody.", "linkedin")["made"], hook)
+
     def test_an_evergreen_post_needs_a_receipt_proof_or_an_honest_opinion_label(self):
         text = "Here is how we shape a loaf.\n\nFold the dough toward you."
         self.assertTrue(any("receipt" in h for h in quality.takeaway_prescreen(text, self.brand)["holds"]))
@@ -947,6 +980,15 @@ class TestContract(WritingCase):
             self.assertIn(needle, page)
         json.loads(c.to_json())                                             # and it is plain data
 
+    def test_an_unanswered_how_you_sound_is_never_shown_to_the_writer(self):
+        self.brand.data["voice"]["register"] = "TODO: how the brand sounds, in a sentence or two"
+        c = self.build()
+        self.assertNotIn("TODO: how the brand sounds", c.markdown + c.to_json())
+        self.assertIn("No 'how you sound' sentence yet", c.markdown)
+        self.assertNotIn("in the register above", c.markdown)                                # there is none to point at
+        self.assertIn("Write plainly, and do not imitate a voice", c.markdown)
+        self.assertTrue(self.brand.data["voice"]["register"].startswith("TODO"))             # the settings are left alone
+
     def test_the_company_identity_gets_its_own_voice(self):
         c = self.build(identity="company")
         self.assertEqual(c["speaker"]["voice"]["register"], "Friendly and brief. The shop talking, not Ava.")
@@ -1006,6 +1048,10 @@ class TestContract(WritingCase):
         self.assertNotIn("6 Saturdays", c.markdown)
         self.assertNotIn("meta line", c.markdown)
         self.assertIn("It is invented, so it is left out here", c.markdown)
+
+    def test_the_contract_offers_a_story_opening_on_linkedin_only(self):
+        self.assertIn("opens inside a true moment", self.build(platform="linkedin").markdown)
+        self.assertNotIn("opens inside a true moment", self.build(platform="facebook").markdown)
 
     def test_old_platform_rules_show_up_as_a_warning_on_the_contract(self):
         self.write_rules("2025-01-01")

@@ -2,17 +2,22 @@
 
     python factory.py review --brand maple-and-main                 open the newest batch on the review page
     python factory.py review --brand maple-and-main "week 1.json"   open a named batch (or several)
+    python factory.py board --brand maple-and-main                  open the board: everything the brand is making
+
+Both open inside Mission Control (smf/board_all), at its one address, and start it if it is not open.
+
     python factory.py export --brand maple-and-main                 write approved posts to a ready-to-post folder
     python factory.py export --brand maple-and-main --check         say what would be written, write nothing
 
 The brand is always named. There is no default brand: leave it out and the answer is a list of
-the brands that exist. Neither verb sends anything anywhere.
+the brands that exist. None of these verbs sends anything anywhere.
 """
 from __future__ import annotations
 
 import argparse
 import glob
 import os
+from urllib.parse import quote
 
 from smf import brands
 from smf.brands import BrandError
@@ -21,7 +26,7 @@ from smf.studio.files import StudioError, relative
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message):                             # a sentence, not a usage dump
-        raise StudioError("That command was not understood (%s). Ask Claude, or try: python factory.py %s --help"
+        raise StudioError("That command was not understood (%s). Ask your AI assistant, or try: python factory.py %s --help"
                           % (message, self.prog.split()[-1]))
 
 
@@ -30,13 +35,14 @@ def _batches_folder(brand):
 
 
 def all_batches(brand):
-    """Every batch file in the brand's Output/batches/, oldest first. Side files are not batches."""
+    """Every batch file in the brand's Output/batches/, oldest first. Side files are not batches, and nor is
+    a link out of the brand's folder: the review page shows what these hold."""
     folder = _batches_folder(brand)
     if not os.path.isdir(folder):
         return []
     found = [os.path.join(folder, n) for n in os.listdir(folder)
              if n.lower().endswith(".json") and not n.startswith(".")]
-    return sorted((p for p in found if os.path.isfile(p)), key=lambda p: (os.path.getmtime(p), p))
+    return sorted((p for p in found if brands.own_file(brand.home, p)), key=lambda p: (os.path.getmtime(p), p))
 
 
 def newest_batch(brand):
@@ -52,7 +58,7 @@ def resolve_batches(brand, given):
     brand's own Output/batches/ folder, and a * pattern works even where the shell does not expand it."""
     out = []
     for raw in given:
-        tries = [raw, os.path.join(_batches_folder(brand), raw)]
+        tries = [raw, os.path.join(_batches_folder(brand), raw), os.path.join(_batches_folder(brand), raw + ".json")]
         hits = []
         for t in tries:
             if os.path.isfile(t):
@@ -67,6 +73,9 @@ def resolve_batches(brand, given):
                               % (raw, brand.name, relative(brand, _batches_folder(brand))))
         for h in hits:
             full = os.path.abspath(h)
+            if full.startswith(os.path.abspath(brand.home) + os.sep) and not brands.own_file(brand.home, full):
+                raise StudioError("'%s' is a link to a file kept somewhere else, so it was not opened. Put the file itself in "
+                                  "%s's folder." % (os.path.basename(h), brand.name))
             if full not in out:
                 out.append(full)
     return out
@@ -82,11 +91,16 @@ def _say_where(brand, path):
 
 
 # ----------------------------------------------------------------------------- review
+def _open_inside(brand, at, what, a):
+    from smf.board_all import server
+    return server.serve(open_browser=not a.no_browser, at="b/%s/%s" % (quote(brand.id), at), what=what)
+
+
 def cli_review(args):
     ap = _Parser(prog="factory.py review", description="Open the review page for one brand's posts.")
     ap.add_argument("--brand", help="the brand's id (required; there is no default brand)")
     ap.add_argument("batches", nargs="*", help="batch files to review together; none = the newest batch")
-    ap.add_argument("--port", type=int, default=None, help="a port to prefer; a free one is found if it is taken")
+    ap.add_argument("--port", type=int, default=None, help="open it outside Mission Control, on this port or the next free one")
     ap.add_argument("--no-browser", action="store_true", help="do not open the browser")
     try:
         a = ap.parse_args(args)
@@ -98,12 +112,43 @@ def cli_review(args):
             print("The review page needs the Factory's packages, which are not installed yet.\n"
                   "Next step: python factory.py setup")
             return 3
-        return server.serve(brand, paths, port=a.port, open_browser=not a.no_browser)
+        names = [os.path.basename(p) for p in paths]
+        inside = {os.path.abspath(p) for p in all_batches(brand)}
+        if a.port or not {os.path.abspath(p) for p in paths} <= inside or "|" in "".join(names):
+            return server.serve(brand, paths, port=a.port, open_browser=not a.no_browser)    # Mission Control only opens the brand's own batches
+        server.create_app(brand, paths)                   # what cannot be reviewed is refused here, before anything opens
+        return _open_inside(brand, "batch/%s/" % quote("|".join(names)), "The review page for %s (%s)" % (
+            brand.name, ", ".join(names)), a)
     except (BrandError, StudioError) as e:
         print(str(e))
         return 1
     except OSError:
         print("The review page could not start on this computer. Close any other copy of it and try again.")
+        return 1
+
+
+def cli_board(args):
+    ap = _Parser(prog="factory.py board", description="Open the board: everything one brand is making, on one page.")
+    ap.add_argument("--brand", help="the brand's id (required; there is no default brand)")
+    ap.add_argument("--port", type=int, default=None, help="open it outside Mission Control, on this port or the next free one")
+    ap.add_argument("--no-browser", action="store_true", help="do not open the browser")
+    try:
+        a = ap.parse_args(args)
+        brand = brands.load(a.brand)
+        try:
+            from smf.studio.review import server
+        except ImportError:
+            print("The board needs the Factory's packages, which are not installed yet.\n"
+                  "Next step: python factory.py setup")
+            return 3
+        if a.port:
+            return server.serve(brand, all_batches(brand), port=a.port, open_browser=not a.no_browser, board=True)
+        return _open_inside(brand, "board", "The board for %s" % brand.name, a)
+    except (BrandError, StudioError) as e:
+        print(str(e))
+        return 1
+    except OSError:
+        print("The board could not start on this computer. Close any other copy of it and try again.")
         return 1
 
 

@@ -1,6 +1,6 @@
 ---
 name: research
-description: Find out what is working and what people are asking for, so a brand's content is built on real demand instead of guesses. Use when the person says "research", "what's working", "what should I post about", "what are people asking", "study this creator", "how does this account do it", "is this topic worth a video", "find YouTube outliers", "what's on Reddit about X", "what does Google show for X", "pull the facts out of this video", "mine this video", or "find studies on X". Says the cost before spending anything, saves the results inside the brand's own folder, then reads them WITH the person and turns what they choose into topics. Research is for learning structure and demand, never for copying someone's words.
+description: Find out what is working and what people are asking for, so a brand's content is built on real demand instead of guesses. Use when the person says "research", "what's working", "what should I post about", "what are people asking", "study this creator", "how does this account do it", "is this topic worth a video", "find YouTube outliers", "what's on Reddit about X", "what does Google show for X", "pull the facts out of this video", "mine this video", "find studies on X", or "find me videos worth commenting on". Says the cost before spending anything, saves the results inside the brand's own folder, then reads them WITH the person and turns what they choose into topics. Research is for learning structure and demand, never for copying someone's words.
 ---
 
 # Research
@@ -31,9 +31,11 @@ Ask one question: **"What do you want to find out?"** Then map it yourself.
 | Which of a channel's videos beat its own normal | `youtube --channel` | a little |
 | What people say, ask and complain about, in their own words (Reddit, X) | `listen` | a little |
 | A "what people are asking for" report from that listening | `demand` | free |
+| One ranked list of the questions people ask, from everything saved so far | `questions` | free |
 | What Google shows for a question, and the follow-up questions people ask | `serp` | a little |
 | The facts, numbers and lessons inside ONE video | `video` | free |
 | Published studies on a question | `papers` | free |
+| TikTok and Instagram videos worth leaving a comment on | `comments` (read [comment-targets.md](comment-targets.md) and follow it instead of steps 4 to 6) | about $1 |
 
 If they are vague ("I don't know what to post"), start with `listen` on two or three words their
 customers would use, then `demand`. That is the shortest road from nothing to a list of topics.
@@ -47,8 +49,8 @@ there. **Never open the keys file and never ask for the key in the chat.**
 
 If it is missing, say: "This needs a free Apify account. Apify has a free plan with a small
 monthly credit, which is enough to try all of this. Add the token to your keys file and tell me
-when it's done." The `setup` skill walks them through it. Meanwhile `video`, `papers` and
-`demand` need no key at all, so offer those.
+when it's done." The `setup` skill walks them through it. Meanwhile `video`, `papers`,
+`demand` and `questions` need no key at all, so offer those.
 
 ## 3. Say the cost BEFORE running. Always two steps.
 
@@ -81,6 +83,7 @@ Use plain commands only: no pipes, no `&&`. Quote anything with a space in it.
     research youtube  --brand <id> --channel @<handle> [--limit 40]
     research listen   --brand <id> --term "<words>" [--source reddit] [--community <name>] [--since year]
     research demand   --brand <id> [--latest 3]
+    research questions --brand <id> [--keywords "<export.csv>"]
     research serp     --brand <id> --query "<question>" [--query "<another>"] [--country us]
     research video    --brand <id> --source "<link or file>" [--opening-seconds 5] [--keep-every-change]
     research papers   --brand <id> --query "<question>" [--since-year 2020] [--contact-email <theirs>]
@@ -89,6 +92,12 @@ Use plain commands only: no pipes, no `&&`. Quote anything with a space in it.
 talking?" For slides where numbers matter, add `--keep-every-change` so no changed figure is
 missed. For a person talking, leave it off, or the folder fills with near-identical stills.
 A long video takes a while to transcribe; tell them it will be a few minutes.
+
+**`questions` is the place to end up.** It puts the questions from saved Google searches, saved
+listening and the brand's own customers into one ranked list, and says what it dropped and why. Run
+it after `serp` or `listen`, or on its own. If they have an export from a keyword tool, add it with
+`--keywords` to get searches a month. **Without one the list says NO SEARCH COUNTS. Say that out
+loud**: the order then shows how many places raised a question, not how many people search for it.
 
 **`papers` and the email.** The wider search for free copies needs a contact email, and it must
 be THEIR OWN, given by them. Never make one up and never reuse one from somewhere else. Without
@@ -137,6 +146,7 @@ topic to the brand's topic bank (the `plan-content` skill owns the bank) and **g
 - From a demand report: `topic_candidates.json` in the report's folder already has one entry
   per theme with its `source_ref` filled in (for example
   `Inputs/Research/demand-report/2030-06-01-sourdough#t01`). Use it as it is.
+- From a question list: the same file, one entry per question (`...#q01`).
 - From anything else: the run's folder, as written inside the brand's folder.
 
 A topic from research carries **the question or the structure, never the wording.** Their word

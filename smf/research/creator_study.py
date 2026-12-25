@@ -12,7 +12,7 @@ What this tool does, and where it stops:
   * lays the material out side by side, strongest against weakest, with a worksheet.
 
 It stops there on purpose. Naming the hook type, the structure and the reason a video held
-attention is reading, not arithmetic, and Claude does that in the conversation from these files.
+attention is reading, not arithmetic, and the assistant does that in the conversation from these files.
 This tool never calls a language model.
 
 Two layers of a video are not in the numbers: what is SAID in the first seconds (when there is
@@ -141,7 +141,7 @@ def render(brand, creators, platform, study):
         lines += ["## Hashtags used most", "",
                   ", ".join("#%s (%d)" % (t["tag"], t["videos"]) for t in s["common_hashtags"]), ""]
 
-    lines += ["## Worksheet (Claude fills this in with you, from the tables above and `videos.json`)", "",
+    lines += ["## Worksheet (your AI assistant fills this in with you, from the tables above and `videos.json`)", "",
               "Answer from the evidence. For every pattern, give the count on each side (\"6 of 8 strong videos, "
               "1 of 8 weak\"). If it cannot be counted, leave it out.", "",
               "1. **How do the strong videos open?** Name the kind of opening (a question, a bold claim, a number, "

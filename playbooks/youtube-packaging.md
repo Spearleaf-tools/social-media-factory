@@ -74,6 +74,20 @@ Write three to five options **from different patterns**, then choose. A pattern 
 shape with slots. The slots are filled from the brand's own material. If a slot needs a number and
 the brand has no real one, pick another pattern.
 
+**What makes the options good:**
+
+- **The viewer's outcome first, in their words.** Not the tool, the method or the trade name.
+- **Really different.** Three angles, not one title with a word swapped. For each, say in a line what
+  the angle is and what the script would have to show to earn it.
+- **One sentence.** No colon: it splits a title into a label and a title.
+- **A count names what is counted,** and a limit that matters stays in ("with no mixer", "in a home oven").
+- **About one in three carries a number.** A list where every title does reads as one title.
+- **Next year's date** may lead from the middle of the year, for a video about planning ahead. A past result
+  keeps its real date.
+- **A trend** is claimed only with dated evidence from the last six months, and what it is up from.
+- **A result the owner tells you** can drive the title before filming, once it is on file as a fact and the
+  screenshot or record that shows it is saved.
+
 A title does one of three jobs, and the job sets the rules.
 
 ### Search: someone typed a question
@@ -106,8 +120,8 @@ with the plan.
 | The belief, corrected | `Why [common advice] [makes it worse] (and what to do instead)` | "Why kneading harder makes a worse loaf (and what we do instead)" | "Why resting a sore shin for a month often brings it back" |
 | The warning | `Stop [the habit] before [the cost they already feel]` | "Stop putting your starter in the fridge before you read this" | "Stop adding miles the week after a race" |
 | The outcome, in the viewer's words | `[the result they want], without [the thing they dread]` | "A crisp crust at home, without a special oven" | "Run three times a week, without the Monday limp" |
-| What changed, explained calmly | `[what changed] [where]: what it means for [who]` | "Flour prices went up again: what it means for your weekly loaf" | "The park path is closed till spring: three flat loops that still work" |
-| Two things, side by side | `[A] vs [B]: [how they are judged]` | "Cold oven vs hot oven: same dough, cut open" | "Treadmill vs pavement: what changes in the same runner" |
+| What changed, explained calmly | `[what changed] [where], and what it means for [who]` | "Flour prices went up again, and what it means for your loaf" | "The park path is closed till spring, and three loops that still work" |
+| Two things, side by side | `[A] vs [B] ([how they are judged])` | "Cold oven vs hot oven (same dough, cut open)" | "Treadmill vs pavement (what changes in the same runner)" |
 
 ### Proof: the brand's own experience is the reason to click
 
@@ -160,13 +174,57 @@ viewer what the thumbnail promised (see "Agreement" in `youtube-longform.md`).
 | Layout the tool draws | Use it when |
 |---|---|
 | `words` | The words are the picture. No photo needed |
-| `photo-right`, `photo-left` | The brand has a real photo of the subject. Used as it is, no cut-out needed |
+| `photo-right`, `photo-left` | The brand has a real photo of the subject. Used as it is, no cut-out |
 | `photo-full` | One strong photo, edge to edge, words over its darkened side |
+| `presenter` | A person talks in the video. Their real photo, cut out and large, one prop, big stacked words |
+| `presenter-scene` | The same, as a made picture. Only with that person's recorded yes |
+| `scene` | No photo shows the subject. A made background of an object or place, words over its empty side |
 | `versus` | A comparison. A word or two on each side |
 | `number` | One figure carries it. The figure has to trace to the brand's facts |
 
-**Photos are the brand's own,** from its brand kit's photos folder. The Factory never generates a
-picture, and never a person. A real, slightly rough photo of the real thing beats anything staged.
+**Photos come from the brand kit's photos folder.** A real, slightly rough photo of the real thing
+beats anything staged, so look there first.
+
+**A made scene is the fallback,** for a subject nobody has photographed. It is made with the
+person's own OpenAI key, costs about 3 cents a try, and is made only after they have seen the price
+and the exact request and said yes. It shows an object or a place, never a person, and it is filed
+as a generated picture. **A real person is never made up.** A customer, a public figure, anyone with
+a name: they appear in their own real photo or not at all. The one exception is the presenter, below.
+
+### When the presenter is in it
+
+A face tells a regular viewer whose video it is before they read a word. Start from the person's
+**real photo**: a few good ones, cut out once, last for months. Take them against a
+plain wall, chest up, in soft light from one side, with a different expression in each.
+
+- **The words name what the viewer is looking for.** The subject they would type or say, plus the
+  word that makes it matter. Two to five words. They add to the title and never repeat it.
+- **Two or three stacked lines, four to seven letters each.** Each line is stretched to the same
+  width, so lines of similar length fill the space. A line of ten letters comes out small. Together
+  the words fill at least a third of the picture. Colour one word: the one that should land hardest.
+- **One prop, big and obvious.** It should say what the video is about with the words covered up:
+  the dense loaf, the worn shoe. Two props is two subjects.
+- **Describe the expression as something a camera could see:** "eyebrows up, mouth slightly open",
+  "chin on hand, looking at the loaf". "Excited" or "worried" means something different to everyone.
+  Match it to the video. A calm teaching video wants a calm face; keep alarm for a real warning.
+- **The person looks at the words, at the prop or at the viewer,** never out of the picture.
+- **The words never cover the face or the prop.** If they hide the thing the video is about, the
+  picture stops explaining itself. Change the words or move the picture, not the rule.
+- **An A and a B.** Either one picture with two wordings, or two pictures with one wording. Change
+  one thing, so the result teaches something.
+
+**A made picture of the presenter** comes second. It can show a scene nobody could photograph, and it
+is still a picture of something that did not happen. So it needs that person's own yes, in their
+words, on file. It only ever shows them: never anyone else, never a well-known person, never anyone
+under 18. Their face, age, body and clothes stay as they are in the photo. It never puts them at a
+real event or a named place, and never beside a claim the picture seems to prove. Show it to them
+first. If it does not look like them, or they do not like it, it is not used.
+
+**The words cover about a third of the picture, and never a face.** Under a quarter they are lost
+at the size of a stamp. Over 45 in a hundred they crowd out the picture. Two or three short lines of
+similar length fill the space best; one short word on its own stays small. The tool measures this
+on the finished picture. It can only look for faces when the video tools are installed. Without
+them it says so, and a person has to look.
 
 **Draw two or three that are really different, then look at them small.** The tool saves each one
 at 320 pixels wide and measures it there: the words must stand out at least 4.5 to 1 from what is
@@ -181,7 +239,7 @@ lettering every time, so a regular viewer knows the video is yours before readin
 
 How an opening earns the watch is covered in `youtube-longform.md` (section 2) and the spoken,
 visual and on-screen patterns are in `hooks.md` (Part 2). What packaging adds is a checklist of
-the four jobs the opening has to do, in this order, inside half a minute:
+the four jobs the opening has to do inside half a minute:
 
 | Job | What it means | Bakery | Clinic |
 |---|---|---|---|
@@ -190,12 +248,24 @@ the four jobs the opening has to do, in this order, inside half a minute:
 | Say what they leave with | One sentence, concrete | "By the end you can tell with one finger whether dough is ready." | "By the end you will know which shin pain can be run on." |
 | Say the route | How many parts, and which one is worth waiting for | "Three checks. The third is the one most people get backwards." | "Two tests you can do at home, then the one sign that means stop." |
 
+**What is said runs in one order: promise, proof, plan, who it is for.** The payoff and why it matters may
+come first, as a direct answer or a concrete moment, three sentences at most.
+
+- **Promise:** what "you" can do afterwards. The outcome, not the tool. "In this video, I'll show you how to ..."
+  is a fine way to say it.
+- **Proof:** the presenter's name and one reason to believe them on THIS subject, with a result where there is
+  one. Change the fact to fit the video. No list of degrees. A figure keeps its unit and its period, and is
+  called what it is: money taken over six years is not a yearly income, and enquiries are not sales. Never join two facts
+  that no source joins. A ranking shows a ranking, not customers.
+- **Plan:** the steps, in the same number and order as the title and the parts.
+- **Who it is for:** in the words they would use about themselves ("If you bake at home").
+
 Then deliver the first useful thing before the 30 second mark. Credibility is one line, earned by
 showing ("these three loaves are from Saturday's class"), never a biography. A regulated brand
 demonstrates and explains. It does not promise an outcome.
 
-The record holds the opening as four fields (promise, say, show, on screen) so they can be checked
-against each other and against the thumbnail.
+The record holds each of these (promise, say, show, on screen, proof and where it is recorded, plan,
+persona) so they can be checked against each other and against the thumbnail.
 
 ## 5. Structure, as shares of the running time
 
@@ -214,6 +284,12 @@ Rules that hold in all four:
 
 - **The counted parts are the title's promise.** "The 4 reasons" means four parts. The check compares them.
 - **One idea per part,** and each part is named as a question or a claim, because those names become the chapters.
+- **Teach it, do not only tell it.** Each part gives the reason, one comparison from the viewer's own world,
+  the easy mistake, one thing to do, and how they can tell it worked. A worked example is finished on screen.
+- **Each part moves on.** None repeats an earlier point, and no two open the same way.
+- **Answer every question you raise.** Say a limit once, where it applies, never as the last line.
+- **Something usable early.** What comes before the first useful part has to be needed there.
+- **End on the result, then the next step.**
 - **Hold the most valuable part back** and say early that it is coming.
 - **At about half way, win the viewer back:** say what the next part settles and why it outweighs the last.
 - **Length comes from the words.** A relaxed talking pace is about 150 words a minute. A seven
@@ -236,6 +312,7 @@ One business ask per video. Where the viewer is decides how direct it may be.
 - **The best ask is the next step of what was just taught.** A video on the poke test ends on the
   Saturday class where people do it with their own hands. Taking the offer should feel like
   carrying on, not like being sold to.
+- **Never a comment word in a long video.** That belongs in a short. Here the ask is the link or the next video.
 - **The link goes in the first two lines of the description.** The spoken close is "watch this
   next".
 - **Build a small cluster:** one whole-subject video, and several straight answers that each point

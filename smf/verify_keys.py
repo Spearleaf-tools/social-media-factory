@@ -54,8 +54,13 @@ PLAIN = {
 }
 
 
+# A dropped connection, a fault at the service, or an answer that broke off says nothing about the key.
+NO_VERDICT = ("network", "server", "error")
+
+
 def verify(transport=None):
-    """Check every service whose key values are all present. Returns [{service, ok, reason}]."""
+    """Check every service whose key values are all present. Returns [{service, ok, reason, checked}]. `checked` is
+    False when nothing was learned about the key: then nothing is saved, and what was known before still stands."""
     keys.load()
     transport = transport or Transport(allow_writes=False, timeout=30)
     state = bootstrap.load_state()
@@ -67,20 +72,24 @@ def verify(transport=None):
             for k in names:
                 verified.pop(k, None)
             continue
+        learned = True
         if len(have) < len(names):
             missing = [k for k in names if k not in have]
+            learned = False
             ok, reason = False, "%s also needs %s in the keys file." % (name, " and ".join(missing))
         else:
             try:
                 ok, reason = check(transport)
             except ProviderError as e:
                 ok, reason = False, PLAIN.get(e.kind) or keys.redact(str(e))
+                learned = e.kind not in NO_VERDICT
             except Exception as e:                      # never let a surprise print a key or a stack trace
                 ok, reason = False, "The check could not be finished (%s)." % type(e).__name__
+                learned = False
         for k in names:
-            if keys.has(k):
+            if learned and keys.has(k):
                 verified[k] = _result(k, ok, reason)
-        report.append({"service": name, "ok": bool(ok), "reason": keys.redact(reason)})
+        report.append({"service": name, "ok": bool(ok), "reason": keys.redact(reason), "checked": learned})
     state = bootstrap.load_state()
     state["verified_keys"] = verified
     bootstrap.save_state(state)

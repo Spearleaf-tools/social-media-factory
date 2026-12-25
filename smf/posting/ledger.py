@@ -10,6 +10,12 @@ state machine, stored per brand under Client/<brand>/_state/:
     reserved  ->  unknown                      nobody knows if it arrived: MUST be reconciled
                                                against the service's calendar before any retry
 
+and taking a booked post back (change.py) is written down the same way, before anything is asked:
+
+    sent  ->  withdrawing  ->  withdrawn         it is no longer booked: free to be sent again
+              withdrawing  ->  sent              it is certainly still booked, or it went out
+              withdrawing  ->  withdraw-unclear  nobody knows: MUST be settled against the calendar
+
 An operation's key is made from the brand, the account, and the exact words, media and time, so
 "the same post" means the same thing on every run and on every computer.
 
@@ -42,7 +48,11 @@ LOCK_STALE_SECONDS = 15 * 60
 # How long after a send a calendar without the post starts to count as proof it never arrived.
 # Sooner than this the send stays unknown and is looked at again by the next results check.
 NOT_FOUND_AFTER_SECONDS = 15 * 60
-ACTIVE = frozenset({"reserved", "unknown", "sent", "confirmed"})
+WITHDRAWING = frozenset({"withdrawing", "withdraw-unclear"})      # being taken back, and not finished
+UNSETTLED = frozenset({"reserved", "unknown"}) | WITHDRAWING
+ACTIVE = UNSETTLED | {"sent", "confirmed"}
+OWNS_ENTRY = WITHDRAWING | {"sent", "confirmed"}                  # its calendar entry can be nobody else's
+BY_HAND_ID = "confirmed-by-hand"      # stands in for the service's id when a person settled a send without one
 
 
 class LedgerError(Exception):
@@ -69,8 +79,9 @@ def standing(operations, post, batch="", now=None):
     """(code, operation): what the posting record says stands in the way of changing or sending
     this post, whatever its words are now. Reads only. The code is one of
         "sent"         exactly this version already went out
-        "sending"      a run is sending it, or another version of it, right now
-        "unsettled"    a send of it, or of another version of it, never got a clear answer
+        "sending"      a run is sending it or taking it back, or another version of it, right now
+        "unsettled"    a send of it, or taking it back, or either for another version of it, never
+                       got a clear answer
         "sent-before"  another version of it already went out from this same batch
     or (None, None) when nothing does."""
     now = time.time() if now is None else now
@@ -81,10 +92,11 @@ def standing(operations, post, batch="", now=None):
     same_post = [mine] if mine else []
     same_post += [op for k, op in sorted(operations.items()) if k != key and op.get("post_id") == post.id]
     for op in same_post:
-        if op.get("state") == "unknown":
+        if op.get("state") in ("unknown", "withdraw-unclear"):
             return "unsettled", op
-        if op.get("state") == "reserved":
-            fresh = now - op.get("reserved_at_ts", 0) < LOCK_STALE_SECONDS
+        if op.get("state") in ("reserved", "withdrawing"):
+            began = op.get("reserved_at_ts" if op["state"] == "reserved" else "updated_at_ts", 0)
+            fresh = now - began < LOCK_STALE_SECONDS
             return ("sending" if fresh else "unsettled"), op
     for op in same_post[1 if mine else 0:]:
         if op.get("state") in ("sent", "confirmed") and batch and op.get("batch") == batch:
@@ -162,7 +174,7 @@ class Ledger(object):
                 data = json.load(f)
         except (OSError, ValueError) as e:
             raise LedgerError("The record of what has been posted for this brand is damaged and cannot be read "
-                              "(%s). Posting is stopped so nothing goes out twice. Ask Claude to repair it from "
+                              "(%s). Posting is stopped so nothing goes out twice. Ask your AI assistant to repair it from "
                               "the service's calendar." % type(e).__name__)
         if not isinstance(data, dict) or not isinstance(data.get("operations"), dict):
             raise LedgerError("The record of what has been posted for this brand is not in the expected shape. "
@@ -218,6 +230,9 @@ class Ledger(object):
             # The same post under other words. New words make a new key, and that must not be a
             # way to send a post a second time while nobody knows what happened to the first.
             code, other = standing(data["operations"], post, batch)
+            if code in ("sending", "unsettled") and other["state"] in WITHDRAWING:
+                return ("its earlier booking is being taken back, and nobody knows yet whether that worked. Run a "
+                        "results check first. Sending it now could post it twice")
             if code == "sending":
                 return "another version of this post is being sent right now"
             if code == "unsettled":
@@ -237,6 +252,8 @@ class Ledger(object):
                 "scheduled_time_iso": post.scheduled_time_iso, "text_start": (post.text or "")[:80],
                 "text_sha": _text_sha(post.text), "batch": batch, "attempt": (op or {}).get("attempt", 0) + 1,
                 "reserved_at": time.strftime("%Y-%m-%d %H:%M:%S"), "reserved_at_ts": time.time(), "note": ""}
+            if op and op["state"] == "withdrawn":              # booked again exactly as it was: keep what happened
+                data["operations"][key]["history"] = op.pop("history", []) + [op]
             return None
 
         return key, self._update(fn)
@@ -253,16 +270,17 @@ class Ledger(object):
 
     def set_if(self, key, seen, state, **extra):
         """Change a send ONLY if it is still exactly the one `seen` showed (same state, same
-        attempt, nothing written since). Decided inside the lock. Returns True when it changed.
+        attempt, nothing written since). Decided inside the lock. Returns the send as it now
+        stands when it changed, else None.
         For anything that looked first and writes later: a results check, a person settling."""
         def fn(data):
             op = data["operations"].get(key)
             if not op or _version(op) != _version(seen):
-                return False
+                return None
             op["state"] = state
             op.update(extra)
             op["updated_at"], op["updated_at_ts"] = time.strftime("%Y-%m-%d %H:%M:%S"), time.time()
-            return True
+            return dict(op)
         return self._update(fn)
 
     def still_mine(self, key, seen):
@@ -292,7 +310,7 @@ class Ledger(object):
         self._set(key, "confirmed", **extra)
 
     def unresolved(self):
-        return {k: v for k, v in self._read()["operations"].items() if v["state"] in ("unknown", "reserved")}
+        return {k: v for k, v in self._read()["operations"].items() if v["state"] in UNSETTLED}
 
     # ---------------------------------------------------------------- reconciliation
     def reconcile(self, provider, timezone, window_hours=36, now=None):
@@ -309,6 +327,8 @@ class Ledger(object):
         from smf.posting.provider import ProviderError
         report = {"found": [], "not_found": [], "too_soon": [], "could_not_check": []}
         for key, op in sorted(self.unresolved().items()):
+            if op["state"] in WITHDRAWING:
+                continue                                        # a different question: change.settle asks it
             asked_at = time.time() if now is None else now
             if op["state"] == "reserved" and asked_at - op.get("reserved_at_ts", 0) < LOCK_STALE_SECONDS:
                 continue                                        # someone is genuinely mid-send
@@ -326,8 +346,12 @@ class Ledger(object):
             # An entry that already belongs to another send is not evidence for this one. Two posts
             # to one account can open with the same words; without this, the post that never
             # arrived would be "found" as its neighbour and silently never go out.
-            owned = {o.get("provider_post_id") for k, o in self._read()["operations"].items()
-                     if k != key and o.get("provider_post_id") and o["state"] in ("sent", "confirmed")}
+            # Nor is one that was taken back: a calendar can go on showing it for a while.
+            record = self._read()["operations"]
+            owned = {o.get("provider_post_id") for k, o in record.items()
+                     if k != key and o.get("provider_post_id") and o["state"] in OWNS_ENTRY}
+            owned |= {past.get("provider_post_id") for o in record.values() for past in [o] + o.get("history", [])
+                      if past.get("state") == "withdrawn"}
             on_network = [e for e in entries if e.get("id") not in owned and not e.get("draft")
                           and op["platform"][:4] in (e.get("network") or "")]
             exact = [e for e in on_network if op.get("text_sha") and _text_sha(e.get("text")) == op["text_sha"]]

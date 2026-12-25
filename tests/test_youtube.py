@@ -216,6 +216,8 @@ class TestTheSearchPhraseIsNeverReworded(YouTubeCase):
 class TestATitleIsCheckedAgainstItsOwnBrand(YouTubeCase):
     def test_a_traced_number_passes_and_an_untraceable_one_is_caught(self):
         self.assertEqual(T.check_title(self.bakery, "How long sourdough really takes (our 18 hour schedule)")[0], [])
+        self.assertIn("colon", " ".join(T.check_title(self.bakery, "Sourdough: why your loaf is dense")[1]))
+        self.assertNotIn("colon", " ".join(T.check_title(self.bakery, "Why we start the dough at 6:30")[1]))
         problems, _ = T.check_title(self.bakery, "We sold 4,000 loaves last year. Here is what changed")
         self.assertEqual(len(problems), 1)
         self.assertIn("4,000", problems[0])
@@ -829,6 +831,36 @@ class TestEveryStepNeedsABrand(YouTubeCase):
         self.assertIn("no brand called 'nobody-here'", said)
         self.assertNotIn("Traceback", said)
         self.assertEqual(self.run_cli()[0], 2)
+
+    def test_an_offer_given_on_its_own_is_saved_not_dropped(self):
+        b = V.new_video(self.bakery, topic="Proofing", identity="person", today="2026-06-11")
+        V.set_call_to_action(self.bakery, b, "comparing")
+        V.save(self.bakery, b)
+        rc, said = self.run_cli("set", "--brand", "maple-and-main", "--video", b["video_id"], "--offer", "weekend-class")
+        self.assertEqual(rc, 0, said)
+        self.assertEqual(V.load(self.bakery, b["video_id"])["call_to_action"]["offer_id"], "weekend-class")
+
+    def test_changing_one_part_of_the_ask_keeps_the_parts_nobody_changed(self):
+        brands.update("maple-and-main", {"offers": [{"id": "bread-box", "name": "Bread box", "what": "A loaf every week.",
+                                                     "call_to_action": "Start a bread box", "link": "https://example.com/box"}]})
+        b = V.new_video(self.bakery, topic="Proofing", identity="person", today="2026-06-11")
+        V.save(self.bakery, b)
+
+        def after(*args):
+            rc, said = self.run_cli("set", "--brand", "maple-and-main", "--video", b["video_id"], *args)
+            self.assertEqual(rc, 0, said)
+            cta = V.load(self.bakery, b["video_id"])["call_to_action"]
+            return cta["stage"], cta["offer_id"], cta["text"], cta["link"]
+
+        classes, box = "https://example.com/classes", "https://example.com/box"
+        self.assertEqual(after("--stage", "comparing", "--offer", "weekend-class"),
+                         ("comparing", "weekend-class", "Book a Saturday class", classes))
+        self.assertEqual(after("--offer", "bread-box"), ("comparing", "bread-box", "Start a bread box", box),
+                         "the old offer's own words go with the old offer")
+        self.assertEqual(after("--ask", "Come and see me"), ("comparing", "bread-box", "Come and see me", box))
+        self.assertEqual(after("--offer", "weekend-class"), ("comparing", "weekend-class", "Come and see me", classes))
+        self.assertEqual(after("--stage", "ready"), ("ready", "weekend-class", "Come and see me", classes))
+        self.assertEqual(after("--offer", "none"), ("ready", "", "Come and see me", ""))
 
     def test_the_whole_package_can_be_built_from_the_command_line(self):
         rc, said = self.run_cli("new", "--brand", "maple-and-main", "--topic", "Knowing when dough has proofed", "--identity", "person",

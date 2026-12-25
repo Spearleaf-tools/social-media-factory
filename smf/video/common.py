@@ -24,6 +24,7 @@ from smf.studio.files import as_brand          # noqa: F401  (re-exported: every
 from smf.brands import replace_patiently
 
 TRANSCRIPT_FILE = "transcript.json"
+CLIPPED_BEFORE = "clipped-before.txt"         # in a recording's folder: its clips were made in an earlier system
 READABLE_FILE = "transcript-timestamped.txt"
 ON_CAMERA_FILE = "transcript-on-camera.txt"
 PLAIN_FILE = "transcript.txt"
@@ -135,7 +136,7 @@ def read_json(path, what):
         raise VideoError("%s could not be found." % what)
     except ValueError:
         raise VideoError("%s is damaged and cannot be read. Nothing was changed. "
-                         "Ask Claude to look at it before going on." % what)
+                         "Ask your AI assistant to look at it before going on." % what)
 
 
 # ----------------------------------------------------------------------------- timestamps

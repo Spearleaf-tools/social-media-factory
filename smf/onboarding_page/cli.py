@@ -1,16 +1,19 @@
 """cli.py - `factory.py onboard-page`: onboarding on its own page, and the agent's side of the hand-off.
 
     onboard-page [--draft FILE | --demo] [--brand ID] [--port N] [--no-browser] [--layout one-page|steps|classic]
-                         start the page (keeps running; start it in the background). The page is design B,
-                         one question at a time; --layout one-page opens design A (every question on one long
-                         page) and --layout classic the first page (eight questions)
+                         start the page (keeps running; start it in the background). It opens inside Mission
+                         Control, which is started if it is not open. The page is design B, one question at a
+                         time; --layout one-page opens design A (every question on one long page) and --layout
+                         classic the first page (eight questions), both at an address of their own
+    onboard-page --resume [--port N] [--no-browser]
+                         open the page again where they left off, when it stopped before they finished a new brand
     onboard-page --wait  wait until the person clicks Finish. Prints "complete" and the answers file,
                          or "still answering" after about 9 minutes: then simply run it again
     onboard-page --status    in progress / complete / finished / stopped, never the answers
     onboard-page --result FILE   hand the page the result once the brand is built and checked
     onboard-page --brand-answers FILE   turn the confirmed answers into new-brand / update-brand answers
                          (writes FILE, and FILE's voice samples next to it, word for word)
-    onboard-page --summary BRAND        write brand-summary.html in that brand's folder
+    onboard-page --summary BRAND        write brand-summary.html in that brand's folder, and say its address
     onboard-page --stop  close the page once the person has seen the result
 
 --wait is used twice: once until they click Finish ("complete"), and once after --result until their
@@ -37,6 +40,7 @@ def _parser():
     act = p.add_mutually_exclusive_group()
     act.add_argument("--wait", action="store_true", help="wait until the person finishes the page")
     act.add_argument("--status", action="store_true", help="where the onboarding page is up to")
+    act.add_argument("--resume", action="store_true", help="open the latest unfinished page again, where they left off")
     act.add_argument("--result", metavar="FILE", help="hand the page the built brand's result")
     act.add_argument("--stop", action="store_true", help="close the onboarding page")
     act.add_argument("--brand-answers", metavar="FILE", help="write the confirmed answers as brand answers")
@@ -100,6 +104,11 @@ def cli_onboard_page(args):
             else:
                 print("stopping: the onboarding page will close within a second.")
             return 0
+        if a.resume:
+            if a.draft or a.demo or a.brand:
+                raise S.SessionError("--resume opens the last page as it was, so use it on its own.")
+            from smf.onboarding_page import server
+            return server.serve(port=a.port, open_browser=not a.no_browser, resume=True)
         if a.demo and not a.draft:                  # a made-up bakery with a book: "What we found", quotes, the order
             a.draft = os.path.join(os.path.dirname(os.path.abspath(__file__)), "demo_draft.json")
         draft = _read_file(a.draft, "The website draft") if a.draft else None
@@ -208,6 +217,8 @@ def _brand_answers(out_path, answers_file=None):
                                  "Open the page again (onboard-page --brand %s): it shows the brand's newer values to "
                                  "check, and keeps the person's answers beside them." % intake["brand"])
     name, answers, notes, voice_md = to_brand.build(intake, current=current)
+    if not answers_file and not intake.get("brand") and intake.get("browser_timezone"):
+        answers["browser_timezone"] = intake["browser_timezone"]    # brands.create checks it again, and may not need it
     S.write_json(out_path, answers)
     print("Brand answers: %s" % out_path)
     print("Name: %s" % (name or "(not confirmed: ask for it in the chat)"))
@@ -261,19 +272,27 @@ def _keep_answers(brand_id, answers_file=None):
 def _summary(brand_id):
     from smf import brands
     from smf.onboarding_page import summary
-    session = S.load_session()
     left = []
-    if session is not None:
-        try:
+    try:
+        # The brand's own kept answers first: the latest page may have been for another brand.
+        kept = S.brand_answers_path(brands.load(brand_id))
+        session = S.load_session()
+        if os.path.isfile(kept):
+            left = S.placeholders(S.read_json(kept))
+        elif session is not None:
             left = S.placeholders(S.load_intake(session))
-        except S.SessionError:
-            left = []
+    except (S.SessionError, brands.BrandError, OSError, ValueError):
+        left = []
     try:
         path = summary.build(brand_id, placeholders=left)
     except brands.BrandError as e:
         print(str(e))
         return 1
+    from smf.board_all import door
     print("Summary: %s" % path)
+    print("Show it to them at: %ssummary/%s/" % (door.URL, brand_id))
+    if door.who_has() != "us":
+        print("Mission Control is not open, so open it first: factory.py boards")
     return 0
 
 

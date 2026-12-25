@@ -23,11 +23,11 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from smf.studio.lint import Rules
+from smf.studio.lint import Rules, claim_words, straight_quotes
 from smf.video.common import VideoError, as_brand, norm_token
 
 PASS, HOLD, DROP = "PASS", "HOLD", "DROP"
-_RANK = {PASS: 0, HOLD: 1, DROP: 2}
+_RANK = {PASS: 0, "SHIP": 0, HOLD: 1, DROP: 2}        # SHIP is how a cut list and its reports write PASS
 
 # How far either side of an off-camera voice is kept out of a clip. A transcriber's "the voice
 # changed here" is a decision about labels, not the moment the sound stops, so the bare boundary
@@ -74,6 +74,13 @@ HEALTH_PACK = [
 ]
 PACKS = {"generic": [], "health": HEALTH_PACK}
 
+
+def pack_patterns(pack, doses_with_disclaimer=False):
+    """A pack's (status, why, pattern) rows. `compliance.doses_with_disclaimer: true` is a brand's own decision that an
+    exact dose may go out with its disclaimer and a sign-off: it is then held like any other claim, never waved through."""
+    return [(HOLD if doses_with_disclaimer and why == "a specific dose" else status, why, rx)
+            for status, why, rx in PACKS.get(pack, [])]
+
 # Where a HOLD clip's disclaimer goes. ON_SCREEN is the default: drawn on the picture for the whole
 # clip (and, as always, in the words under it). IN_WORDS is the brand's choice
 # (`compliance.disclaimer_on_screen: false`): the picture stays clean and the disclaimer has to OPEN
@@ -117,8 +124,8 @@ class GateRules:
         if pack not in PACKS:
             raise VideoError("%s asks for a compliance pack called '%s', which this copy of the Factory does "
                              "not have. The packs are: %s." % (brand.name, pack, ", ".join(sorted(PACKS))))
-        drop = [t.strip().lower() for t in comp.get("drop_terms") or [] if t and t.strip()]
-        hold = [t.strip().lower() for t in comp.get("hold_terms") or [] if t and t.strip()]
+        drop = [claim_words(t) for t in comp.get("drop_terms") or [] if t and t.strip()]
+        hold = [claim_words(t) for t in comp.get("hold_terms") or [] if t and t.strip()]
         if regulated not in ("none", "health") and not drop and not hold:
             raise VideoError("%s works in a regulated field (%s) but has no compliance rules yet, so clips cannot "
                              "be checked. In the brand's settings, list the claims that must never be published "
@@ -130,7 +137,8 @@ class GateRules:
                     # Only a plain `false` moves it. Anything else, a missing key, a typo, the word
                     # "false" in quotes, keeps the disclaimer on the picture, as it always was.
                     disclaimer_on_screen=comp.get("disclaimer_on_screen") is not False)
-        rules._patterns = [(status, why, re.compile(rx, re.IGNORECASE)) for status, why, rx in PACKS[pack]]
+        rules._patterns = [(status, why, re.compile(rx, re.IGNORECASE))
+                           for status, why, rx in pack_patterns(pack, comp.get("doses_with_disclaimer") is True)]
         rules._never = list(Rules.for_brand(brand)._never_patterns)
         return rules
 
@@ -147,7 +155,7 @@ def check(text, rules):
     attention, and letting a bad claim through costs far more."""
     if not isinstance(rules, GateRules):
         raise TypeError("check() needs the brand's GateRules (GateRules.for_brand(brand)); there is no default brand")
-    text = (text or "").replace("\u2019", "'")
+    text = straight_quotes(text or "")            # the brand's own lines and names are kept with straight quotes too
     found = []
     for term in rules.drop_terms:
         if _term_pattern(term).search(text):

@@ -180,6 +180,10 @@ def make_clips(brand, recording, cut_list_path=None, only=None, dry_run=False, l
     policy.require_checkable()
     path = cut_list_path or output_dir(brand, recording, CUT_LIST_FILE)
     cl = cutlist.load(path)
+    if only:                 # with three people, another clip may belong to a pair of cameras not lined up now
+        wanted = {str(o).strip().upper() for o in only}
+        asked = {c.body.key for c in cl.clips() if c.id.upper() in wanted}
+        cl.bodies = [b for b in cl.bodies if b.key in asked] or cl.bodies
     findings = cutlist.validate(cl, transcript, brand, recording=recording, policy=policy, check_files=False)
     findings += reference_findings(cl, brand, recording, files)
     if not cutlist.is_valid(findings):

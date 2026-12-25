@@ -26,6 +26,7 @@ import sqlite3
 import sys
 import tempfile
 import time
+from zoneinfo import ZoneInfo, available_timezones
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLIENT_DIR = os.path.join(ROOT, "Client")
@@ -161,7 +162,7 @@ def validate(data):
             problems.append("'%s' is on both the never-mention list and the own-brands list" % n)
     for text in _all_strings(data):
         if "TODO" in text:
-            warnings.append("some answers are still placeholders (look for TODO)")
+            warnings.append("some answers are still to fill in")
             break
     for offer in data.get("offers", []):
         if isinstance(offer, dict) and not (offer.get("link") or "").strip():
@@ -357,6 +358,15 @@ def _all_strings(node):
 
 
 # ----------------------------------------------------------------------------- the Brand object
+def own_file(folder, name):
+    """Where `name` in `folder` is, or None unless it is a file that really lives there: not a link, and not in a place
+    a link leads out to. For anything sent to a browser, where a link could hand over any file on this computer."""
+    path, home = os.path.join(folder, name), os.path.normcase(os.path.realpath(folder))
+    if os.path.islink(path) or not os.path.normcase(os.path.realpath(path)).startswith(home + os.sep):
+        return None
+    return path if os.path.isfile(path) else None
+
+
 class Brand(object):
     def __init__(self, brand_id, home, data):
         self.id = brand_id
@@ -403,13 +413,16 @@ class Brand(object):
 
     def platforms_for(self, identity_id):
         """Platforms this identity posts on, in a stable order. Drives the drip rotation.
-        With no accounts linked yet, a sensible default set so planning and writing still work."""
+        With no accounts linked yet, the ones chosen for it in onboarding, or three usual ones when none were."""
         self.identity(identity_id)
         seen = []
         for t in self.targets(identity_id):
             if t["platform"] not in seen:
                 seen.append(t["platform"])
-        return seen or ["linkedin", "instagram", "facebook"]
+        intended = self.data.get("intended_platforms")
+        chosen = intended.get("by_speaker") if isinstance(intended, dict) else None
+        chosen = chosen.get(identity_id) if isinstance(chosen, dict) else None
+        return seen or (list(chosen) if isinstance(chosen, list) else []) or ["linkedin", "instagram", "facebook"]
 
     def target(self, identity_id, platform):
         """Exact (identity, platform) account, or a BrandError. Never guesses, never falls back."""
@@ -421,7 +434,18 @@ class Brand(object):
 
     @property
     def timezone(self):
-        return self.data.get("accounts", {}).get("timezone") or "America/New_York"
+        return self.data.get("accounts", {}).get("timezone") or FALLBACK_ZONE
+
+    @property
+    def times_note(self):
+        """Which clock this brand's post times are on, as a sentence, wherever they are shown."""
+        came = self.data.get("accounts", {}).get("timezone_from")
+        if came == "computer":
+            return "Times are in %s, from this computer. To change it, say \u201c%s\u201d in the chat." % (zone_words(self.timezone), ZONE_SENTENCE)
+        if came == "unknown":
+            return ("This computer did not say which time zone it is in, so times are in %s for now. Say \u201c%s\u201d in the "
+                    "chat to put that right." % (zone_words(self.timezone), ZONE_SENTENCE))
+        return "Times are shown in %s time." % self.timezone
 
     @property
     def posting_windows(self):
@@ -458,7 +482,7 @@ def _read_master(home):
         raise BrandError("this folder has no brand settings file")
     except ValueError as e:
         raise BrandError("the brand settings file is damaged and cannot be read (%s). "
-                         "Nothing was changed. Ask Claude to repair it." % e)
+                         "Nothing was changed. Ask your AI assistant to repair it." % e)
 
 
 def list_brands():
@@ -577,6 +601,52 @@ def _write_json_atomic(path, data):
     write_text_atomic(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
 
+# ----------------------------------------------------------------------------- the clock post times are on
+FALLBACK_ZONE = "America/New_York"                      # so the tools can carry on; never without `times_note` saying so
+ZONE_SENTENCE = "My time zone is \u2026"
+ZONE_NAMES = {"America/New_York": "Eastern Time", "America/Chicago": "Central Time", "America/Denver": "Mountain Time",
+              "America/Los_Angeles": "Pacific Time", "America/Anchorage": "Alaska Time", "Pacific/Honolulu": "Hawaii Time",
+              "UTC": "UTC", "Etc/UTC": "UTC"}
+
+
+def zone_words(zone):
+    """A zone as a person says it: "Central Time", or the city it is named after: "Paris time"."""
+    return ZONE_NAMES.get(zone) or zone.split("/")[-1].replace("_", " ") + " time"
+
+
+def known_zone(name):
+    """Whether this computer's clock knows this proper name. For a name nobody has checked yet, of any kind."""
+    return isinstance(name, str) and name in available_timezones()
+
+
+def computers_timezone(link="/etc/localtime", file="/etc/timezone"):
+    """The time zone this computer is set to, by its proper name ("America/Chicago"), or "" when it does not say.
+    A Mac or Linux computer says it in a link, some Linux ones in a small file. Windows has neither, and its own names
+    ("Central Standard Time") are not these: there the answer is "", and a new brand
+    goes by what the onboarding page's browser said; with no page opened, the person is told and asked."""
+    found = [os.path.realpath(link).replace(os.sep, "/").rpartition("zoneinfo/")[2]]
+    try:
+        with open(file, encoding="utf-8") as f:
+            found.append(f.read(100).strip())
+    except (OSError, ValueError):
+        pass
+    return next((name for name in found if known_zone(name)), "")
+
+
+def _take_zone(data, answers):
+    """A zone the person gave is theirs, no longer "from this computer". One no clock knows is refused."""
+    accounts = answers.get("accounts") or {}
+    if not accounts.get("timezone"):
+        return
+    try:
+        ZoneInfo(accounts["timezone"])
+    except (KeyError, ValueError, OSError, TypeError):
+        raise BrandError("That change was not saved: '%s' is not a time zone's proper name. Use one such as America/Chicago "
+                         "or Europe/London." % accounts["timezone"])
+    if "timezone_from" not in accounts:
+        data["accounts"].pop("timezone_from", None)
+
+
 def blank_master(brand_id, name):
     return {
         "schema_version": 1, "id": brand_id, "name": name,
@@ -596,7 +666,7 @@ def blank_master(brand_id, name):
                               "muted": "#6B7280", "rule": "#E5E7EB", "accent": "#2563EB", "accent2": "#0F766E"},
                    "fonts": {"display": "Inter", "body": "Inter", "mono": "Geist Mono"},
                    "wordmark": name, "handle": "", "logo": "", "formats_enabled": []},
-        "accounts": {"provider": "none", "timezone": "America/New_York",
+        "accounts": {"provider": "none", "timezone": FALLBACK_ZONE,
                      "posting_windows": ["06:30", "10:00", "12:00", "17:00", "18:00"], "targets": []},
         "video": {"inbox_folder": "Inputs/Edited", "music_folder": "", "host_names": [], "allow_mirror": False},
         "wants": [],
@@ -640,6 +710,10 @@ def create(brand_id, name, answers=None):
         raise BrandError("a brand called '%s' already exists. Nothing was changed." % brand_id)
 
     data = blank_master(brand_id, name)
+    answers = dict(answers or {})
+    browsers = answers.pop("browser_timezone", None)        # from the onboarding page: only ever a new brand's starting point
+    here = computers_timezone() or (browsers if known_zone(browsers) else "")
+    data["accounts"].update({"timezone": here, "timezone_from": "computer"} if here else {"timezone_from": "unknown"})
     if answers:
         given = (answers.get("visual") or {}).get("colors")
         if given:
@@ -647,6 +721,7 @@ def create(brand_id, name, answers=None):
             # placeholder greys, so three chosen colours are enough to look coherent.
             data["visual"]["colors"] = {}
         _deep_update(data, answers)
+        _take_zone(data, answers)
         data["id"], data["schema_version"] = brand_id, 1
 
     for bucket in BUCKETS:
@@ -731,10 +806,12 @@ def update(brand_id, answers):
     Validates BEFORE writing: a change that would break the brand is refused and nothing on disk changes."""
     brand = load(brand_id, allow_invalid=True)
     data = copy.deepcopy(brand.data)
+    answers = {k: v for k, v in answers.items() if k != "browser_timezone"}     # never an existing brand's
     given = (answers.get("visual") or {}).get("colors")
     if given and set(given) >= {"ground", "ink", "accent"}:
         data["visual"]["colors"] = {}
     _deep_update(data, answers, by_id=True)
+    _take_zone(data, answers)
     data["id"], data["schema_version"] = brand_id, 1
     problems, _warnings = validate(data)
     if problems:
@@ -1072,7 +1149,7 @@ def cli_check(args):
         return rc
     ids = words or list_brands()
     if not ids:
-        print("No brands yet. Ask Claude to onboard one.")
+        print("No brands yet. Say 'onboard my brand' in the chat to add one.")
         return 0
     bad = 0
     for bid in ids:
@@ -1124,7 +1201,7 @@ def cli_sync(args):
             return 2
         ids = list_brands()
         if not ids:
-            print("No brands yet. Ask Claude to onboard one.")
+            print("No brands yet. Say 'onboard my brand' in the chat to add one.")
             return 0
     elif not ids:
         found = list_brands()

@@ -523,7 +523,7 @@ class TestAddMoreAnyTime(unittest.TestCase):
         again["answers"]["voice_samples"] = [{"id": "vs-9", "text": "A new one.", "status": "confirmed", "source": "typed"}]
         md = T.voice_markdown(again)                     # even with no restored entries left, the file is kept
         self.assertTrue(md.startswith(text.rstrip()))
-        self.assertIn("## Sample 2 (typed on the onboarding page)", md)
+        self.assertIn("## Sample 2 (typed during onboarding)", md)
 
     def test_a_sample_with_a_heading_survives_word_for_word(self):
         import os
@@ -1106,7 +1106,7 @@ class TestPhaseHTheEndAndTheSmallItems(unittest.TestCase):
 
     def test_both_designs_end_with_the_last_tap(self):
         self.assertIn("Write my first post", self.engine)
-        self.assertIn('api("closing", { choice: k === "first" ? "first-post" : "done" })', self.engine)
+        self.assertIn('api("closing", { choice: k === "first" ? "first-post" : k })', self.engine)
         self.assertIn('if (!r.ok) { return', self.engine)                      # a failed build shows no success buttons
         for page in ("steps.html", "one-page.html"):
             text = (STATIC / page).read_text(encoding="utf-8")
@@ -1154,7 +1154,7 @@ class TestPhaseHTheEndAndTheSmallItems(unittest.TestCase):
                     "Research": ["research"], "Planning": ["plan-content"], "Talking points": ["talking-points"],
                     "Onboarding": ["onboard-brand"], "Review": ["review"], "Results": ["check-results"]}
         by_id = {"V02": ["make-clips", "clip-versions"], "V03": ["make-clips", "clip-versions"], "W06": ["clip-versions"],
-                 "O02": ["export-folder"], "O03": ["schedule-posts"], "O04": ["daily-shorts"], "O05": ["tiktok-test-promote"], "O07": []}
+                 "O02": ["export-folder"], "O03": ["schedule-posts"], "O04": ["daily-shorts"], "O05": ["tiktok-test-promote"], "O07": ["dm-funnel"]}
         cat = json.loads((STATIC.parents[1] / "content_catalogue.json").read_text(encoding="utf-8"))
         for it in cat["items"]:
             self.assertEqual(it["implements"], by_id.get(it["id"], reviewed.get(it["route"])), it["id"])

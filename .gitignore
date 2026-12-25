@@ -6,6 +6,7 @@ keys.env
 
 # --- the Social Media Factory's own install and scratch space
 .factory/
+.claude/worktrees/
 # Troubleshooting reports (HELP.md) stay on this computer until the person chooses to send one.
 Feedback/
 .venv/
@@ -34,8 +35,7 @@ Client/maple-and-main/Studio/*
 Client/maple-and-main/Inputs/*
 !Client/maple-and-main/Inputs/Questions/
 
-
-# --- An owner's thinking journal stays on their computer, even in the shared brands above:
+# --- An owner's thinking journal stays on their computer, even in the example brand above:
 # it can hold private entries. (Its half-saved copy too.)
 Client/*/Brand/journal.md
 Client/*/Brand/journal.md.saving
@@ -47,6 +47,9 @@ Client/*/Brand/journal.md.saving
 *.mp3
 *.wav
 *.m4a
+# ...except the starter sounds, which ship with the Factory (listed in smf/BINARIES.lock)
+!smf/video/sound_library/**/*.mp3
+!smf/video/sound_library/**/*.wav
 *.log
 *.db
 *.sqlite

@@ -1,4 +1,4 @@
-"""video_miner.py - turn ONE video into a folder Claude can read for facts, numbers and lessons.
+"""video_miner.py - turn ONE video into a folder the assistant can read for facts, numbers and lessons.
 
 No key, no paid service, no text-recognition program to install. The steps:
 
@@ -12,8 +12,8 @@ No key, no paid service, no text-recognition program to install. The steps:
 THE LAW THIS TOOL SERVES
 A number is quoted exactly, with its timestamp, or it does not ship. This tool therefore never
 tries to READ the screen. Reading small type off video is unreliable, and an unreliable reading
-of a number is worse than none. Instead it hands Claude the stills themselves, in order, each
-beside the words spoken at that moment, and Claude reads the pictures. The transcript is a guide
+of a number is worse than none. Instead it hands the assistant the stills themselves, in order, each
+beside the words spoken at that moment, and the assistant reads the pictures. The transcript is a guide
 to where things are; a spoken number is marked to be checked against the audio at its timestamp,
 because a speech model can hear "fifteen" as "fifty".
 
@@ -311,7 +311,7 @@ def render_index(brand, title, rows, stats, transcript):
              "**%d stills kept of %d taken.** %d absorbed because nothing changed, %d because it was the same scene "
              "with a small change too soon after the last still." % (
                  stats["kept"], stats["taken"], stats["absorbed_same"], stats["absorbed_moved"]), "",
-             "## How Claude reads this", "",
+             "## How your AI assistant reads this", "",
              "1. **Open the stills and read them.** The text on screen is not written out anywhere in this folder, "
              "on purpose: a machine reading of small type gets numbers wrong. Read each still yourself.",
              "2. Start with the rows marked **a number is spoken here**, then every **new scene**. Rows marked "
@@ -337,7 +337,7 @@ FACTS = """# Facts and lessons: {title}
 Source: {source}
 Length: {length}. Stills kept: {kept}. Transcript: {made_with}.
 
-**Not filled in yet.** Claude fills this in with you by reading `index.md`, the stills in `frames/` and
+**Not filled in yet.** Your AI fills this in with you by reading `index.md`, the stills in `frames/` and
 `transcript.md`.
 
 ## The rules for this page

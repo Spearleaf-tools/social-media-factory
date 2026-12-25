@@ -404,7 +404,7 @@
                 "type": "string",
                 "pattern": "^#[0-9A-Fa-f]{6}$"
               },
-              "about": "colours Claude collected from the website's styles: offered as suggestions, the person picks which plays which part"
+              "about": "colours the assistant collected from the website's styles: offered as suggestions, the person picks which plays which part"
             },
             "background": {
               "type": "string",
@@ -2945,10 +2945,54 @@
             },
             "suggestions": {
               "type": "object",
-              "about": "only for 'Something else': Claude's suggestions from the description, allowlisted fields only"
+              "about": "only for 'Something else': the assistant's suggestions from the description, allowlisted fields only",
+              "properties": {
+                "suggestions": {
+                  "type": "object",
+                  "properties": {
+                    "platforms": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "linkedin",
+                          "instagram",
+                          "facebook",
+                          "tiktok",
+                          "youtube",
+                          "twitter"
+                        ]
+                      }
+                    }
+                  }
+                },
+                "palettes": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "background": {
+                        "type": "string",
+                        "pattern": "^#[0-9A-Fa-f]{6}$",
+                        "about": "a colour like #1B4D3E"
+                      },
+                      "text": {
+                        "type": "string",
+                        "pattern": "^#[0-9A-Fa-f]{6}$",
+                        "about": "a colour like #1B4D3E"
+                      },
+                      "accent": {
+                        "type": "string",
+                        "pattern": "^#[0-9A-Fa-f]{6}$",
+                        "about": "a colour like #1B4D3E"
+                      }
+                    }
+                  }
+                }
+              }
             }
           },
-          "about": "rev 12 N3: the starter pack the suggestions came from (id 'custom' when Claude suggested from the description)"
+          "about": "rev 12 N3: the starter pack the suggestions came from (id 'custom' when the assistant suggested from the description)"
         },
         "topic_ideas": {
           "type": "array",
@@ -3064,7 +3108,15 @@
                 "about": "the pages, documents or idea ids it came from"
               },
               "platform": {
-                "type": "string"
+                "type": "string",
+                "enum": [
+                  "linkedin",
+                  "instagram",
+                  "facebook",
+                  "tiktok",
+                  "youtube",
+                  "twitter"
+                ]
               }
             }
           }
@@ -3438,7 +3490,7 @@
         },
         "inventory": {
           "type": "object",
-          "about": "rev 13 M3: what Claude read from the owner's material, and what it gave each question",
+          "about": "rev 13 M3: what the assistant read from the owner's material, and what it gave each question",
           "properties": {
             "sources": {
               "type": "array",
@@ -3521,7 +3573,7 @@
     },
     "followups": {
       "type": "object",
-      "about": "one prepared follow-up question per drafted answer that reads generic, by the page's field id (fields.json), e.g. {\"what_you_do\": \"Give one example from your own work.\"}. Written by Claude with the website draft; shown under that answer, never as a pop-up, and never suggesting an answer"
+      "about": "one prepared follow-up question per drafted answer that reads generic, by the page's field id (fields.json), e.g. {\"what_you_do\": \"Give one example from your own work.\"}. Written by the assistant with the website draft; shown under that answer, never as a pop-up, and never suggesting an answer"
     }
   }
 }

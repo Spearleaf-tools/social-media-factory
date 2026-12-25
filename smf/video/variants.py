@@ -24,8 +24,9 @@ RECIPES ARE DATA (`RECIPES` below). A recipe sets these dials, and nothing else 
               cannot be trusted to notice. The text this engine draws is added after the flip
     trim      up to a second off the head or the tail, and only out of silence the clip report
               shows is there. Never a word
-    music     a bed from the brand's OWN `video.music_folder`, quietly under the voice. No music
-              ships with the Factory
+    music     a bed quietly under the voice: the brand's own (`video.music_folder`), or, when it
+              has none, the starter beds its settings name (`video.starter_music`). Neither is
+              there until somebody says so, and then there is no music
 
 `plan_variants` picks n recipes per clip, in an order fixed by a seed, so that every two versions
 of a clip differ on at least three dials AS THEY WILL REALLY BE APPLIED: a dial that is switched
@@ -34,6 +35,11 @@ off for this brand or this clip (mirror, music, trim) does not count as a differ
 THE MANIFEST IS WRITTEN BEFORE ANYTHING IS RENDERED, from the clip report, and it is the only thing
 the renderer reads. Which clip a file came from, its gate, its disclaimer and its sign-off are
 recorded at the moment they are known. They are never worked out afterwards from file names.
+
+EVERY VERSION COMES OUT EQUALLY LOUD (`LOUDNESS`). The finished sound, voice and any bed together,
+is measured first, then moved up or down by one fixed amount with a peak limiter behind it. One fixed
+amount rather than a live leveller, so a quiet pause is never pumped up. A clip measuring below
+`SILENT_BELOW` is left as it is: turning silence up only makes hiss.
 
 TEXT GOES ON LAST. Flip, crop, zoom, colour and pace are applied to the picture first and the
 text is laid over the result, so no dial can stretch, flip or tint a word.
@@ -61,7 +67,7 @@ import shutil
 import tempfile
 import time
 
-from smf.video import cutlist, gate, overlays
+from smf.video import cutlist, edit_rules, gate, overlays, sounds
 from smf.video.fine_cut import probe_fps
 from smf.video.common import (Transcript, VideoError, as_brand, fmt_ts, has_audio, locate, output_dir,
                               probe_duration, probe_shape, programs, read_json, resolve, run, words_in_clip,
@@ -82,8 +88,17 @@ SPEED_RANGE = (1.0, 1.08)
 PITCH_RANGE = (0.98, 1.02)
 ZOOM_RANGE = (1.0, 1.06)
 MUSIC_MOST = 0.18
+MUSIC_FADE = 0.5               # seconds the music takes to leave at the end of a full edit
+# shortcut: one level for every effect, against a voice of ordinary loudness (playbooks/sound.md); measure the
+# voice first and set it from that if effects ever come out loud over a quiet recording.
+EFFECT_LEVEL = 0.08
 AUDIO_RATE = 48000
-AUDIO_FILES = (".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg")
+LOUDNESS = {"lufs": -14.0, "true_peak": -1.5}     # what every finished version is levelled to
+SILENT_BELOW = -50.0           # LUFS. Quieter than this is no speech at all, and is not turned up
+PEAK_ROOM = 0.5                # dB the limiter first holds under true_peak, for what packing the sound adds back
+PEAK_TRIES = 4                 # how many times the limiter is set lower before a version is given up
+LIMITER_WAIT = 0.005           # seconds the limiter looks ahead
+SOUND_BITRATE = "192k"         # at 160k the packing itself pushed limited peaks over full, by up to 3 dB
 ENCODE = {"preset": "veryfast", "crf": "19"}
 
 EQ = {"none": "", "air": "highshelf=f=7000:g=1.5", "presence": "equalizer=f=3000:t=q:w=1.2:g=1.2",
@@ -91,6 +106,10 @@ EQ = {"none": "", "air": "highshelf=f=7000:g=1.5", "presence": "equalizer=f=3000
 GRADE = {"none": "", "warm": "colorbalance=rs=0.04:gs=0.01:bs=-0.04,eq=saturation=1.05",
          "cool": "colorbalance=rs=-0.03:bs=0.04,eq=saturation=1.03"}
 VIGNETTE = "vignette=angle=PI/5"
+
+# A clip report's `made_with` when each short is already laid out for the whole upright frame, a shared screen and
+# a face in one picture. Any crop cuts one of them, and a flipped screen reads backwards.
+FACE_AND_SCREEN = "face and screen"
 
 RECIPES = [
     {"id": "clean", "format": "fullbleed", "speed": 1.00, "pitch": 1.000, "eq": "none", "zoom": 1.00,
@@ -265,6 +284,12 @@ def once(make):
     return get
 
 
+def _graphics():
+    """The part that puts designed graphics on a clip. It reads this file, so it is loaded when asked for."""
+    from smf.video import motion_clip
+    return motion_clip
+
+
 def planned_length(clip):
     return round(sum(end - start for start, end in clip.get("pieces") or []), 3)
 
@@ -275,32 +300,8 @@ def mirror_allowed(brand):
 
 
 def music_beds(brand):
-    """(files, note). The brand's OWN music folder: inside the brand, or a full path the brand
-    wrote down. Never another brand's folder, never anything that ships with the Factory."""
-    from smf import brands as B
-    raw = str((brand.data.get("video") or {}).get("music_folder") or "").strip()
-    if not raw:
-        return [], ""
-    expanded = os.path.expanduser(raw)
-    if os.path.isabs(expanded) or re.match(r"^[A-Za-z]:[\\/]", expanded):
-        folder = expanded
-    else:
-        parts = [p for p in re.split(r"[\\/]+", raw) if p not in ("", ".")]
-        if not parts or any(p == ".." for p in parts):
-            return [], "The music folder in %s's settings climbs out of the brand folder, so no music was used." % brand.name
-        folder = os.path.join(brand.home, *parts)
-    real, home, clients = (os.path.normcase(os.path.realpath(p)) for p in (folder, brand.home, B.CLIENT_DIR))
-    inside_brand = real == home or real.startswith(home + os.sep)
-    if not inside_brand and (real == clients or real.startswith(clients + os.sep)):
-        return [], "That music folder belongs to another brand, so no music was used."
-    if not os.path.isdir(folder):
-        return [], "The music folder in %s's settings could not be found, so the versions have no music." % brand.name
-    beds = []
-    for root, dirs, names in os.walk(folder):
-        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
-        beds += [os.path.join(root, n) for n in sorted(names)
-                 if not n.startswith(".") and os.path.splitext(n)[1].lower() in AUDIO_FILES]
-    return beds, ("" if beds else "The music folder is empty, so the versions have no music.")
+    """(files, note): the brand's own music, or the starter beds its settings ask for (sounds.py has the rule)."""
+    return sounds.clip_beds(brand)
 
 
 # ----------------------------------------------------------------------------- recipes
@@ -350,7 +351,14 @@ def axes_apart(a, b):
             (bool(b[axis]) if axis == "music" else b[axis])]
 
 
-def choose_recipes(n, seed_text, mirror_ok=False, beds=(), slack=None, library=None):
+def full_edit_library(E):
+    """The recipes for a clip that has a full edit: music under every version, the voice left alone when the brand says
+    so, and the plain one first, because the edit already is the look."""
+    voice = {"pitch": 1.0, "eq": "none"} if E["voice"] == "as recorded" else {}
+    return [dict(r, format="fullbleed", music=E["music"], **voice) for r in RECIPES]
+
+
+def choose_recipes(n, seed_text, mirror_ok=False, beds=(), slack=None, library=None, first=""):
     """n recipes in an order fixed by `seed_text`, every two of them at least MIN_AXES_APART dials
     apart as they will really be applied. The same seed always gives the same answer."""
     library = list(library or RECIPES)
@@ -358,7 +366,7 @@ def choose_recipes(n, seed_text, mirror_ok=False, beds=(), slack=None, library=N
         raise VideoError("Ask for between 1 and %d versions of a clip." % MAX_VERSIONS)
 
     def order(recipe):
-        return hashlib.sha256(("%s|%s" % (seed_text, recipe["id"])).encode("utf-8")).hexdigest()
+        return recipe["id"] != first, hashlib.sha256(("%s|%s" % (seed_text, recipe["id"])).encode("utf-8")).hexdigest()
     chosen = []
     for recipe in sorted(library, key=order):
         candidate = effective(recipe, mirror_ok, beds, slack)
@@ -371,11 +379,14 @@ def choose_recipes(n, seed_text, mirror_ok=False, beds=(), slack=None, library=N
 
 
 # ----------------------------------------------------------------------------- where the person is
-def find_face(path, shape, duration, samples=FACE_SAMPLES):
+def find_face(path, shape, duration, samples=FACE_SAMPLES, window=None):
     """{"found", "x", "y", "h", "seen_in", "looked_at", "by", "note"}: the middle of the largest face, as
     shares of the picture as it is SHOWN, taken as the median over frames spread through the clip.
     One frame can catch a turned head or a hand across the face; the median of several does not
-    care. A face seen in fewer than half the frames counts as not found."""
+    care. A face seen in fewer than half the frames counts as not found.
+
+    `window` (from, to) looks at that stretch only, and adds "box": the smallest (left, top, right,
+    bottom), in shares, that holds EVERY face seen in it, for keeping something off all of them."""
     nothing = {"found": False, "x": 0.5, "y": 0.5, "h": 0.0, "seen_in": 0, "looked_at": 0, "by": "", "note": NO_FINDER}
     if not os.path.isfile(FACE_MODEL) or duration <= 0.5:
         return nothing                                              # and the imaging library is never even loaded
@@ -392,17 +403,18 @@ def find_face(path, shape, duration, samples=FACE_SAMPLES):
     except Exception:
         pass
     ff, _fp = programs()
+    begin, span = (window[0], window[1] - window[0]) if window else (duration * 0.06, duration * 0.88)
     width = 640
     height = int(round(width * shape["height"] / float(shape["width"]) / 2.0)) * 2
-    r = run([ff, "-v", "error", "-ss", "%.3f" % (duration * 0.06), "-i", path, "-t", "%.3f" % (duration * 0.88),
-             "-vf", "fps=%.5f,scale=%d:%d" % (samples / (duration * 0.88), width, height),
+    r = run([ff, "-v", "error", "-ss", "%.3f" % begin, "-i", path, "-t", "%.3f" % span,
+             "-vf", "fps=%.5f,scale=%d:%d" % (samples / span, width, height),
              "-f", "rawvideo", "-pix_fmt", "bgr24", "-"], "look for a face in '%s'" % os.path.basename(path), binary=True)
     size = width * height * 3
     frames = [np.frombuffer(r.stdout[i:i + size], dtype="uint8").reshape(height, width, 3)
               for i in range(0, len(r.stdout) - size + 1, size)]
     if not frames:
         return dict(nothing, note=NO_FACE)
-    xs, ys, hs = [], [], []
+    xs, ys, hs, boxes = [], [], [], []
     try:
         detector = cv2.FaceDetectorYN.create(FACE_MODEL, "", (width, height), 0.6, 0.3, 5000)
         for frame in frames:
@@ -413,14 +425,18 @@ def find_face(path, shape, duration, samples=FACE_SAMPLES):
             xs.append((fx + fw / 2.0) / width)
             ys.append((fy + fh / 2.0) / height)
             hs.append(fh / height)
+            boxes += [(f[0] / width, f[1] / height, (f[0] + f[2]) / width, (f[1] + f[3]) / height) for f in faces]
     except Exception:                                               # a damaged model file must not stop a plan
         return dict(nothing, looked_at=len(frames))
     found = len(xs) * 2 >= len(frames)
     if not found:
         return dict(nothing, seen_in=len(xs), looked_at=len(frames), note=NO_FACE)
     mid = lambda v: float(sorted(v)[len(v) // 2])                   # noqa: E731
-    return {"found": True, "x": round(mid(xs), 4), "y": round(mid(ys), 4), "h": round(mid(hs), 4),
-            "seen_in": len(xs), "looked_at": len(frames), "by": "the face finder", "note": ""}
+    out = {"found": True, "x": round(mid(xs), 4), "y": round(mid(ys), 4), "h": round(mid(hs), 4),
+           "seen_in": len(xs), "looked_at": len(frames), "by": "the face finder", "note": ""}
+    if window:
+        out["box"] = [round(float(best(side)), 4) for best, side in zip((min, min, max, max), zip(*boxes))]
+    return out
 
 
 def crop_for(shape, fmt, framing, zoom=1.0):
@@ -475,7 +491,7 @@ def _gate_of(clip, rules, brand):
 
 
 def plan_variants(brand, recording, clip_ids=None, n=3, seed="", no_text_in_footage=False, centre_on=None,
-                  which="auto", face_finder=None, say=None):
+                  which="auto", face_finder=None, say=None, plain=False):
     """Decide the versions of each clip and write the manifest. Nothing is rendered.
 
     no_text_in_footage   a person's statement about THIS recording: nothing readable is in the
@@ -484,6 +500,8 @@ def plan_variants(brand, recording, clip_ids=None, n=3, seed="", no_text_in_foot
     centre_on            {clip id: 0..1}: where the person is, left to right, when a person says so.
     face_finder          replaces the built-in finder: f(path, shape, duration) -> framing dict.
                          Pass False to skip looking.
+    plain                leave a clip's designed graphics off. Only ever a person's choice; without it
+                         a clip whose graphics cannot be used is left out and says why.
     """
     say = say or (lambda _t: None)
     brand = as_brand(brand)
@@ -497,7 +515,9 @@ def plan_variants(brand, recording, clip_ids=None, n=3, seed="", no_text_in_foot
         raise VideoError("The clip report does not say what size the video is, so versions cannot be planned. "
                          "Make the rough cuts again.")
     beds, music_note = music_beds(brand)
-    mirror_ok = mirror_allowed(brand) and bool(no_text_in_footage)
+    E = edit_rules.rules(brand)
+    laid_out = report.get("made_with") == FACE_AND_SCREEN
+    mirror_ok = mirror_allowed(brand) and bool(no_text_in_footage) and not laid_out
     centre_on = {str(k).upper(): float(v) for k, v in (centre_on or {}).items()}
     for cid, where in centre_on.items():
         if not 0.0 <= where <= 1.0:
@@ -522,6 +542,20 @@ def plan_variants(brand, recording, clip_ids=None, n=3, seed="", no_text_in_foot
         status, gate_reasons = _gate_of(clip, rules, brand)
         if status == gate.DROP:
             refused.append({"id": cid, "why": "; ".join(gate_reasons) or "it is marked DROP: this brand never publishes it"})
+            continue
+        designed, design = _graphics().has_design(brand, recording, cid), None
+        if designed and not plain:
+            try:
+                design = _graphics().read(brand, recording, report, cid)
+            except VideoError as e:
+                refused.append({"id": cid, "why": _graphics().NOT_READY % str(e).rstrip(".")})
+                continue
+            # Words on a graphic can need a disclaimer that nothing else in the clip does.
+            status, gate_reasons = gate.stricter(status, design["gate"]), design["gate_reasons"]
+        if E["style"] == edit_rules.FULL and not designed and not plain:
+            refused.append({"id": cid, "why": "it is only trimmed, not edited, and this brand's clips get a full edit. Write it "
+                                              "(motion contract gives the page to work from), or plan with --plain if the person "
+                                              "wants this one as it is"})
             continue
         disclaimer = (clip.get("disclaimer") or "").strip() or (rules.disclaimer if status == gate.HOLD else "")
         sign_off_by = (clip.get("sign_off_by") or "").strip() or (rules.sign_off_by if status == gate.HOLD else "")
@@ -570,9 +604,28 @@ def plan_variants(brand, recording, clip_ids=None, n=3, seed="", no_text_in_foot
         if not framing.get("found") and shape.get("orientation") != "vertical":
             notes.append(framing.get("note") or NO_FACE)
 
+        motion = None
+        if design:
+            try:
+                motion = _graphics().place(brand, design, source, shape, framing,
+                                           disclaimer if where == gate.ON_SCREEN else "")
+            except VideoError as e:
+                refused.append({"id": cid, "why": _graphics().NOT_READY % str(e).rstrip(".")})
+                continue
+            notes += motion["notes"]
+        elif designed:
+            notes.append("%s has designed graphics, and they are left off because that was asked for." % cid)
+
         signed = current_sign_off(brand, recording, report, clip)
+        # A designed graphic is drawn for the whole frame, so every version of such a clip is full frame.
+        # With the format the same for all, the library still keeps every two MIN_AXES_APART dials apart.
+        library = None
+        if laid_out:
+            library = [dict(r, format="fullbleed", zoom=1.0) for r in RECIPES]
+        elif motion:
+            library = full_edit_library(E) if motion.get("full") else [dict(r, format="fullbleed") for r in RECIPES]
         recipes = choose_recipes(n, "%s|%s|%s|%s" % (brand.id, recording, cid, seed), mirror_ok, beds,
-                                 slack_of(words, length))
+                                 slack_of(words, length), library, "clean" if motion and motion.get("full") else "")
         entry = {"id": cid, "source": {"file": locate(brand, source), "cut": kind,
                                        "duration": float(clip.get("actual_duration") or length), "shape": shape},
                  "report_entry": clip, "gate": status, "needs_disclaimer": status == gate.HOLD,
@@ -583,10 +636,14 @@ def plan_variants(brand, recording, clip_ids=None, n=3, seed="", no_text_in_foot
                  "lower_third": " ".join(str(clip.get("lower_third") or "").split()),
                  "framing": framing, "captions": {"words": len(printed), "left_out": left_out},
                  "notes": notes, "versions": []}
+        if motion:
+            entry["motion"] = motion
+        elif designed:
+            entry["plain"] = True
         hashed = int(hashlib.sha256(cid.encode("utf-8")).hexdigest(), 16)
         for index, recipe in enumerate(recipes):
             version = "v%d" % (index + 1)
-            recipe = dict(recipe, music_bed=(locate(brand, beds[(hashed + index) % len(beds)])
+            recipe = dict(recipe, music_bed=(sounds.written(brand, beds[(hashed + index) % len(beds)])
                                              if recipe["music"] and beds else ""))
             body = {"recipe": recipe, "source": entry["source"], "gate": status, "disclaimer": entry["disclaimer"],
                     "on_screen_text": entry["on_screen_text"], "lower_third": entry["lower_third"],
@@ -595,6 +652,8 @@ def plan_variants(brand, recording, clip_ids=None, n=3, seed="", no_text_in_foot
                 # Changing the setting changes what the file holds, so it changes the fingerprint and
                 # the file is made again. Left out otherwise, so every plan made before stays as it was.
                 body["disclaimer_where"] = where
+            if motion:
+                body["motion"] = motion["seal"]
             sealed = json.dumps(body, sort_keys=True, ensure_ascii=False).encode("utf-8")
             entry["versions"].append({
                 "version": version, "recipe": recipe, "fingerprint": hashlib.sha256(sealed).hexdigest()[:16],
@@ -646,6 +705,108 @@ def retimed(words, head, speed, length_out):
     return out
 
 
+def effects_of(graphics):
+    """[{"name", "file", "at"}]: the sounds of a version's graphics, at their moments on its own clock.
+    The pace of a version moves an effect and never squeezes it."""
+    return [{"name": e["name"], "file": e["file"],
+             "at": round(max(0.0, g["start"] + g["cues"][e["cue"]] - (e["seconds"] if e["ends"] else 0.0)), 3)}
+            for g in graphics for e in g.get("sounds") or ()]
+
+
+def _sound_inputs(job):
+    """The input files after the clip itself that hold its music and effects, as arguments."""
+    cmd = ["-stream_loop", "-1", "-i", job["bed"]] if job.get("bed") else []
+    for e in job.get("effects") or ():
+        cmd += ["-i", e["file"]]
+    return cmd
+
+
+def sound_graph(recipe, bed_index, effects=(), first_effect=0):
+    """(filter lines, the label the sound comes out on): the voice with the recipe's pitch, pace and
+    tone, the music bed under it when `bed_index` says which input that is, and the `effects`, whose
+    files are the inputs from `first_effect` on."""
+    voice = ["aresample=%d" % AUDIO_RATE]
+    if abs(recipe["pitch"] - 1.0) > 1e-6:
+        # Changing the rate moves pitch and pace together; the pace is then put back, so only the
+        # pitch has changed. The resample FIRST is what makes the amount right for any source.
+        voice += ["asetrate=%d" % int(round(AUDIO_RATE * recipe["pitch"])), "aresample=%d" % AUDIO_RATE,
+                  "atempo=%.6f" % (1.0 / recipe["pitch"])]
+    if abs(recipe["speed"] - 1.0) > 1e-6:
+        voice.append("atempo=%.4f" % recipe["speed"])
+    if EQ[recipe["eq"]]:
+        voice.append(EQ[recipe["eq"]])
+    graph, parts = ["[0:a]%s[voice]" % ",".join(voice)], ["[voice]"]
+    if bed_index is not None:
+        leaves = ",afade=t=out:st=%.3f:d=%.3f" % (recipe["music_leaves"], MUSIC_FADE) if recipe.get("music_leaves") else ""
+        graph.append("[%d:a]aresample=%d,volume=%.3f%s[bed]" % (bed_index, AUDIO_RATE, recipe["music"], leaves))
+        parts.append("[bed]")
+    for n, e in enumerate(effects):
+        graph.append("[%d:a]aresample=%d,adelay=%d:all=1,volume=%.3f[e%d]"
+                     % (first_effect + n, AUDIO_RATE, int(round(e["at"] * 1000)), EFFECT_LEVEL, n))
+        parts.append("[e%d]" % n)
+    if len(parts) == 1:
+        return graph, "[voice]"
+    graph.append("%samix=inputs=%d:duration=first:dropout_transition=0:normalize=0[mix]" % ("".join(parts), len(parts)))
+    return graph, "[mix]"
+
+
+def _trim_args(job):
+    return ["-ss", "%.3f" % job["head"], "-t", "%.3f" % job["kept"]] if job["head"] > 0 or job["tail"] > 0 else []
+
+
+def _levelled(gain_db, ceiling_db):
+    """The last filters of the sound: the one fixed move in volume, then the peak limiter. The limiter
+    works at four times the rate so that it sees the peaks between samples. It also holds the sound
+    back by LIMITER_WAIT, so that much is added at the end and then taken off the front."""
+    wait = int(round(AUDIO_RATE * 4 * LIMITER_WAIT))
+    return ("volume=%.2fdB,aresample=%d,apad=pad_len=%d,alimiter=limit=%.4f:attack=%g:level=false,"
+            "atrim=start_sample=%d,asetpts=PTS-STARTPTS,aresample=%d"
+            % (gain_db, AUDIO_RATE * 4, wait, 10 ** (ceiling_db / 20.0), LIMITER_WAIT * 1000, wait, AUDIO_RATE))
+
+
+def _loudness_of(ff, source, job, filters, out):
+    """Run this version's sound alone, on the same chain the render uses, with `filters` on the end."""
+    bed = job.get("bed")
+    graph, sound = sound_graph(job["recipe"], 1 if bed else None, job.get("effects") or (), 2 if bed else 1)
+    graph.append("%s%s[out]" % (sound, filters))
+    cmd = [ff, "-y", "-hide_banner", "-nostats"] + _trim_args(job) + ["-i", source] + _sound_inputs(job)
+    cmd += ["-filter_complex", ";".join(graph), "-map", "[out]", "-map_metadata", "-1",
+            "-t", "%.3f" % (job["length_out"] + 0.04)] + out
+    return run(cmd, "measure how loud the clip is")
+
+
+def _report(done, name):
+    # The LAST one: a file's own comments are printed first and may say anything.
+    found = re.findall(r'"%s"\s*:\s*"(-?(?:inf|[0-9.]+))"' % name, done.stderr)
+    if not found:
+        raise VideoError("How loud the clip is could not be measured.")
+    return float(found[-1])
+
+
+def level_sound(ff, source, job, scratch):
+    """(gain_db, ceiling_db) that bring this version's finished sound to LOUDNESS, or (None, None) to
+    leave it alone because there is nothing but silence.
+
+    Packing the sound can push a limited peak back over, by how much depends on the sound itself. So
+    it is packed once on its own, measured, and the limiter is set lower until the peaks hold."""
+    listen = ["-f", "null", "-"]
+    heard = _report(_loudness_of(ff, source, job, "loudnorm=print_format=json", listen), "input_i")
+    if heard < SILENT_BELOW:                                        # "-inf" for pure silence
+        return None, None
+    gain, ceiling = round(LOUDNESS["lufs"] - heard, 2), LOUDNESS["true_peak"] - PEAK_ROOM
+    trial = os.path.join(scratch, "sound.m4a")
+    for _again in range(PEAK_TRIES):
+        _loudness_of(ff, source, job, _levelled(gain, ceiling), ["-c:a", "aac", "-b:a", SOUND_BITRATE, "-ar",
+                                                                 str(AUDIO_RATE), trial])
+        done = run([ff, "-hide_banner", "-nostats", "-i", trial, "-af", "loudnorm=print_format=json"] + listen,
+                   "measure how loud the clip is")
+        over = _report(done, "input_tp") - LOUDNESS["true_peak"]
+        if over <= 0:
+            return gain, ceiling
+        ceiling = round(ceiling - over - PEAK_ROOM, 2)
+    raise VideoError("the sound could not be levelled without its peaks distorting")
+
+
 def build_command(ff, source, working, job):
     """The video program's arguments for ONE version, as a list (paths are never pasted into a
     string). `job` holds everything already decided: the slice, the dials, the overlays.
@@ -665,9 +826,7 @@ def build_command(ff, source, working, job):
         raise VideoError("A preview has to carry the PREVIEW stamp. Nothing was made.")
 
     cmd = [ff, "-y", "-hide_banner", "-loglevel", "error"]
-    if job["head"] > 0 or job["tail"] > 0:
-        cmd += ["-ss", "%.3f" % job["head"], "-t", "%.3f" % job["kept"]]
-    cmd += ["-i", source]
+    cmd += _trim_args(job) + ["-i", source]
     vx, vy, vw, vh = ov.video_rect
     chain = ["crop=%d:%d:%d:%d" % (crop["w"], crop["h"], crop["x"], crop["y"])]
     if recipe["mirror"]:
@@ -684,10 +843,28 @@ def build_command(ff, source, working, job):
         chain.append("setpts=PTS/%.4f" % recipe["speed"])
     chain.append("fps=%.5f" % fps)
     graph, label, index = ["[0:v]%s[v0]" % ",".join(chain)], "[v0]", 1
+    for p in job.get("punches") or ():                              # closer on the speaker: the same footage, a tighter crop
+        inputs, line = _footage_again(source, job, p, p["crop"], (overlays.CANVAS_W, overlays.CANVAS_H), index)
+        cmd += inputs
+        graph += [line, "%s[w%d]overlay=0:0:enable='gte(t,%.3f)*lt(t,%.3f)'[p%d]" % (label, index, p["start"], p["end"], index)]
+        label, index = "[p%d]" % index, index + 1
+    for g in job.get("graphics") or ():                             # over the footage, under every other word
+        shown = "enable='gte(t,%.3f)*lt(t,%.3f)'" % (g["start"], g["end"])
+        if g["layout"] in ("split", "rect"):
+            inputs, lines, label, index = _under_graphic(source, job, g, label, index, shown)
+            cmd += inputs
+            graph += lines
+        cmd += ["-i", g["file"]]
+        graph.append("[%d:v]setpts=(PTS-STARTPTS)/%.4f+%.3f/TB[g%d]" % (index, recipe["speed"], g["start"], index))
+        graph.append("%s[g%d]overlay=0:0:%s[v%d]" % (label, index, shown, index))
+        label, index = "[v%d]" % index, index + 1
     for layer in ov.layers:
         if layer.kind == "captions":
             cmd += ["-f", "concat", "-safe", "0", "-i", layer.path]
             how = "overlay=%d:%d" % (layer.x, layer.y)
+            quiet = ["between(t,%.3f,%.3f)" % (g["start"], g["end"] - 0.001) for g in job.get("graphics") or () if g.get("speaks")]
+            if quiet:                                       # a line may not linger into a graphic that has its own words
+                how += ":enable='not(%s)'" % "+".join(quiet)
             feed = "[%d:v]" % index
         elif layer.end is not None:
             # A picture shown for a while and then faded out. It is looped for just long enough, so
@@ -705,28 +882,66 @@ def build_command(ff, source, working, job):
         graph.append("%s%s%s[v%d]" % (label, feed, how, index))
         label, index = "[v%d]" % index, index + 1
 
-    voice = ["aresample=%d" % AUDIO_RATE]
-    if abs(recipe["pitch"] - 1.0) > 1e-6:
-        # Changing the rate moves pitch and pace together; the pace is then put back, so only the
-        # pitch has changed. The resample FIRST is what makes the amount right for any source.
-        voice += ["asetrate=%d" % int(round(AUDIO_RATE * recipe["pitch"])), "aresample=%d" % AUDIO_RATE,
-                  "atempo=%.6f" % (1.0 / recipe["pitch"])]
-    if abs(recipe["speed"] - 1.0) > 1e-6:
-        voice.append("atempo=%.4f" % recipe["speed"])
-    if EQ[recipe["eq"]]:
-        voice.append(EQ[recipe["eq"]])
-    graph.append("[0:a]%s[voice]" % ",".join(voice))
-    sound = "[voice]"
-    if job.get("bed"):
-        cmd += ["-stream_loop", "-1", "-i", job["bed"]]
-        graph.append("[%d:a]aresample=%d,volume=%.3f[bed]" % (index, AUDIO_RATE, recipe["music"]))
-        graph.append("[voice][bed]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[mix]")
-        sound = "[mix]"
+    cmd += _sound_inputs(job)
+    lines, sound = sound_graph(recipe, index if job.get("bed") else None, job.get("effects") or (),
+                               index + 1 if job.get("bed") else index)
+    graph += lines
+    if job.get("gain_db") is not None:
+        # Last in the chain.
+        # shortcut: a very peaky voice lands a little under target (what the limiter took off is not
+        # added back); measure the limited sound again if clips ever come out noticeably quiet.
+        graph.append("%s%s[level]" % (sound, _levelled(job["gain_db"], job["ceiling_db"])))
+        sound = "[level]"
     cmd += ["-filter_complex", ";".join(graph), "-map", label, "-map", sound, "-map_metadata", "-1",
             "-c:v", "libx264", "-preset", ENCODE["preset"], "-crf", ENCODE["crf"], "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "160k", "-ar", str(AUDIO_RATE), "-movflags", "+faststart",
+            "-c:a", "aac", "-b:a", SOUND_BITRATE, "-ar", str(AUDIO_RATE), "-movflags", "+faststart",
             "-t", "%.3f" % (job["length_out"] + 0.04), working]     # a hard stop, whatever the inputs do
     return cmd
+
+
+def _footage_again(source, job, g, crop, size, index, high=0):
+    """(input arguments, filter line): the footage once more, only while `g` is on, cropped to `crop` and made `size`,
+    as [w<index>]. The file is opened a second time at that moment: splitting the footage would make the program hold
+    every frame up to it in memory. `high` is the height it should fill; a small shortfall is mirrored."""
+    recipe, (x, y, w, h), (ww, wh) = job["recipe"], crop, size
+    begin = max(0.0, g["start"] * recipe["speed"] + job["head"] - 0.1)
+    seconds = g["end"] * recipe["speed"] + job["head"] + 0.2 - begin
+    chain = ["crop=%d:%d:%d:%d" % (w, h, x, y)] + (["hflip"] if recipe["mirror"] else [])
+    chain += ["scale=%d:%d:flags=lanczos" % (ww, wh), "setsar=1"] + ([GRADE[recipe["grade"]]] if GRADE[recipe["grade"]] else [])
+    gap = high - wh
+    if 0 < gap <= wh // 3:              # the footage ends a little too soon: its last part is mirrored, not left as a bar
+        chain.append("pad=%d:%d,fillborders=bottom=%d:mode=mirror" % (ww, wh + gap, gap))
+    chain.append("setpts=PTS/%.4f+%.4f/TB" % (recipe["speed"], (begin - job["head"]) / recipe["speed"]))
+    return (["-ss", "%.3f" % begin, "-t", "%.3f" % seconds, "-i", source], "[%d:v]%s[w%d]" % (index, ",".join(chain), index))
+
+
+def _under_graphic(source, job, g, label, index, shown):
+    """(inputs, filter lines, label, next input) that put the speaker under a "split" graphic, or in the frame of a
+    "rect" one: the brand's colour over that part of the picture, then their window on it when the plan has one."""
+    left, top, wide, high = (g["window"] or {}).get("frame") or (0, overlays.SPLIT_TOP, overlays.CANVAS_W,
+                                                                 overlays.CANVAS_H - overlays.SPLIT_TOP)
+    lines = ["%sdrawbox=x=%d:y=%d:w=%d:h=%d:color=0x%s:t=fill:%s[u%d]"
+             % (label, left, top, wide, high, job["overlays"].canvas_colour.lstrip("#"), shown, index)]
+    if not g["window"]:
+        return [], lines, "[u%d]" % index, index
+    size = g["window"]["size"]
+    inputs, line = _footage_again(source, job, g, g["window"]["crop"], size, index, high)
+    lines += [line, "[u%d][w%d]overlay=%d:%d:%s[s%d]" % (index, index, left + (wide - size[0]) // 2, top, shown, index)]
+    return inputs, lines, "[s%d]" % index, index + 1
+
+
+def stillest(path):
+    """(seconds, where it starts) of the longest stretch of a finished video in which nothing really moves."""
+    import numpy as np
+    done = run([programs()[0], "-v", "error", "-i", path, "-vf", "fps=10,scale=72:128,format=gray", "-f", "rawvideo", "-"],
+               "look for a part that stands still", binary=True)
+    frames = np.frombuffer(done.stdout, np.uint8).reshape(-1, 128, 72).astype(np.int16)
+    longest = begins = now = 0
+    for i, moved in enumerate(np.abs(np.diff(frames, axis=0)).mean(axis=(1, 2))):
+        now = now + 1 if moved < 1.0 else 0
+        if now > longest:
+            longest, begins = now, i + 1 - now
+    return longest / 10.0, begins / 10.0
 
 
 def grab_frame(path, at, shape=None):
@@ -756,6 +971,28 @@ def disclaimer_in_pixels(path, facts, length, shape=None):
     return looked, problems
 
 
+def graphics_in_pixels(brand, path, graphics, shape=None):
+    """(graphics looked for, problems) in a finished file: each one at the end of its moment, when all
+    of its words are there, compared with the picture kept from when it was drawn."""
+    from PIL import Image
+    looked, problems = 0, []
+    for g in graphics:
+        kept = brand.path(*g["still"].split("/"))
+        if not os.path.isfile(kept):
+            problems.append("the picture of graphic %d that it is compared with is gone. Make the version again" % g["n"])
+            continue
+        frame = grab_frame(path, g["end"] - 0.06, shape)            # one of the graphic's last two frames
+        if frame is None:
+            problems.append("at %s no frame could be read" % fmt_ts(g["end"]))
+            continue
+        looked += 1
+        with Image.open(kept) as still:
+            ok, why = overlays.graphic_present(frame, still, g["covered"])
+        if not ok:
+            problems.append("at %s, graphic %d: %s" % (fmt_ts(g["end"]), g["n"], why))
+    return looked, problems
+
+
 def _may_render(clip, signed, preview):
     """("deliver" | "preview" | "wait", why). The one place that decides what a HOLD clip may become."""
     if clip["gate"] != gate.HOLD or signed:
@@ -775,6 +1012,8 @@ def render_variants(brand, recording, clip_ids=None, versions=None, preview=Fals
               Without it those clips are listed under "waiting" and nothing is made of them.
     again     make finished files again. Without it a finished file that still matches the plan
               is left exactly as it is.
+    A clip whose designed graphics are not approved, or not the ones that were planned, is under "waiting"
+    too, marked "graphics". It is never made without them unless it was planned that way.
     """
     say = say or (lambda _t: None)
     brand = as_brand(brand)
@@ -802,20 +1041,18 @@ def render_variants(brand, recording, clip_ids=None, versions=None, preview=Fals
             result["waiting"].append({"clip": clip["id"], "why": why})
             say(why)
             continue
+        why = _graphics().standing(brand, recording, clip, report)
+        if why:
+            result["waiting"].append({"clip": clip["id"], "why": why, "graphics": True})
+            say(why)
+            continue
+        films = once(lambda c=clip: _graphics().film(brand, recording, c, report)) if clip.get("motion") else None
         as_preview = what == "preview"
-        source = resolve(brand, recording, clip["source"]["file"])
-        if not source:
-            result["failed"].append({"clip": clip["id"], "version": "",
-                                     "why": "the clip it is made from cannot be found any more"})
+        try:
+            source, shape, length, fps, printed, left_out = _footage(brand, recording, manifest, clip, transcript, policy)
+        except _CannotStart as e:
+            result["failed"].append({"clip": clip["id"], "version": "", "why": str(e)})
             continue
-        shape = probe_shape(source)
-        if not has_audio(source):
-            result["failed"].append({"clip": clip["id"], "version": "", "why": "the clip has no sound"})
-            continue
-        length = probe_duration(source)
-        fps = probe_fps(source)
-        words, _kept_out = clip_words(clip["report_entry"], transcript, float(manifest.get("offset") or 0.0), policy)
-        printed, left_out, _note = overlays.printable_words(words)
 
         for v in clip["versions"]:
             if only_versions is not None and v["version"].lower() not in only_versions:
@@ -828,8 +1065,14 @@ def render_variants(brand, recording, clip_ids=None, versions=None, preview=Fals
                 result["already"].append(locate(brand, final))
                 say("%s %s  already made" % (clip["id"], v["version"]))
                 continue
+            try:
+                graphics = _graphics().on_version(films(), v["recipe"], length) if films else ()
+            except VideoError as e:                                 # no version of this clip can be made; the others go on
+                result["failed"].append({"clip": clip["id"], "version": "", "why": str(e)})
+                say("%s  could not be made: %s" % (clip["id"], e))
+                break
             entry = _render_one(brand, ff, clip, v, source, shape, length, fps, printed, left_out, look, final,
-                                as_preview, signed, keep_scratch)
+                                as_preview, signed, keep_scratch, graphics)
             _save_log(brand, recording, [entry])
             if entry["status"] == "ok":
                 result["made"].append(entry["file"])
@@ -843,8 +1086,25 @@ def render_variants(brand, recording, clip_ids=None, versions=None, preview=Fals
     return result
 
 
+class _CannotStart(VideoError):
+    """The clip a version is made from is not usable."""
+
+
+def _footage(brand, recording, manifest, clip, transcript, policy):
+    """(source file, shape, length, frame rate, words to print, words left out) of one planned clip."""
+    source = resolve(brand, recording, clip["source"]["file"])
+    if not source:
+        raise _CannotStart("the clip it is made from cannot be found any more")
+    shape = probe_shape(source)
+    if not has_audio(source):
+        raise _CannotStart("the clip has no sound")
+    words, _kept_out = clip_words(clip["report_entry"], transcript, float(manifest.get("offset") or 0.0), policy)
+    printed, left_out, _note = overlays.printable_words(words)
+    return source, shape, probe_duration(source), probe_fps(source), printed, left_out
+
+
 def _render_one(brand, ff, clip, v, source, shape, length, fps, printed, left_out, look, final, as_preview, signed,
-                keep_scratch):
+                keep_scratch, graphics=()):
     recipe = v["recipe"]
     head = recipe["trim_seconds"] if recipe["trim"] == "head" else 0.0
     tail = recipe["trim_seconds"] if recipe["trim"] == "tail" else 0.0
@@ -861,20 +1121,32 @@ def _render_one(brand, ff, clip, v, source, shape, length, fps, printed, left_ou
     scratch = tempfile.mkdtemp(prefix="smf-version-")
     working = os.path.splitext(final)[0] + ".working.mp4"
     try:
-        words = retimed(printed, head, recipe["speed"], length_out)
+        words = [w for w in retimed(printed, head, recipe["speed"], length_out)      # a graphic with its own words speaks for itself
+                 if not any(g.get("speaks") and g["start"] <= (w["start"] + w["end"]) / 2.0 < g["end"] for g in graphics)]
         lines = overlays.caption_lines(words, fits=overlays.caption_fits(look)) if words else []
         joins = [round((j - head) / recipe["speed"], 3) for j in piece_joins(clip["report_entry"])
                  if head < j < length - tail]
         crop = crop_for(shape, recipe["format"], clip["framing"], recipe["zoom"])
-        ov = overlays.compose(look, recipe["format"], scratch, on_screen_text=clip["on_screen_text"],
-                              lower_third=clip["lower_third"], disclaimer=clip["disclaimer"] if on_screen else "",
+        card = not (clip.get("motion") or {}).get("opens")           # a graphic that carries the card's words replaces it
+        ov = overlays.compose(look, recipe["format"], scratch, on_screen_text=clip["on_screen_text"] if card else "",
+                              lower_third=clip["lower_third"] if card else "", disclaimer=clip["disclaimer"] if on_screen else "",
                               need_disclaimer=on_screen,
                               preview_for=(clip.get("sign_off_by") or "") if as_preview else None,
-                              lines=lines, duration=length_out, joins=joins, face=crop["face"])
+                              lines=lines, duration=length_out, joins=joins, face=crop["face"],
+                              hook_hold=overlays.GRAPHICS_HOOK_HOLD if graphics else overlays.HOOK_HOLD,
+                              stamp_low=bool((clip.get("motion") or {}).get("full")))
+        strip = ov.layer("captions")
+        if strip and any(g["stage"][3] > strip.y - overlays.GAP for g in graphics):
+            raise VideoError("the captions would sit over the words of a graphic. Plan it again")
         bed = resolve_bed(brand, recipe)
-        job = {"recipe": recipe, "crop": crop, "overlays": ov, "fps": fps, "head": head, "tail": tail, "kept": kept,
+        motion = clip.get("motion") or {}
+        if bed and motion.get("full"):
+            recipe = dict(recipe, music_leaves=round(max(0.0, length_out - MUSIC_FADE), 3))
+        punches = retimed(motion.get("punches") or (), head, recipe["speed"], length_out)
+        job = {"recipe": recipe, "punches": punches, "crop": crop, "overlays": ov, "fps": fps, "head": head, "tail": tail, "kept": kept,
                "length_out": length_out, "need_disclaimer": on_screen, "preview": as_preview,
-               "bed": bed}
+               "bed": bed, "graphics": graphics, "effects": effects_of(graphics)}
+        job["gain_db"], job["ceiling_db"] = level_sound(ff, source, job, scratch)
         os.makedirs(os.path.dirname(final), exist_ok=True)
         run(build_command(ff, source, working, job), "make %s of clip %s" % (v["version"], clip["id"]))
 
@@ -892,6 +1164,17 @@ def _render_one(brand, ff, clip, v, source, shape, length, fps, printed, left_ou
             if problems:
                 raise VideoError("the disclaimer could not be seen in the finished picture (%s)" % "; ".join(problems))
             entry["disclaimer"]["present"] = True
+        if graphics:
+            covered = [[0, strip.y, overlays.CANVAS_W, strip.y + overlays.CAPTION_STRIP_H]] if strip else []
+            covered += [ov.disclaimer["rect"]] if on_screen else []
+            entry["design"] = clip["motion"]["seal"]
+            entry["effects"] = [{"name": e["name"], "at": e["at"]} for e in job["effects"]]
+            entry["graphics"] = [{"n": g["n"], "layout": g["layout"], "start": g["start"], "end": g["end"],
+                                  "still": locate(brand, g["still"]), "covered": covered} for g in graphics]
+            if not as_preview:                                      # the PREVIEW stamp lies across them, and nobody posts it
+                looked, problems = graphics_in_pixels(brand, working, entry["graphics"], made)
+                if problems or not looked:
+                    raise VideoError("the graphics could not be seen in the finished picture (%s)" % "; ".join(problems))
         replace_patiently(working, final)                                  # only a complete, checked file gets the real name
         hook = ov.layer("hook")
         entry.update({
@@ -901,7 +1184,8 @@ def _render_one(brand, ff, clip, v, source, shape, length, fps, printed, left_ou
                         "picture_on_frame": list(ov.video_rect), "mirror": recipe["mirror"], "speed": recipe["speed"],
                         "pitch": recipe["pitch"], "eq": recipe["eq"], "zoom": recipe["zoom"], "grade": recipe["grade"],
                         "vignette": recipe["vignette"], "trim": {"where": recipe["trim"], "seconds": recipe["trim_seconds"]},
-                        "music": {"bed": os.path.basename(bed), "level": recipe["music"]} if bed else None},
+                        "music": {"bed": os.path.basename(bed), "level": recipe["music"]} if bed else None,
+                        "loudness_gain_db": job["gain_db"]},
             "on_screen": {"text": clip["on_screen_text"],
                           "shown_for": hook.end if hook else (round(actual, 2) if ov.layer("under") else 0.0),
                           "lower_third": clip["lower_third"],
@@ -920,13 +1204,13 @@ def _render_one(brand, ff, clip, v, source, shape, length, fps, printed, left_ou
 
 
 def resolve_bed(brand, recipe):
-    """The music file for a version, or "". It has to be where the plan said, inside the brand's
-    own music folder; a plan that points anywhere else is ignored rather than followed."""
+    """The music file for a version, or "". It has to be where the plan said and still be music
+    this brand's settings allow; a plan that points anywhere else is ignored rather than followed."""
     if not recipe.get("music") or not recipe.get("music_bed"):
         return ""
     beds, _note = music_beds(brand)
     for bed in beds:
-        if locate(brand, bed) == recipe["music_bed"]:
+        if sounds.written(brand, bed) == recipe["music_bed"]:
             return bed
     return ""
 
@@ -949,5 +1233,8 @@ def status(brand, recording):
                      "may_be_delivered": clip["gate"] != gate.HOLD or bool(signed), "planned": names,
                      "made": [n for n in names if (clip["id"], n) in made
                               and os.path.isfile(brand.path(*made[(clip["id"], n)]["file"].split("/")))],
-                     "previews": [n for n in names if (clip["id"], n) in previews], "notes": clip.get("notes", [])})
+                     "previews": [n for n in names if (clip["id"], n) in previews], "notes": clip.get("notes", []),
+                     "graphics": _graphics().standing(brand, recording, clip, report),
+                     "edit": "full edit" if (clip.get("motion") or {}).get("full") else
+                             "trimmed, with graphics" if clip.get("motion") else "trimmed only, not edited"})
     return rows

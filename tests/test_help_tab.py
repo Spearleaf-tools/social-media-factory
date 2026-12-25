@@ -1,0 +1,268 @@
+"""The Help tab: the guides ask for nothing outside this computer, and what it lists is what the Factory's own files hold.
+
+    python -m unittest tests.test_help_tab -v
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import html
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from html.parser import HTMLParser
+from pathlib import Path
+from unittest import mock
+from urllib.parse import urljoin
+
+ROOT = Path(__file__).resolve().parent.parent
+WEB = ROOT / "smf" / "board_all" / "web"
+SKILLS = ROOT / ".claude" / "skills"
+STYLES = json.loads((ROOT / "smf" / "scripts" / "script_types.json").read_text(encoding="utf-8"))
+CATALOGUE = json.loads((ROOT / "smf" / "content_catalogue.json").read_text(encoding="utf-8"))
+SHOWN = ("talk", "voice and cutaways", "screen show", "asked", "prop or place", "react")
+
+needs_flask = unittest.skipUnless(importlib.util.find_spec("flask"), "Flask is installed by `python factory.py setup`")
+
+
+class Asks(HTMLParser):
+    """Every address a page loads by itself. A link a person has to press is not one of them."""
+    def __init__(self, page):
+        super().__init__(convert_charrefs=True)
+        self.found = re.findall(r"""@import\s+(?:url\()?["']?([^"')\s;]+)|url\(\s*["']?([^"')]+)""", page)
+        self.found = [a or b for a, b in self.found]
+        self.found += re.findall(r"""(?:fetch|import|sendBeacon|EventSource|WebSocket|Worker)\(\s*["'`]([^"'`]+)""", page)
+        self.feed(page)
+
+    def handle_starttag(self, tag, attrs):
+        for name, value in attrs:
+            if value and (name in ("src", "poster", "background", "data") or (name in ("href", "xlink:href") and tag not in ("a", "area"))):
+                self.found.append(value)
+            elif value and name in ("srcset", "imagesrcset"):
+                self.found += [part.split()[0] for part in value.split(",") if part.strip()]
+
+
+def outside(page):
+    return [a for a in Asks(page).found if re.match(r"\s*(?:[a-z][a-z0-9+.-]*:)?//", a, re.I)]
+
+
+@needs_flask
+class HelpCase(unittest.TestCase):
+    def setUp(self):
+        from smf.board_all import help_view, mission, server
+        tmp = tempfile.TemporaryDirectory()                 # this computer's own settings file never reaches a test
+        self.addCleanup(tmp.cleanup)
+        look = mock.patch.object(mission, "LOOK", os.path.join(tmp.name, "mission-control.json"))
+        look.start()
+        self.addCleanup(look.stop)
+        self.H = help_view
+        self.client = server.create_app().test_client()
+
+    def data(self, stops=None):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "tour_stops.json")
+            if stops is not None:
+                Path(path).write_text(stops if isinstance(stops, str) else json.dumps(stops), encoding="utf-8")
+            with mock.patch.object(self.H, "STOPS", path):
+                answer = self.client.get("/api/help")
+        self.assertEqual(answer.status_code, 200)
+        return answer.get_json()
+
+
+class TestTheGuides(HelpCase):
+    def test_a_guide_asks_for_nothing_outside_this_computer(self):
+        for name in self.H.GUIDES:
+            page = self.client.get("/help/" + name).get_data(as_text=True)
+            self.assertEqual(outside(page), [], name)
+            asked = Asks(page).found
+            self.assertIn("../mc/instrument-sans.woff2", asked, name)
+            for address in asked:                           # and what it does ask for is really here
+                with self.client.get(urljoin("/help/" + name, address)) as got:
+                    self.assertEqual(got.status_code, 200, address)
+
+    def test_the_check_above_does_see_an_outside_address(self):
+        raw = (ROOT / "guides" / "start-here.html").read_text(encoding="utf-8")
+        self.assertIn("fonts.googleapis.com", " ".join(outside(raw)))
+        for bad in ('<img src="//x.example/a.png">', '<img srcset="a.png 1x, https://x.example/b.png 2x">',
+                    "<style>@import 'https://x.example/a.css';</style>", '<script src="https://x.example/a.js"></script>',
+                    "<style>a{background:url( 'https://x.example/a.png')}</style>", "<script>fetch('https://x.example/')</script>"):
+            self.assertEqual(len(outside(bad)), 1, bad)
+        self.assertEqual(outside('<a href="https://x.example/">a link to press</a>'), [])
+
+    def test_a_guide_runs_only_its_own_scripts_and_reaches_nothing(self):
+        for name in self.H.GUIDES:
+            answer = self.client.get("/help/" + name)
+            page, policy = answer.get_data(as_text=True), answer.headers["Content-Security-Policy"]
+            rules = dict(r.strip().split(" ", 1) for r in policy.split(";"))
+            self.assertEqual(rules.pop("script-src").split(),
+                             ["'sha256-%s'" % base64.b64encode(hashlib.sha256(s.encode("utf-8")).digest()).decode("ascii")
+                              for s in re.findall(r"<script[^>]*>(.*?)</script>", page, re.S)])
+            self.assertEqual(rules, {"default-src": "'none'", "style-src": "'unsafe-inline'", "font-src": "'self'",
+                                     "base-uri": "'none'", "form-action": "'none'", "frame-ancestors": "'none'"})
+            self.assertNotRegex(page, r"<[^>]+\son[a-z]+=")                     # a button wired this way would be dead here
+
+    def test_each_guide_starts_with_a_way_back(self):
+        for name in self.H.GUIDES:
+            page = self.client.get("/help/" + name).get_data(as_text=True)
+            link = '<a href="../#help">Back to Mission Control</a>'
+            self.assertEqual(page.count(link), 1, name)
+            self.assertLess(page.index(link), page.index('<header class="bar">'), name)
+        self.assertEqual(urljoin("/help/playbook.html", "../#help"), "/#help")
+
+    def test_mission_controls_own_page_is_as_strict_as_before(self):
+        with self.client.get("/") as answer:
+            self.assertIn("script-src 'self';", answer.headers["Content-Security-Policy"])
+
+    def test_the_address_reads_no_other_file(self):
+        for name in ("THIRD-PARTY-NOTICES.md", "../AGENTS.md", "..%2fAGENTS.md", "%2e%2e/AGENTS.md", "..%5cAGENTS.md",
+                     "/etc/hosts", "%2fetc%2fhosts", "start-here.html/../../AGENTS.md", "START-HERE.html", "playbook", ""):
+            answer = self.client.get("/help/" + name)
+            self.assertEqual(answer.status_code, 404, name)
+            self.assertNotIn("Social Media Factory", answer.get_data(as_text=True), name)
+
+    def test_strangers_are_turned_away_here_too(self):
+        for path in ("/api/help", "/help/playbook.html"):
+            self.assertEqual(self.client.get(path, base_url="http://evil.example/").status_code, 403)
+
+
+class TestWhatItLists(HelpCase):
+    def test_every_kind_of_content_is_there_with_its_four_answers(self):
+        items = [i for k in self.data()["kinds"] for i in k["items"]]
+        self.assertEqual(sorted(i["id"] for i in items), sorted(i["id"] for i in CATALOGUE["items"]))
+        for i in items:
+            self.assertTrue(i["when"] and i["needs"] and i["gives"] and i["prompt"], i["id"])
+
+    def test_every_feature_is_there(self):
+        table = json.loads((ROOT / "smf" / "features.json").read_text(encoding="utf-8"))["features"]
+        self.assertEqual(sorted(i["name"] for s in self.data()["features"] for i in s["items"]),
+                         sorted(f["name"] for f in table if f.get("built")))
+
+    def test_the_big_asks_are_sentences_their_skills_answer_and_the_30_days_lead(self):
+        starters = self.data()["starters"]
+        self.assertEqual(starters[0]["say"], "Plan my next 30 days of content.")
+        for s in starters + [{"skill": "start", "say": "What can you do?"},
+                             {"skill": "write-scripts", "say": "What kinds of videos can I make?"},
+                             {"skill": "write-scripts", "say": "Write me some video scripts, filmed as Talk."}]:
+            head = (SKILLS / s["skill"] / "SKILL.md").read_text(encoding="utf-8").split("---", 2)[1].lower()
+            known = [q.strip("?. ") for q in re.findall(r'"([^"]+)"', head)]
+            self.assertTrue([q for q in known if len(q) > 8 and q in s["say"].lower()], s["say"])
+
+    def test_the_six_styles_have_a_full_sample_and_the_rest_are_listed(self):
+        d = self.data()
+        self.assertEqual(tuple(d["sample"]), SHOWN)
+        self.assertEqual([d[k] for k in ("styles", "shapes", "jobs")], [STYLES[k] for k in ("styles", "shapes", "jobs")])
+        for name, s in d["sample"].items():
+            self.assertIn(name, [x["name"] for x in d["styles"]])
+            self.assertTrue(s["editor"])
+            for line in s["lines"]:
+                self.assertTrue(line["says"] and line["you"] and line["on_screen"], name)
+
+    def test_a_video_shows_only_when_the_tours_file_has_a_real_link(self):
+        stop = {"id": "a", "screen": "home", "title": "Home", "text": "", "say": "", "video": ""}
+        self.assertEqual(self.data()["videos"], [])                             # no file at all
+        self.assertEqual(self.data([stop])["videos"], [])
+        got = self.data([stop, dict(stop, title="Plan", video="https://video.example/1"),
+                         dict(stop, video="javascript:alert(1)"), dict(stop, video="http://video.example/2"), dict(stop, video=None)])
+        self.assertEqual(got["videos"], [{"title": "Plan", "url": "https://video.example/1"}])
+        self.assertEqual(got["stops"], 5)
+        for broken in ("{", "{}", "[1, null]"):
+            self.assertEqual(self.data(broken)["videos"], [], broken)
+
+    def test_the_tours_own_file_gives_help_its_stops_and_ships_with_no_videos(self):
+        d = self.client.get("/api/help").get_json()
+        self.assertEqual((d["stops"], d["videos"]), (len(json.loads(Path(self.H.STOPS).read_text(encoding="utf-8"))), []))
+
+    def test_it_all_works_with_no_internet_connection(self):
+        with mock.patch("socket.socket", side_effect=OSError("no connection")), \
+                mock.patch("socket.create_connection", side_effect=OSError("no connection")):
+            self.data()
+            for name in self.H.GUIDES:
+                self.assertEqual(self.client.get("/help/" + name).status_code, 200)
+        for name in ("help.js", "help.css"):
+            self.assertNotRegex((WEB / name).read_text(encoding="utf-8"), r"https?://|@import|url\(")
+
+
+class TestThePageDrawsIt(HelpCase):
+    """The real index.html and every script it loads, in the order it loads them, on the stand-in page in mini_page.js."""
+    def run_page(self, steps, tab="help", stops=None, snapshot=None):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Node isn't installed here")
+        if snapshot is None:                                # the tour's example: made up, and the same on every computer
+            snapshot = self.client.get("/api/tour").get_json()["example"]["snapshot"]
+        given = {"web": str(WEB), "hash": "#" + tab, "steps": steps,
+                 "answers": {"api/snapshot": snapshot, "api/help": self.data(stops)}}
+        out = subprocess.run([node, str(ROOT / "tests" / "mini_page.js")], input=json.dumps(given),
+                             capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr[-1500:])
+        return json.loads(out.stdout)
+
+    def draw(self, tab="help", stops=None):
+        return self.run_page([], tab, stops)[0]
+
+    def test_it_fills_the_shells_box_and_the_inner_tabs_follow_the_address(self):
+        seen = self.run_page(["#make", "refresh", "#styles", "#videos", "#pipeline", "#help"])
+        self.assertEqual([s["open"] for s in seen], [["help"], ["make"], ["make"], ["styles"], ["help"], None, ["help"]])
+        self.assertEqual([s["current"] for s in seen], ["#help", "#make", "#make", "#styles", "#help", None, "#help"])
+        self.assertEqual({s["bar"] for s in seen}, {"#help", "#pipeline"})
+        self.assertEqual([s["help_hidden"] for s in seen], [False] * 5 + [True, False])
+        self.assertEqual([s["main_hidden"] for s in seen], [True] * 5 + [False, True])
+        for s in seen:
+            self.assertNotIn("coming here", s["html"])
+            self.assertNotIn("Loading", s["html"])
+        self.assertEqual([seen[2]["asked"].count(a) for a in ("api/snapshot", "api/help")], [2, 1])       # the 20-second refresh leaves Help alone
+        self.assertTrue(seen[2]["same_box"])
+
+    def test_copy_uses_the_one_notice(self):
+        seen = self.run_page(["copy"], "make")[1]
+        self.assertEqual(seen["copied"], ["Plan my next 30 days of content."])
+        self.assertIn("Copied. Paste it into your AI's chat. Nothing starts until you do.", seen["toast"])
+
+    def test_every_kind_of_content_is_drawn_with_its_sentence_and_a_copy_button(self):
+        name = self.client.get("/api/tour").get_json()["example"]["snapshot"]["clients"][0]["name"]
+        page = self.draw("make")
+        self.assertIn("Each week is planned on its own, so the four weeks can open in a similar way.", page["html"])
+        self.assertEqual(page["open"], ["make"])
+        self.assertEqual(sorted(re.findall(r'data-kind-id="(\w+)"', page["html"])), sorted(i["id"] for i in CATALOGUE["items"]))
+        said = [html.unescape(re.sub(r"<[^>]+>", "", s)) for s in re.findall(r'<p class="say-line">(.*?)</p>', page["html"])]
+        for i in CATALOGUE["items"]:
+            self.assertIn(i["prompt"].replace("[brand]", name), said, i["id"])
+        self.assertEqual(len(said), page["html"].count("data-say="))
+
+    def test_with_no_brand_of_their_own_a_sentence_names_no_brand(self):
+        snapshot = dict(self.client.get("/api/tour").get_json()["example"]["snapshot"], own=False)
+        page = self.run_page([], "make", snapshot=snapshot)[0]["html"]
+        self.assertIn("For my brand, write a LinkedIn post", page)
+        self.assertNotIn(snapshot["clients"][0]["name"], page)
+
+    def test_the_styles_are_drawn_and_every_sample_says_it_is_an_example(self):
+        page = self.draw("styles")["html"]
+        self.assertEqual(page.count('<svg class="shot"'), 6)
+        self.assertEqual(page.count("Read the example script, for a made-up bakery"), 6)
+        for x in STYLES["styles"] + STYLES["shapes"] + STYLES["jobs"]:
+            self.assertIn(html.escape(x["for"]).replace("&#x27;", "&#39;"), page, x["name"])
+
+    def test_the_videos_tab_is_there_only_when_there_is_a_video(self):
+        stop = {"id": "a", "screen": "home", "title": "Home", "text": "", "say": "", "video": ""}
+        none = self.draw("videos", [stop])
+        self.assertNotIn("#videos", none["html"])
+        self.assertEqual(none["open"], ["help"])
+        one = self.draw("videos", [dict(stop, video="https://video.example/1")])
+        self.assertIn('href="https://video.example/1" target="_blank" rel="noopener noreferrer"', one["html"])
+        self.assertEqual(one["open"], ["videos"])
+
+    def test_nothing_on_screen_names_a_file_a_command_or_an_inline_script(self):
+        page = self.draw("help", [{"id": "a"}])["html"]
+        words = re.sub(r"<[^>]+>", " ", page)
+        self.assertNotRegex(words, r"factory\.py|\w+\.(?:json|py|html|md)\b|undefined|\[object")
+        self.assertNotRegex(page, r"\son[a-z]+=|<script|\sstyle=")
+        self.assertIn("data-tour", page)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

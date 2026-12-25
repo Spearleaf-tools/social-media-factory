@@ -94,21 +94,29 @@ kept only when they say they've really seen them; otherwise they're post ideas.
 
 1. Write the draft to `.factory/tmp/` in the answers file's shape (`smf/onboarding_page/intake.schema.json`),
    then start the page so it keeps running: `factory.py onboard-page --draft <file>` (add `--brand <id>` to
-   update an existing brand). Run it in the background; it never ends on its own. Tell them the page is open.
-   The page is design B, one question at a time; `--layout one-page` opens design A only when they ask.
+   update an existing brand). Run it in the background; it never ends on its own. It opens inside Mission
+   Control, and opens Mission Control first if it is closed. Wait for the line that says the page is open and
+   gives its private address (`http://127.0.0.1:8630/setup/...`), then tell them it is open and go on to item 2.
+   If it says the address is taken, tell them what it says, and carry on in the chat if it can't be freed.
+   The page is design B, one question at a time; `--layout one-page` opens design A, at an address of its own,
+   only when they ask.
    - **The first screen:** `business_start` with `what`, `where` and `website` as they told you
      (`"source": "draft", "origin": "chat"`). The page shows them filled in, to edit.
    - **The pack:** `starter_pack` = `{"id": "<pack id>", "version": <file version>}`. No pack fits but
      you suggested from their description: `{"id": "custom", "suggestions": {"suggestions": {...},
      "topic_ideas": {...}, "palettes": [...], "font_pair": {...}, "video_ideas": [...]}}`, with
      `suggestions` keyed only by the allowlisted question ids (`audience_who`, `audience_way`, `myths`,
-     `mistakes`, `rules`, `platforms`). The page shows these behind "Draft this for me", marked "Suggested
-     from what you told us". Nothing else may carry `"origin": "description"` or `"starter-pack"`: the page
-     refuses the draft.
+     `mistakes`, `rules`, `platforms`). They take the same shapes as a pack in
+     `smf/onboarding_page/starter_packs.json`: `audience_who` is one sentence, the others are lists of short
+     lines (`platforms` a list of `linkedin`, `instagram`, `facebook`, `tiktok`, `youtube`, `twitter`, in
+     those exact words; each palette colour like `#1B4D3E`). Anything else there is refused. The page shows
+     these behind "Draft this for me", marked "Suggested from what you told us". Nothing else may carry
+     `"origin": "description"` or `"starter-pack"`: the page refuses the draft.
    - **The inventory (rev 13, M3):** put `answers.inventory` in the draft: `sources` (each `{"id": "src-1",
      "name", "kind": "pdf|document|text|spreadsheet|web|image|audio|video|other", "status": "read|partly
      read|couldn't read|not read yet", "covered": "pages 1-48 of 52", "revision": "<fingerprint>",
-     "dont_use": true|false, "note"}`), `fields` (by the page's field id: `{"coverage": "found|partly|missing|
+     "dont_use": true|false, "note"}`; the revision is any short mark that changes when the file changes, for
+     example the first 8 characters of its SHA-256), `fields` (by the page's field id: `{"coverage": "found|partly|missing|
      your words needed"}`; a question the material can't honestly answer for them, like why they started, is
      "your words needed"; a pack suggestion is never "found") and `made`. The page then opens on "What we
      found" and asks what's missing first.
@@ -141,26 +149,39 @@ kept only when they say they've really seen them; otherwise they're post ideas.
      else, "Give one example from your own work." Ask about a real past time, never "usually" or
      "would", and never hint at the answer. At most one per answer.
    - Don't mention paid services while they're answering. If they want to answer by talking, the page's
-     Talk button explains it; set-up of anything paid waits for Step 4.
+     Talk button offers their computer's own dictation, and typing always works. Turning a recording into words
+     is a paid service: the page only does it once a key is set up, and that waits for Step 4.
 2. Run `factory.py onboard-page --wait` and let it wait. It returns `complete` the moment they
    click Finish, or `still answering` after about nine minutes: then simply run it again. Do not
    ask them to come back and say "done".
+   - **If it says `stopped`** (or `--status` does, or the page or Mission Control was closed), nothing they
+     confirmed is lost: it is in the answers file it names. For a new brand, run `factory.py onboard-page --resume` in the background to
+     reopen the page where they left off, at a new private address. Or finish in the chat (Step 1), carrying on from that
+     file: it has the same shape as the chat's. Never start again with `--draft`: that opens a blank page. For
+     an existing brand `--resume` says no, and `--brand <id>` opens what the brand already had, without what they
+     confirmed on the stopped page: finish that one in the chat from the answers file.
 3. On `complete`: `factory.py onboard-page --brand-answers .factory/tmp/brand-answers.json`. It
    prints the name, the voice samples file, the placeholders and anything to settle in the chat.
    Settle those in the chat first. **A placeholder stays a placeholder: never fill it yourself.**
+   **When it prints a sign-off note,** ask who signs off, which words or claims need it, and what the disclaimer
+   should say. Once the brand exists (item 4), save their answer with `update-brand` from a small file:
+   `{"compliance": {"sign_off_by": "<name>", "hold_terms": ["<a claim that needs it>"], "disclaimer": "<their
+   wording>"}}`. Leave out anything they didn't give you.
    If a confirmed answer still reads generic and had no follow-up note on the page, ask its one
    follow-up now (the same rules as above); they can keep the answer as it is.
 4. Do Step 2 with that answers file (`new-brand --name "<the confirmed name>" --answers ...`, or
-   `update-brand`). The voice samples file IS `voice-samples.md`, word for word: copy it, do not
-   tidy it. If step 3 printed a proof file, add each item to the proof library with
+   `update-brand`): all of Step 2, the long-form files and the facts included. The voice samples file IS
+   `voice-samples.md`, word for word: copy it, do not tidy it. If step 3 printed a proof file, add each item to the proof library with
    `factory.py proof add --brand <id> --kind ... --title ... --detail ... --source ... --may-publish ...`
    exactly as listed (add `--names-third-party` where it says true); never change what they said may
    be published. After each `proof add`, record it: `factory.py onboard-page --proof-added <item id> <PRF id>
    --brand <id>` (the item id is the `id` in the proof file). Items already recorded are left out of the proof file,
    so nothing is added twice. Then Step 3's demo. **No starter pack fitted?** Write up to three possible video topics from their
-   confirmed answers into the brand's `topic_ideas` with `update-brand` (each `{"id", "field", "text", "generator":
-   "claude-from-answers"}`, a topic to ask them about, never a fact); fewer is fine, never invent to reach three. Then
-   `factory.py onboard-page --summary <id>`, and open the summary page it prints for them.
+   confirmed answers into the brand's `topic_ideas` with `update-brand`, from a file like
+   `{"topic_ideas": [{"id": "idea-1", "field": "audience_who", "text": "<the topic>", "generator": "claude-from-answers"}]}`
+   (`field` is the page's question it came from; a topic to ask them about, never a fact); fewer is fine, never
+   invent to reach three. Then `factory.py onboard-page --summary <id>`, and open the summary page it prints for them
+   (its address, `http://127.0.0.1:8630/summary/<id>/`, inside Mission Control; never the saved file).
 5. Hand the page the result: a small JSON file with `{"version": 1, "ok": true, "brand": "<id>",
    "demo_image": "<path of the first demo picture, from the Social Media Factory folder>", "summary":
    "Client/<id>/brand-summary.html", "steps": {"saved": true, "checked": true, "sample": true},
@@ -169,7 +190,7 @@ kept only when they say they've really seen them; otherwise they're post ideas.
    `message` instead, and talk to them in the chat.
 6. Run `factory.py onboard-page --wait` once more. It returns `first-post` (offer to write their
    first post now) or `done`. Then `factory.py onboard-page --stop`, and carry on with Step 4 in
-   the chat.
+   the chat. It closes onboarding only: Mission Control and the summary stay open for them.
 
 **A file marked "don't use" after it was read:** run `factory.py onboard-page --dont-use <source id> --brand
 <id>` straight away, before anything else. It takes everything from that file out of the kept answers (and an open
@@ -194,7 +215,7 @@ from `--brand-answers`, then `--keep-answers <id>` again.
 **Who inspires them** (`influences`, in Make it better after signature phrases): "Who inspires you, or whose content
 do you love? A name is enough; add what you like about them if you want." Only their own answers go there, or a
 labelled quote of their own writing they say yes to, one by one. If they ask you to suggest people, give three to five,
-each labelled as **a suggestion from Claude**, and say none is saved as theirs unless they name it themselves. Never
+each labelled as **a suggestion from their AI assistant**, and say none is saved as theirs unless they name it themselves. Never
 put a suggestion into `influences`. Planning and writing use the list for structure and format only, never words.
 
 If they click **Finish in chat**, `--wait` still returns `complete`: build from what they confirmed
@@ -230,7 +251,10 @@ Keep their answers in `.factory/tmp/chat-answers.json`, in the answers file's sh
 (`smf/onboarding_page/intake.schema.json`, the same as the page writes): an answer is `"status": "confirmed"` only
 when they said yes; a draft they haven't confirmed stays `"unconfirmed"` with its `refs`; a quote carries its own
 `"accepted": true` only after its own yes. Keep `"state": "in_progress"` while asking, and set it to `"complete"`
-only when you have been through the five steps and the rules question. "Make it better" and Go deeper are offered
+only when you have been through the five steps and the rules question. For the shape,
+`smf/onboarding_page/demo_draft.json` is a worked example. It has no platforms: those are saved by speaker, under
+the speaker's `id` from `identities`: `"platforms": {"by_speaker": {"<identity id>": ["instagram"]}, "status":
+"confirmed"}`. "Make it better" and Go deeper are offered
 at the end, the same as the page.
 
 ## Step 2. Create the brand
@@ -238,8 +262,8 @@ at the end, the same as the page.
 **Chat route only** (the page route already has its answers file from its step 3): turn the chat's answers into
 the brand's answers, through the same checks as the page:
 `factory.py onboard-page --brand-answers .factory/tmp/brand-answers.json --answers-file .factory/tmp/chat-answers.json`.
-It prints the name, the voice samples file, the placeholders and anything to settle; settle those first. Then, on
-either route:
+It prints the name, the voice samples file, the placeholders and anything to settle; settle those first
+(a sign-off note as the page route's item 3 says). Then, on either route:
 
 - New brand: `factory.py new-brand --name "<the confirmed name>" --answers .factory/tmp/brand-answers.json`
 - Existing brand: `factory.py update-brand --brand <id> --answers .factory/tmp/brand-answers.json`
@@ -249,16 +273,22 @@ The voice samples file it printed IS `voice-samples.md`, word for word. On the c
 `factory.py onboard-page --keep-answers <id> --answers-file .factory/tmp/chat-answers.json`. Only then add any proof
 it printed with `factory.py proof add` and record each with `--proof-added`, as on the page route.
 
-Fill the long-form files in their brand's `Brand/` folder from the conversation (`business-profile.md`,
-`brand-voice.md`, `audience.md`, `pillars-and-offers.md`). Any fact they are happy to state in public goes into
-`Studio/facts.json` with where it comes from. A number with no source does not go in.
+**After both routes, page or chat,** fill the long-form files in their brand's `Brand/` folder from what they
+confirmed (`business-profile.md`, `brand-voice.md`, `audience.md`, `pillars-and-offers.md`). Nothing else fills them:
+left alone, they stay blank. The confirmed main offer's price, and any fact they stated and are happy to say in
+public, go into the `facts` list in `Studio/facts.json`, each with where it came from:
+`{"id": "main-offer-price", "claim": "A half day canoe for two costs $48", "source": "Their price list"}`.
+A number with no source does not go in.
 
 Run `factory.py check-brand <id>` and `factory.py sync-brand <id>`. If check-brand reports a problem, fix the settings
-and tell them only if you need something from them.
+and tell them only if you need something from them. Notes about answers they skipped or were never asked ("still to
+fill in", "look for TODO") are not problems. Never fill those in yourself, and say what is still open only if they ask
+or it blocks what they want to make.
 
 The same ending as the page route: **no starter pack fitted?** Write up to three possible video topics from their
 confirmed answers into `topic_ideas`, exactly as the page route's step 4 says (`"generator": "claude-from-answers"`,
-never a fact). Then `factory.py onboard-page --summary <id>`, and open the summary page it prints for them.
+never a fact). Then `factory.py onboard-page --summary <id>`, and open the summary page it prints for them (its
+address, never the saved file). If it says Mission Control is not open, start `factory.py boards --no-browser` in the background first.
 
 ## Step 3. Show them it works
 
@@ -287,6 +317,27 @@ is simply not posted to.
   to "may we publish this, anonymised or not at all?". Use `factory.py proof add`.
 - **Recordings:** where their podcasts or videos live. Their transcripts become the best source
   of both voice and topics.
+
+## Changing one answer later
+
+For "my price changed", "add a word I hate" or "my time zone is Central". Don't open the page or go through onboarding again.
+
+1. Look up what the brand holds now in its `brand-master.json`. Write a small file in `.factory/tmp/` with only what
+   changed, in that same shape:
+   - A price: `{"offers": [{"id": "<the offer's id>", "price": "$52"}]}`. The `id` finds the offer; the rest of it stays.
+   - Words they hate: `{"style": {"banned_words": ["<every old word>", "<the new word>"]}}`. A plain list like this one
+     is replaced, not added to, so send the whole list, old and new.
+   - Their time zone: `{"accounts": {"timezone": "America/Chicago"}}`, always the zone's proper name. If what they said fits
+     more than one, ask which city's clock they keep; never guess it from where the business is. A new brand starts with this
+     computer's own. Posts made before the change keep the times they were given on the old clock: say so, and set their times
+     again before anything is scheduled.
+2. `factory.py update-brand --brand <id> --answers <that file>`, then `factory.py sync-brand <id>`.
+3. Neither command touches the files you wrote. Search the brand's `Brand/` files and `Studio/facts.json` for the old
+   value and correct each one by hand. Leave `Brand/voice-samples.md` alone: those are their own words, as they said them.
+4. `factory.py onboard-page --summary <id>` remakes their summary page and prints its address.
+
+Never run `--brand-answers` or `--keep-answers` with a file that holds only the change: `--keep-answers` would replace
+every answer the brand has kept with just that one.
 
 ## Done means
 

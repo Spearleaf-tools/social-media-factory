@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# guard-prompt.sh - stops a message that holds a key before it is sent to Claude.
+# guard-prompt.sh - stops a message that holds a key before it is sent to the AI.
 #
-# Claude runs this on every message the person sends (UserPromptSubmit; see
-# .claude/settings.json). Exit 2 blocks the message: it never reaches Claude, and the reason
-# below is shown to the person only.
+# Tools that read .claude/settings.json run this, through run-guard.sh, on every message the person
+# sends (UserPromptSubmit). Exit 2 blocks the message: it never reaches the AI, and the reason
+# below is shown to the person only. Codex and Antigravity are not wired to it.
 #
 # Why it exists: a key pasted into the chat by mistake has already left the computer, and the
 # only fix is to replace it at the service, which takes time. This catches it first.
@@ -38,7 +38,7 @@ re='-----BEGIN[A-Z ]*PRIVATE KEY-----'
 
 shopt -s nocasematch
 # A line copied from keys.env, or a password written out.
-re='(METRICOOL_USER_TOKEN|ELEVENLABS_API_KEY|APIFY_API_TOKEN|[A-Z_]*(SECRET|TOKEN|API_KEY))[[:space:]]*[=:][[:space:]]*[^[:space:]\\]{8,}'
+re='(METRICOOL_USER_TOKEN|METRICOOL_USER_ID|ELEVENLABS_API_KEY|APIFY_API_TOKEN|OPENAI_API_KEY|INSTAGRAM_EDITS_ADDRESS|INSTAGRAM_EDITS_KEY|[A-Z_]*(SECRET|TOKEN|API_KEY))[[:space:]]*[=:][[:space:]]*[^[:space:]\\]{8,}'
 [[ $msg =~ $re ]] && block "it looks like a line from a keys file"
 re='(password|passwd|passcode)[[:space:]]*[:=][[:space:]]*[^[:space:]\\]{4,}'
 [[ $msg =~ $re ]] && block "it looks like it holds a password"

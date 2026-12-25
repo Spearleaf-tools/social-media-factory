@@ -28,14 +28,14 @@ echo "kit: $KIT"
 step "First run, core tier (started from a different folder on purpose)"
 cd "$WORK"
 T0=$(date +%s)
-blank /bin/sh "$KIT/install/first-run.sh"
+blank /bin/sh "$KIT/smf/install/first-run.sh" --no-open
 echo "core install: $(( $(date +%s) - T0 ))s"
 
 PY="$KIT/.venv/bin/python"
 [ -x "$PY" ] || { echo "the Social Media Factory's Python was not created"; exit 1; }
 
 step "Second run must skip everything"
-T0=$(date +%s); blank "$PY" "$KIT/factory.py" setup; S=$(( $(date +%s) - T0 ))
+T0=$(date +%s); blank "$PY" "$KIT/factory.py" setup --no-open; S=$(( $(date +%s) - T0 ))
 echo "second run: ${S}s"; [ "$S" -le 60 ] || { echo "a repeated setup should be near-instant"; exit 1; }
 
 step "Status, doctor, unit tests"
@@ -56,7 +56,7 @@ echo "  created and reported without a crash"
 
 step "Video tier, then the deep doctor (video program, codecs, speech model)"
 T0=$(date +%s)
-blank "$PY" "$KIT/factory.py" setup --tier video
+blank "$PY" "$KIT/factory.py" setup --tier video --no-open
 blank "$PY" "$KIT/factory.py" doctor --deep
 echo "video install + deep doctor: $(( $(date +%s) - T0 ))s"
 

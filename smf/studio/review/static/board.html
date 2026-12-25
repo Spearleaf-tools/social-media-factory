@@ -1,0 +1,792 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Social Media Factory board</title>
+<!-- The icon is drawn right here, so the page asks nobody for a file. The only web address in
+     this whole page is the SVG format's own name inside that drawing; nothing is fetched from it. -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23111111'/%3E%3Cpath d='M8 9h4v14H8zM14 9h4v9h-4zM20 9h4v12h-4z' fill='%23ffffff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="mc/app.css">
+<script id="theme">try{if(localStorage.getItem("mc-theme")==="dark")document.documentElement.classList.add("mc-dark")}catch(e){}</script>
+<style>
+/* The colours, the font, the buttons and the bands come from Mission Control's own stylesheet (mc/app.css, linked
+   above). Here is only what this page adds to it. Nothing here is told by colour alone: every state is written out
+   in words. Light or dark is whatever was chosen in Mission Control. */
+[hidden] { display: none !important; }
+ul { list-style: none; margin: 0; padding: 0; }
+dl, dd { margin: 0; }
+button:disabled { cursor: default; opacity: .45; }
+.appbar { position: static; }
+.btn { justify-content: center; }
+.btn.strong { background: var(--ink); color: var(--paper); }
+.btn.strong:hover:not(:disabled) { background: var(--ink2); }
+select, textarea, input[type="search"] { font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--muted); border-radius: 8px; padding: 6px 9px; max-width: 100%; }
+textarea { display: block; width: 100%; resize: vertical; min-height: 44px; }
+.spacer { flex: 1; }
+.detail, .go { color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+
+#down { display: none; background: var(--orange); color: #1B1714; padding: 10px 16px; text-align: center; font-weight: 600; }
+body.is-down #down { display: block; }
+
+/* the band at the top: what waits on them, and the one next step */
+#waiting { font-size: 16.5px; color: var(--ink2); max-width: 56ch; }
+#next { font-weight: 700; overflow-wrap: anywhere; }
+.timebox { max-width: 440px; }
+.timebox .links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+#where { display: flex; flex-direction: column; gap: 12px; }
+#attention { border: 1px solid var(--line); border-left: 4px solid var(--orange); border-radius: var(--r); padding: 4px 18px; margin-top: 8px; }
+#attention li { padding: 9px 0; font-weight: 600; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+#attention li:first-child { border-top: 0; }
+summary { cursor: pointer; font-weight: 700; }
+#flow { margin: 10px 0 0; padding-left: 22px; font-size: 13.5px; color: var(--ink2); }
+#flow li { margin-top: 5px; }
+#notice { font-weight: 700; border: 2px solid var(--ink); border-radius: var(--r); padding: 10px 14px; }
+
+.find { display: flex; flex-direction: column; gap: 10px; }
+#pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 600; }
+#kinds { font-size: 12.5px; color: var(--muted); }
+#kinds b { color: var(--ink); }
+#unread { border: 2px dashed var(--orange); border-radius: var(--r); padding: 14px 18px; }
+#unread h2 { font-size: 16px; margin-bottom: 4px; }
+#unread li { margin-top: 4px; overflow-wrap: anywhere; }
+
+/* the columns */
+.stage { padding: 12px; gap: 8px; min-height: 220px; }
+.stage.you { background: var(--paper); border: 2px solid var(--ink); }
+.stage h2 { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); line-height: 1.5; padding: 2px 2px 8px; border-bottom: 1px solid var(--line); }
+.stage.you h2 { color: var(--cobalt); }
+.none { font-size: 12px; color: var(--muted); padding: 4px 2px; }
+.card { display: block; width: 100%; text-align: left; text-decoration: none; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+button.card:hover, a.card:hover { border-color: var(--ink); }
+.kind { font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--cobalt); }
+.before { font-size: 11.5px; color: var(--muted); margin-left: 8px; }
+.card h3 { font-size: 14px; line-height: 1.25; margin: 3px 0; overflow-wrap: anywhere; }
+.state { font-size: 12.5px; font-weight: 600; color: var(--ink2); }
+.go { text-decoration: underline; text-underline-offset: 3px; margin-top: 3px; }
+.more { width: 100%; }
+#down-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px 14px; margin-top: 12px; }
+
+/* one script, opened */
+dialog { border: 2px solid var(--ink); border-radius: 14px; padding: 0; color: var(--ink); background: var(--paper); }
+dialog::backdrop { background: rgba(27, 23, 20, .5); }
+#script { width: min(760px, 96vw); max-height: 92vh; overflow: hidden; }
+#script[open] { display: flex; }
+#reader { display: flex; flex-direction: column; width: 100%; min-height: 0; }
+#page { padding: 20px 24px; overflow-y: auto; flex: 1; min-height: 0; }
+#reader h2 { margin: 6px 0 4px; overflow-wrap: anywhere; }
+#reader h2:focus { outline: none; }
+#reader h3, #reader summary { font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin: 18px 0 5px; }
+#reader dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; font-size: 13.5px; }
+#reader dt { color: var(--muted); }
+.words { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--sand); border-radius: 8px; padding: 12px 14px; font-family: inherit; font-size: 15.5px; line-height: 1.55; margin: 0; }
+.note { font-weight: 600; margin-bottom: 4px; }
+.part { border-top: 1px solid var(--line); margin-top: 14px; }
+#reader .part h3 { margin-top: 12px; color: var(--cobalt); }
+.said-aloud { font-size: 18px; line-height: 1.5; overflow-wrap: anywhere; }
+.part p b, .part label { font-weight: 600; color: var(--muted); }
+.part label { display: block; margin-top: 8px; }
+.cols { display: grid; grid-template-columns: 5fr 4fr 4fr; gap: 4px 16px; }
+.cols b { display: block; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.cols > div { overflow-wrap: anywhere; min-width: 0; }
+.now { font-size: 12.5px; font-weight: 600; margin-top: 3px; }
+#reader .box { background: var(--sand); border: 0; border-left: 4px solid var(--orange); padding: 12px 16px; margin-top: 14px; }
+#reader .box h3 { margin: 0 0 4px; color: var(--ink); }
+.box ul { list-style: disc; padding-left: 18px; }
+.box li { margin-top: 3px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.chips button { border: 1px solid var(--line); background: var(--paper); border-radius: 999px; padding: 6px 13px; font-size: 13px; font-weight: 600; }
+.chips button:hover { border-color: var(--ink); }
+.chips button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+#reader .foot { font-size: inherit; color: inherit; padding: 12px 24px 14px; background: var(--paper); }
+#said { font-weight: 700; margin-bottom: 8px; }
+#said:empty { display: none; }
+.end { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* filming: the words, big */
+#film { width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; border: 0; border-radius: 0; }
+#film[open] { display: flex; flex-direction: column; }
+#film-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 18px; border-bottom: 1px solid var(--line); }
+#film-count { font-weight: 700; }
+#film-body { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 24px 40px; width: 100%; max-width: 1100px; margin: 0 auto; }
+#film-body:focus-visible { outline-offset: -4px; }
+#film-title { font-size: 17px; overflow-wrap: anywhere; }
+#film-first, #film-bring { margin-top: 6px; color: var(--muted); }
+#film-first b, #film-bring b { color: var(--ink); }
+#film-words { margin-top: 20px; font-size: 36px; line-height: 1.4; font-weight: 500; white-space: pre-wrap; overflow-wrap: break-word; }
+#film-said { font-weight: 700; padding: 8px 18px 0; }
+#film-said:empty { display: none; }
+#film-foot { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 18px 16px; }
+#film-foot .btn, #film-bar .btn { min-height: 44px; }
+@media (max-width: 700px) {
+  #stages, #down-list, .cols { grid-template-columns: 1fr; grid-auto-flow: row; }
+  .stage { min-height: 0; }
+  #reader dl { grid-template-columns: 1fr; }
+  #reader dd { margin-bottom: 6px; }
+  #script { width: 100vw; max-width: none; height: 100vh; height: 100dvh; max-height: none; border: 0; border-radius: 0; }
+  #page { padding: 16px 16px 20px; }
+  #reader .foot { padding: 10px 16px 14px; }
+  .btn { min-height: 44px; }
+  .timebox { max-width: none; min-width: 0; }
+  #film-foot .btn { flex: 1 1 30%; }
+  #film-pick { order: 1; flex-basis: 100%; }
+}
+</style>
+</head>
+<body>
+<div id="down" role="alert">This page has lost touch with the Factory on this computer. Ask your AI to open the board again. Anything you were typing is still here.</div>
+
+<!--MISSION_CONTROL_BAR-->
+<main>
+<section class="hero" aria-label="Where things stand"><div class="hero-in">
+  <div>
+    <p class="eyebrow">Social Media Factory board · <span id="brandname"></span></p>
+    <h1>Waiting <em>on you</em></h1>
+    <p id="waiting"></p>
+  </div>
+  <div class="timebox">
+    <h2 class="label" id="next-title">The next step</h2>
+    <p id="next">Reading your brand's work…</p>
+    <p class="detail">This is what your AI will offer next. Answer in the chat to go ahead.</p>
+    <div class="links">
+      <a class="btn sm" id="to-review" href="./" hidden>Review the posts</a>
+      <button type="button" class="btn sm strong" id="to-film" hidden>Film</button>
+      <a class="btn sm" id="to-all" href="../../" hidden>All brands</a>
+    </div>
+  </div>
+</div></section>
+
+<div class="wrap wide">
+  <p id="notice" role="status" hidden></p>
+  <div class="split">
+    <div id="where">
+      <div id="attention-box" hidden>
+        <h2 class="label">Needs attention</h2>
+        <ul id="attention"></ul>
+      </div>
+      <h2 class="label">Tomorrow</h2>
+      <p class="lead" id="tomorrow"></p>
+    </div>
+    <details class="box" id="flow-box" open>
+      <summary id="flow-title">From research to results</summary>
+      <ol id="flow" aria-labelledby="flow-title"></ol>
+    </details>
+  </div>
+
+  <div class="find">
+    <p id="pick" hidden><label for="batch">Show</label> <select id="batch"></select> <input type="search" id="search" placeholder="Search titles" aria-label="Search titles"></p>
+    <p id="kinds" aria-label="How much of each kind of work is on the board"></p>
+  </div>
+  <section id="unread" hidden>
+    <h2>Could not read</h2>
+    <p>These are missing from the board because their files could not be read. They are not empty. Tell your AI, and do not delete anything.</p>
+    <ul id="unread-list"></ul>
+  </section>
+
+  <div class="board" id="stages"></div>
+
+  <details class="box" id="down-box" hidden>
+    <summary id="down-title"></summary>
+    <div id="down-list"></div>
+  </details>
+
+  <p class="foot" id="foot">This page reads the files on this computer and sends nothing anywhere. It keeps itself up to date. On a script, and on work marked from before, you can say yes, change the words, send it back and mark it filmed. Everything else is done with your AI in the chat.</p>
+</div>
+</main>
+
+<dialog id="script" aria-labelledby="script-title">
+  <div id="reader"></div>
+</dialog>
+
+<dialog id="film" aria-labelledby="film-title">
+  <div id="film-bar">
+    <span id="film-pick"><label for="film-batch">Batch</label> <select id="film-batch"></select></span>
+    <span id="film-count"></span>
+    <span class="spacer"></span>
+    <button type="button" class="btn" id="smaller" aria-label="Smaller words">A-</button>
+    <button type="button" class="btn" id="bigger" aria-label="Bigger words">A+</button>
+    <button type="button" class="btn" id="film-close">Close</button>
+  </div>
+  <div id="film-body" tabindex="0" aria-labelledby="film-title">
+    <h2 id="film-title"></h2>
+    <p id="film-first"></p>
+    <p id="film-bring"></p>
+    <p id="film-words"></p>
+  </div>
+  <p id="film-said" role="status"></p>
+  <div id="film-foot"></div>
+</dialog>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var board = null, drawn = "";          // the board as last read, and its text, to skip a redraw when nothing moved
+  var onScreen = null;                   // the script on screen in the reader
+  var asked = 0, stale = false;          // goes up with every change sent, so an older reading is never drawn over it
+  var EVERY = 5000;                      // how often the board looks again, in milliseconds
+  var PAGE = 30, more = {};              // cards shown per stage, and how many more each has been asked for
+
+  // Everything is built as text, never as markup, so words from a file can never become page code.
+  function h(tag, props) {
+    var el = document.createElement(tag), i, kid;
+    Object.keys(props || {}).forEach(function (k) {
+      if (k === "text") el.textContent = props[k];
+      else if (k === "class") el.className = props[k];
+      else el.setAttribute(k, props[k]);
+    });
+    for (i = 2; i < arguments.length; i++) { kid = arguments[i]; if (kid) el.append(kid); }
+    return el;
+  }
+
+  function call(path, payload) {
+    var opts = payload === undefined ? {} :
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) };
+    return fetch(path, opts).then(function (res) {
+      document.body.classList.remove("is-down");
+      return res.json().catch(function () { return null; }).then(function (data) {
+        if (!res.ok) throw { message: (data && data.error) || "The board could not do that.", data: data || {} };
+        return data;
+      });
+    }, function () {
+      document.body.classList.add("is-down");
+      throw { message: "This page has lost touch with the Factory on this computer.", data: {} };
+    });
+  }
+
+  function scriptPath(s) { return "api/board/script/" + encodeURIComponent(s.batch) + "/" + encodeURIComponent(s.id); }
+
+  function earlierPath(id) { return "api/board/earlier?id=" + encodeURIComponent(id); }
+  function keyOf(s) { return s.earlier ? "earlier:" + s.id : s.batch + "/" + s.id; }
+  function reopen() { if (onScreen.earlier) showEarlier(onScreen); else show(onScreen); }
+
+  // ---------- the board ----------
+  var GO = { pitched: "Read it and decide", needs_yes: "Read it and say yes", validated: "Read it, change it or film it",
+             draft: "See what to fix", changed: "Read it", sent_back: "See your note" };
+
+  function scripts(where, batch) {        // the board's scripts, in order: those standing at `where`, in one batch or all
+    var found = [];
+    board.stages.forEach(function (s) { s.items.forEach(function (i) {
+      if (i.script && (!where || i.script.where === where) && (!batch || i.script.batch === batch)) found.push(i);
+    }); });
+    return found;
+  }
+
+  function batchesOf(items) {
+    return items.map(function (i) { return i.script.batch; }).filter(function (b, i, all) { return all.indexOf(b) === i; }).sort();
+  }
+
+  function fill(select, options, chosen) { // options: [[value, words]]
+    select.replaceChildren.apply(select, options.map(function (o) { return h("option", { value: o[0], text: o[1] }); }));
+    select.value = options.some(function (o) { return o[0] === chosen; }) ? chosen : options.length ? options[0][0] : "";
+  }
+
+  function narrow() { return window.matchMedia("(max-width: 600px)").matches; }
+
+  function card(item) {
+    var inside = [h("span", { class: "kind", text: item.label }), item.earlier && h("span", { class: "before", text: "from before" }), h("h3", { text: item.title }),
+                  h("p", { class: "state", text: item.state }), item.detail && h("p", { class: "detail", text: item.detail })];
+    var el;
+    if (item.script) {
+      el = h("button", { type: "button", class: "card" });
+      inside.push(h("p", { class: "go", text: GO[item.script.where] || "Read it" }));
+      el.dataset.key = item.script.batch + "/" + item.script.id;
+      el.addEventListener("click", function () { read(item.script); });
+    } else if (item.earlier) {
+      el = h("button", { type: "button", class: "card" });
+      inside.push(h("p", { class: "go", text: item.stage === "yours" ? "Read it and decide" : "Read it" }));
+      el.dataset.key = "earlier:" + item.earlier.id;
+      el.addEventListener("click", function () { readEarlier(item.earlier.id); });
+    } else if (item.link) {
+      el = h("a", { class: "card", href: "." + item.link });
+      inside.push(h("p", { class: "go", text: "Open it on the review page" }));
+    } else {
+      el = h("div", { class: "card" });
+    }
+    inside.forEach(function (kid) { if (kid) el.append(kid); });
+    return el;
+  }
+
+  function draw(b) {
+    $("brandname").textContent = b.brand.name;
+    document.title = "Board: " + b.brand.name;
+    $("to-review").hidden = !b.review_open;
+    var mine = b.stages.filter(function (s) { return s.key === "yours"; })[0].items, count = {};
+    mine.forEach(function (i) {
+      var k = i.script && i.script.where === "pitched" ? "script idea" : i.label;
+      count[k] = (count[k] || 0) + 1;
+    });
+    $("waiting").textContent = Object.keys(count).map(function (k) {
+      return count[k] + " " + k + (count[k] === 1 || k === "clips" ? "" : "s") + ({ "script idea": " to decide on", script: " to read and say yes to", post: " to look over" }[k] || "");
+    }).join(", ") || "Nothing right now.";
+    var ready = scripts("validated").length;
+    $("to-film").hidden = !ready;
+    $("to-film").textContent = "Film " + ready + (ready === 1 ? " script" : " scripts");
+    var all = scripts("").concat(b.turned_down.filter(function (i) { return i.script; }));
+    var before = [].concat.apply(b.turned_down, b.stages.map(function (s) { return s.items; })).filter(function (i) { return i.earlier; });
+    var labels = before.map(function (i) { return i.earlier.batch; }).filter(function (x, n, list) { return x && list.indexOf(x) === n; }).sort();
+    fill($("batch"), [["", "Everything"]].concat(batchesOf(all).map(function (n) { return [n, "Only the scripts in " + n]; }),
+                                                 labels.map(function (n) { return ["earlier:" + n, "From before: " + n]; })), $("batch").value);
+    $("pick").hidden = !all.length && !before.length;
+    var only = $("batch").value, find = $("search").value.trim().toLowerCase();
+    function shown(items) {
+      return items.filter(function (i) {
+        if (only && !(i.script && i.script.batch === only) && !(i.earlier && "earlier:" + i.earlier.batch === only)) return false;
+        return !find || (i.title + " " + i.detail).toLowerCase().indexOf(find) >= 0;
+      });
+    }
+    function cards(box, items, key, title) {
+      var most = PAGE + (more[key] || 0);
+      items.slice(0, most).forEach(function (item) { box.append(card(item)); });
+      if (items.length > most) {
+        var next = button("Show more (" + (items.length - most) + " more)", function () { more[key] = (more[key] || 0) + PAGE; draw(board); });
+        next.className += " more";
+        next.dataset.key = "more:" + key;
+        next.setAttribute("aria-label", "Show more in " + title);
+        box.append(next);
+      }
+    }
+    $("next-title").textContent = b.top.problem ? "To sort out first" : "The next step";
+    $("next").textContent = b.top.next_step;
+    $("attention").replaceChildren.apply($("attention"), b.top.attention.map(function (t) { return h("li", { text: t }); }));
+    $("attention-box").hidden = !b.top.attention.length;
+    $("tomorrow").textContent = b.top.tomorrow;
+    $("flow-box").hidden = !b.top.flow.length;
+    $("flow").replaceChildren.apply($("flow"), b.top.flow.map(function (s) {
+      return h("li", null, h("b", { text: s.name + ": " }), s.state + (s.detail ? " (" + s.detail + ")" : ""));
+    }));
+
+    var kinds = $("kinds"), unread = [];
+    kinds.replaceChildren();
+    b.kinds.forEach(function (k, i) {
+      var bad = k.could_not_read.length;
+      if (i) kinds.append(" · ");
+      kinds.append(k.name + ": ", h("b", { text: bad && !k.count ? "could not read" : bad ? k.count + ", and some could not be read" : k.count ? String(k.count) : "none yet" }));
+      k.could_not_read.forEach(function (why) { unread.push(h("li", null, h("b", { text: k.name + ": " }), why)); });
+    });
+    $("unread-list").replaceChildren.apply($("unread-list"), unread);
+    $("unread").hidden = !unread.length;
+
+    var key = document.activeElement && document.activeElement.dataset.key;
+    var stages = b.stages.slice();
+    if (narrow()) stages.sort(function (x, y) { return (y.key === "yours") - (x.key === "yours"); });   // first on a small screen
+    $("stages").replaceChildren.apply($("stages"), stages.map(function (s) {
+      var items = shown(s.items);
+      var sec = h("section", { class: s.key === "yours" ? "stage you" : "stage", "aria-label": s.title },
+                  h("h2", null, s.title + " ", h("span", { text: "(" + items.length + ")" })));
+      if (!items.length) sec.append(h("p", { class: "none", text: "Nothing here." }));
+      cards(sec, items, s.key, s.title);
+      return sec;
+    }));
+
+    var down = shown(b.turned_down);
+    $("down-box").hidden = !down.length;
+    $("down-title").textContent = "Turned down (" + down.length + ")";
+    $("down-list").replaceChildren();
+    cards($("down-list"), down, "down", "Turned down");
+    if (key) document.querySelectorAll("[data-key]").forEach(function (el) { if (el.dataset.key === key) el.focus({ preventScroll: true }); });
+  }
+
+  // Reading the board only ever redraws the board. What is open on top of it (a script being read, changed or
+  // filmed) is never redrawn from here; it is told when the script has moved on.
+  function load() {
+    var mine = asked;
+    return call("api/board").then(function (b) {
+      if (mine !== asked) return;
+      var text = JSON.stringify(b);
+      if (stale) { stale = false; $("notice").hidden = true; }
+      if (text !== drawn) { drawn = text; board = b; draw(b); }
+      lookAtOpenScript();
+    }, function (e) {
+      if (!board) { $("next").textContent = e.message; return; }
+      stale = true;                        // never leave an old board looking current
+      $("notice").textContent = "This board could not be read just now, so what you see is from before. " + e.message;
+      $("notice").hidden = false;
+    });
+  }
+
+  function movedOn(s) {
+    var now = [].concat.apply(board.turned_down, board.stages.map(function (x) { return x.items; })).filter(function (i) {
+      return s.earlier ? i.earlier && i.earlier.id === s.id : i.script && i.script.batch === s.batch && i.script.id === s.id;
+    })[0];
+    return !now || (now.script || now.earlier).rev !== s.rev;
+  }
+
+  function lookAtOpenScript() {
+    if ($("script").open && onScreen && !typing && movedOn(onScreen) && !$("newer")) {
+      var again = h("button", { type: "button", class: "btn", id: "newer", text: "Show it as it is now" });
+      again.addEventListener("click", function () { if (onScreen.earlier) readEarlier(onScreen.id); else read(onScreen); });
+      $("said").replaceChildren("This script has just been changed by your AI or another window. ", again);
+    }
+    if ($("film").open && filming && !$("film-newer") && movedOn(filming)) {
+      var fresh = h("button", { type: "button", class: "btn", id: "film-newer", text: "Show it as it is now" });
+      fresh.addEventListener("click", function () { filmShow(at); });
+      $("film-said").replaceChildren("This script has just been changed. ", fresh);
+    }
+  }
+
+  // Every change goes through here, so a reading of the board that started before it is thrown away.
+  function change(s, what, payload) {
+    asked += 1;
+    payload.rev = s.rev;
+    if (s.earlier) { payload.id = s.id; payload.action = payload.action || payload.decision; }
+    return call(s.earlier ? "api/board/earlier" : scriptPath(s) + "/" + what, payload).then(function (data) { asked += 1; load(); return data.script || data.item; },
+                                                         function (e) { asked += 1; load(); throw e; });
+  }
+
+  // ---------- reading one script, and what a person can do with it ----------
+  var ASK = { approve: "Yes, write this one", cut: "No, drop this one", undo: "Undo: put it back to waiting for my answer",
+              words_yes: "Yes, I will film these words", edit: "Change the words", send_back: "Send it back",
+              filmed: "I filmed this", undo_yes: "Take back my yes", undo_note: "Undo: take my note back",
+              undo_edit: "Undo my last change", undo_filmed: "Undo: I have not filmed this" };
+  var DONE = { approve: "Saved: yes. Tell your AI when you are done here and it will write it.",
+               cut: "Saved: no. It has moved to Turned down.", undo: "Put back. It is waiting for your answer again.",
+               words_yes: "Saved: yes to these exact words. It is ready to film. If a word changes, you will be asked again.",
+               undo_yes: "Your yes is taken back. It is waiting for you to read it again.",
+               undo_note: "Your note is taken back.", undo_edit: "Your last change is undone.",
+               filmed: "Saved: filmed.", undo_filmed: "It is no longer marked as filmed." };
+  var STRONG = { approve: 1, words_yes: 1 };
+  var REASONS = ["It does not sound like me", "The opening is weak", "A fact is wrong", "Too long", "Hard to say out loud"];
+  var typing = null;                     // what is being typed: {kind: "edit" or "note", dirty: function}
+
+  function button(words, press, strong) {
+    var b = h("button", { type: "button", class: "btn" + (strong ? " strong" : ""), text: words });
+    b.addEventListener("click", press);
+    return b;
+  }
+
+  // One screen of the reader: what is read above, the message and the buttons always in sight below.
+  function screen(top, buttons, said) {
+    var page = h("div", { id: "page" }), title = h("h2", { id: "script-title", tabindex: "-1", autofocus: "", text: onScreen.title });
+    page.append(h("span", { class: "kind", text: "script" }), title);
+    top.forEach(function (kid) { if (kid) page.append(kid); });
+    var end = h("div", { class: "end" });
+    buttons.forEach(function (b) { end.append(b); });
+    $("reader").replaceChildren(page, h("div", { class: "foot" }, h("p", { id: "said", role: "status", text: said || "" }), end));
+    if (!$("script").open) $("script").showModal();
+    title.focus({ preventScroll: true });
+    return page;
+  }
+
+  function list(title, rows) {
+    return h("div", { class: "box" }, h("h3", { text: title }), rows.reduce(function (ul, t) { ul.append(h("li", { text: t })); return ul; }, h("ul")));
+  }
+
+  function fold(title) {
+    var d = h("details", null, h("summary", { text: title }));
+    for (var i = 1; i < arguments.length; i++) if (arguments[i]) d.append(arguments[i]);
+    return d;
+  }
+
+  function show(s, said) {
+    onScreen = s; typing = null;
+    var top = [h("p", { class: "state", text: s.state }), h("p", { class: "detail", text: "batch " + s.batch + ", script " + s.id })];
+    if (s.note) top.push(h("div", { class: "box" }, h("h3", { text: s.note.answered ? "What you asked for (it was changed or accepted since)" : "Your note" }),
+                           h("p", { text: s.note.text }), !s.note.answered && h("p", { class: "detail", text: "Tell your AI: \u201clook at the scripts I sent back.\u201d" })));
+    if (s.fixes.length) {
+      top.push(list(s.fixes.length === 1 ? "1 thing to fix before you can say yes" : s.fixes.length + " things to fix before you can say yes", s.fixes));
+    }
+    var pitch = null;
+    if (s.pitch.length) {
+      pitch = h("dl");
+      s.pitch.forEach(function (row) { pitch.append(h("dt", { text: row.name }), h("dd", { text: row.value })); });
+    }
+    if (s.text === null) {
+      if (pitch) top.push(h("h3", { text: "The idea" }), pitch);
+      top.push(h("p", { class: "detail", text: s.status === "pitched" || s.status === "cut" ? "Nothing is written until you say yes to the idea." : "Your AI has not written this one yet." }));
+    } else {
+      if (s.idea) top.push(h("h3", { text: "What this video says" }), h("p", { text: s.idea }));
+      if (s.styles) top.push(h("h3", { text: "How it is filmed" }), h("p", { text: s.styles }));
+      s.sections.forEach(function (part) {
+        var el = h("section", { class: "part" }, h("h3", { text: part.name + (part.style ? ", filmed as: " + part.style : "") }));
+        function field(name) { return part.fields.filter(function (x) { return x.name === name; })[0]; }
+        if (s.styles) {                      // three columns: what is said, what the person does, what the editor adds
+          var added = [field("editor").value, field("on_screen").value && "Words: " + field("on_screen").value].filter(Boolean);
+          el.append(h("div", { class: "cols" },
+            h("div", null, h("b", { text: field("say").label }), h("p", { class: "said-aloud", text: field("say").value || "(nothing to say here yet)" })),
+            h("div", null, h("b", { text: field("show").label }), h("p", { text: field("show").value || "(not written yet)" })),
+            h("div", null, h("b", { text: field("editor").label }), added.length ? added.map(function (t) { return h("p", { text: t }); }).reduce(function (d, p) { d.append(p); return d; }, h("div")) : h("p", { text: "Nothing" }))));
+        } else ["say", "show", "editor", "on_screen"].forEach(function (name) {
+          var f = field(name);
+          if (name === "say") el.append(h("p", { class: "said-aloud", text: f.value || "(nothing to say here yet)" }));
+          else if (f.value) el.append(h("p", null, h("b", { text: f.label + ": " }), f.value));
+        });
+        if (part.source) el.append(h("p", { class: "detail", text: "Backed up by: " + part.source }));
+        top.push(el);
+      });
+      if (s.bring.length) top.push(h("div", { class: "part" }, h("h3", { text: "To have to hand" }), s.bring.reduce(function (ul, t) { ul.append(h("li", { text: "- " + t })); return ul; }, h("ul"))));
+      if (s.notes.length) top.push(fold("Worth a look (" + s.notes.length + "), but nothing that stops you", list("Worth a look", s.notes)));
+      if (s.teleprompter !== null) {
+        top.push(fold("Only the words you say (the teleprompter)", s.teleprompter_note && h("p", { class: "note", text: s.teleprompter_note }), h("pre", { class: "words", text: s.teleprompter })));
+      }
+      if (pitch) top.push(fold("The idea you said yes to", pitch));
+    }
+    var buttons = s.can.map(function (what) {
+      return button(ASK[what], what === "edit" ? function () { edit(); } : what === "send_back" ? function () { sendBack(); } : function () { decide(what); }, STRONG[what]);
+    });
+    if (s.film) buttons.unshift(button("Film it: show the words big", function () { $("script").close(); openFilm(s.batch, s.id); }, true));
+    buttons.push(button("Close", function () { $("script").close(); }));
+    screen(top, buttons, said);
+  }
+
+  function read(which) {
+    call(scriptPath(which)).then(function (data) { $("notice").hidden = true; show(data.script); }, function (e) { $("notice").textContent = e.message; $("notice").hidden = false; });
+  }
+
+  function hold(on) { Array.prototype.forEach.call($("reader").querySelectorAll(".end button"), function (b) { b.disabled = on; }); }
+
+  function decide(what) {
+    var s = onScreen;
+    hold(true);
+    change(s, "decide", { decision: what }).then(function (now) {
+      show(now, what === "words_yes" && now.where !== "validated" ? "Your yes was not saved: the check found something to fix first." : DONE[what]);
+    }, function (e) { show(e.data.script || s, e.message); });      // a script that moved on comes back fresh, with the reason
+  }
+
+  // ---------- work brought in from before ----------
+  var HERE = { approve: "Yes, I will film these words", edit: "Change the words", send_back: "Send it back",
+               filmed: "I filmed this", drop: "Take it off the board", undo: "Undo my last change" };
+  var SAVED = { approve: "Saved: yes to these exact words.", edit: "Your change is saved.", send_back: "Sent back.",
+                filmed: "Saved: filmed.", drop: "Taken off the board. It is listed under Turned down, and you can undo it.",
+                undo: "Your last change is undone." };
+
+  function readEarlier(id) {
+    call(earlierPath(id)).then(function (data) { $("notice").hidden = true; showEarlier(data.item); }, function (e) { $("notice").textContent = e.message; $("notice").hidden = false; });
+  }
+
+  function press(s, action, extra, failed) {
+    hold(true);
+    extra.action = action;
+    change(s, "", extra).then(function (now) { showEarlier(now, SAVED[action]); }, failed || function (e) { showEarlier(e.data.item || s, e.message); });
+  }
+
+  function showEarlier(s, said) {
+    onScreen = s; typing = null;
+    var top = [h("p", { class: "state", text: s.state }),
+               h("p", { class: "detail", text: ["From before", s.batch && "batch " + s.batch, s.from && "from " + s.from].filter(Boolean).join(", ") })];
+    if (s.sent_back) top.push(h("div", { class: "box" }, h("h3", { text: "Why it was sent back" }), h("p", { text: s.sent_back })));
+    [["What is seen first", s.opening], ["The exact words", s.words], ["Notes", s.notes], ["How it is made", s.made]].forEach(function (row) {
+      if (row[1] || row[0] === "The exact words") top.push(h("h3", { text: row[0] }), h("p", { class: "words", text: row[1] || "(no words were brought in)" }));
+    });
+    if (s.can.indexOf("approve") >= 0) top.push(h("p", { class: "detail", text: "The Factory's own checks have not been run on these words. Read them before you say yes." }));
+    var buttons = s.can.map(function (what) {
+      return button(HERE[what], what === "edit" ? function () { editEarlier(); } : what === "send_back" ? function () { backEarlier(); } : function () { press(s, what, {}); }, what === "approve");
+    });
+    if (s.film) buttons.unshift(button("Film it: show the words big", function () { $("script").close(); openEarlierFilm(s.id); }, true));
+    buttons.push(button("Close", function () { $("script").close(); }));
+    screen(top, buttons, said);
+    $("page").querySelector(".kind").textContent = s.label;
+  }
+
+  // One box of typing, used to change the words and to send it back. A refusal keeps what was typed.
+  function typeFor(s, kind, label, start, note, pressed, action) {
+    var area = h("textarea", { id: "earlier-text", rows: "4" });
+    area.value = start;
+    var was = area.value;                    // as the box holds it: it writes every line break one way
+    function dirty() { return area.value !== was; }
+    function send() {
+      if (action === "edit" && !dirty()) { showEarlier(s, "Nothing was changed."); return; }
+      press(s, action, action === "edit" ? { words: area.value } : { note: area.value }, function (e) {
+        hold(false);
+        $("said").textContent = e.message + " Your words are still here.";
+        if (e.data.item && e.data.item.can.indexOf(action) >= 0) s = onScreen = e.data.item;
+      });
+    }
+    screen([h("div", null, h("label", { "for": "earlier-text", text: label }), area), h("p", { class: "detail", text: note })],
+           [button(pressed, send, true), button("Cancel", function () { leave(reopen); })]);
+    area.addEventListener("input", function () { grow(area); });
+    grow(area);
+    typing = { kind: kind, dirty: dirty };
+  }
+
+  function editEarlier() {
+    typeFor(onScreen, "edit", "The words", onScreen.words, onScreen.where === "validated" ? "Changing approved words takes the yes away until you say it again." : "", "Save", "edit");
+  }
+
+  function backEarlier() { typeFor(onScreen, "note", "What should be different?", "", "Your AI sees this note. You can take it back.", "Send it back", "send_back"); }
+
+  function openEarlierFilm(id) {
+    var ready = [].concat.apply([], board.stages.map(function (s) { return s.items; })).filter(function (i) { return i.earlier && i.stage === "ready" && (i.kind === "script" || i.kind === "youtube"); });
+    var mine = ready.filter(function (i) { return i.earlier.id === id; })[0];
+    run = ready.filter(function (i) { return mine && i.earlier.batch === mine.earlier.batch; }).map(function (i) { return { earlier: true, id: i.earlier.id }; });
+    var start = run.map(function (s) { return s.id; }).indexOf(id);
+    if (start < 0) { run = [{ earlier: true, id: id }]; start = 0; }
+    $("film-pick").hidden = true;
+    if (!$("film").open) $("film").showModal();
+    filmShow(start);
+  }
+
+  // ---------- changing the words ----------
+  // Only the boxes the person changed are sent. When something else changed the script meanwhile, their typing
+  // stays in the boxes, the other boxes take the new words, and any box both changed shows both.
+  function edit(kept, said) {
+    var s = onScreen, boxes = [], top = [h("p", { class: "detail", text: "Change anything below, then press Save. To take a whole line out, empty all its boxes." })];
+    if (s.fixes.length) top.push(list("To fix", s.fixes));
+    s.sections.forEach(function (part) {
+      var el = h("section", { class: "part" }, h("h3", { text: part.name }));
+      part.fields.forEach(function (f) {
+        var id = part.key + "-" + f.name, area = h("textarea", { id: id, rows: "1" }), mine = kept && kept[id];
+        area.value = mine ? mine.typed : f.value;
+        area.addEventListener("input", function () { grow(area); });
+        el.append(h("label", { "for": id, text: f.label }), area);
+        if (mine && mine.was !== f.value) el.append(h("p", { class: "now", text: "Changed by someone else too. It now says: " + (f.value || "(nothing)") }));
+        boxes.push({ part: part.key, name: f.name, id: id, was: f.value, area: area });
+      });
+      if (part.source) el.append(h("p", { class: "detail", text: "Backed up by: " + part.source }));
+      top.push(el);
+    });
+    function changed() { return boxes.filter(function (b) { return b.area.value.trim() !== b.was; }); }
+    function save() {
+      var changes = {}, mine = {}, some = changed();
+      if (!some.length) { show(s, "Nothing was changed."); return; }
+      some.forEach(function (b) { (changes[b.part] = changes[b.part] || {})[b.name] = b.area.value; mine[b.id] = { typed: b.area.value, was: b.was }; });
+      hold(true);
+      change(s, "edit", { changes: changes }).then(function (now) {
+        show(now, now.fixes.length ? "Your change is saved. " + (now.fixes.length === 1 ? "One thing" : now.fixes.length + " things") + " to fix before you can say yes: see the top."
+                                   : "Your change is saved and it passes the check. Say yes when you are happy with the words.");
+      }, function (e) {
+        var now = e.data.script;
+        if (now && now.rev !== s.rev && now.can.indexOf("edit") >= 0) {
+          onScreen = now;
+          edit(mine, "Not saved yet: this script was changed by something else while you were typing. Your words are still here. Look them over and press Save again.");
+        } else {
+          hold(false);
+          $("said").textContent = e.message + " Your words are still here.";
+        }
+      });
+    }
+    var buttons = [button("Save", save, true), button("Cancel", function () { leave(reopen); })];
+    screen(top, buttons, said);
+    typing = { kind: "edit", dirty: function () { return changed().length > 0; } };
+    boxes.forEach(function (b) { grow(b.area); });
+    $("page").scrollTop = 0;
+  }
+
+  function grow(area) { area.style.height = "auto"; area.style.height = (area.scrollHeight + 2) + "px"; }
+
+  // ---------- sending it back ----------
+  function sendBack() {
+    var s = onScreen, picked = [], chips = h("div", { class: "chips", role: "group", "aria-label": "Common reasons" });
+    REASONS.forEach(function (t) {
+      var c = h("button", { type: "button", "aria-pressed": "false", text: t });
+      c.addEventListener("click", function () {
+        var i = picked.indexOf(t);
+        if (i < 0) picked.push(t); else picked.splice(i, 1);
+        c.setAttribute("aria-pressed", String(i < 0));
+      });
+      chips.append(c);
+    });
+    var area = h("textarea", { id: "note-text", rows: "3", maxlength: "800" });
+    screen([h("h3", { text: "What should be different?" }), chips,
+            h("div", { class: "part" }, h("label", { "for": "note-text", text: "In your own words (optional if you picked one above)" }), area),
+            h("p", { class: "detail", text: "Your AI sees this note the next time you ask it about your scripts. Nothing is lost: you can take the note back." })],
+           [button("Send it back", function () {
+             hold(true);
+             change(s, "note", { reasons: picked, note: area.value }).then(function (now) { show(now, "Sent back. Tell your AI: \u201clook at the scripts I sent back.\u201d"); },
+               function (e) {
+                 hold(false);
+                 $("said").textContent = e.message + " Your note is still here.";
+                 if (e.data.script && e.data.script.can.indexOf("send_back") >= 0) s = onScreen = e.data.script;
+               });
+           }, true), button("Cancel", function () { leave(function () { show(onScreen); }); })]);
+    typing = { kind: "note", dirty: function () { return picked.length > 0 || area.value.trim() !== ""; } };
+  }
+
+  // Leaving with something typed asks first, on the page itself.
+  function leave(go) {
+    if (!typing || !typing.dirty()) { typing = null; go(); return; }
+    var end = $("reader").querySelector(".end"), before = Array.prototype.slice.call(end.children);
+    $("said").textContent = "You have words here that are not saved.";
+    var keep = button("Keep typing", function () { $("said").textContent = ""; end.replaceChildren.apply(end, before); before[0].focus(); }, true);
+    keep.id = "keep";
+    end.replaceChildren(keep, button("Throw them away", function () { typing = null; go(); }));
+    keep.focus();
+  }
+  // Escape is caught as a key press: some browsers let a second Escape close a pop-up whatever the page says.
+  $("script").addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && typing) { e.preventDefault(); if (!$("keep")) leave(reopen); }
+  });
+  $("script").addEventListener("cancel", function (e) { if (typing) e.preventDefault(); });
+  $("script").addEventListener("close", function () {
+    var s = onScreen; onScreen = null; typing = null;
+    if (s) document.querySelectorAll("[data-key]").forEach(function (el) { if (el.dataset.key === keyOf(s)) el.focus(); });
+  });
+  window.addEventListener("beforeunload", function (e) { if (typing && typing.dirty()) e.preventDefault(); });
+
+  // ---------- filming ----------
+  var run = [], at = 0, filming = null, size = narrow() ? 30 : 40;      // the scripts in this sitting, and the one on screen
+
+  function openFilm(batch, id) {
+    var names = batchesOf(scripts("validated"));
+    $("film-pick").hidden = false;
+    batch = batch || $("batch").value;
+    if (names.indexOf(batch) < 0) batch = names[0] || "";
+    fill($("film-batch"), names.map(function (n) { return [n, n]; }), batch);
+    run = scripts("validated", batch).map(function (i) { return { batch: i.script.batch, id: i.script.id }; });
+    var start = run.map(function (s) { return s.id; }).indexOf(id);
+    if (!$("film").open) $("film").showModal();
+    filmShow(start < 0 ? 0 : start);
+  }
+
+  function filmShow(n, said) {
+    at = n; filming = null;
+    if (!run.length) return;
+    call(run[n].earlier ? earlierPath(run[n].id) : scriptPath(run[n])).then(function (data) { if (at === n) filmDraw(data.script || data.item, said); }, function (e) { $("film-said").textContent = e.message; });
+  }
+
+  function filmDraw(s, said) {
+    filming = s;
+    var done = s.where === "recorded";
+    $("film-count").textContent = "Script " + (at + 1) + " of " + run.length;
+    $("film-title").textContent = s.title;
+    $("film-first").hidden = !s.film || !s.film.first;
+    if (s.film) $("film-first").replaceChildren(h("b", { text: "Seen first: " }), s.film.first);
+    $("film-bring").hidden = !s.film || !s.bring.length;
+    $("film-bring").replaceChildren(h("b", { text: "To have to hand: " }), s.bring.join("; "));
+    $("film-words").textContent = s.film ? s.film.words : done ? "Filmed." : "This one is not ready to film any more: " + s.state + ".";
+    $("film-words").style.fontSize = size + "px";
+    $("film-said").textContent = said || "";
+    var back = button("Previous", function () { filmShow(at - 1); }), next = button("Next", function () { filmShow(at + 1); }, done);
+    back.disabled = at === 0; next.disabled = at === run.length - 1;
+    $("film-foot").replaceChildren(back, next);
+    if (s.film) $("film-foot").append(button("I filmed this", function () { filmDo("filmed", at === run.length - 1 ? "Saved: filmed. That was the last one in this batch." : "Saved: filmed. Press Next when you are ready."); }, true));
+    if (done && (!s.earlier || s.last === "filmed")) $("film-foot").append(button("Undo: I have not filmed this", function () { filmDo(s.earlier ? "undo" : "undo_filmed", "It is no longer marked as filmed."); }));
+    $("film-body").scrollTop = 0;
+    $("film-body").focus({ preventScroll: true });
+  }
+
+  function filmDo(what, said) {
+    Array.prototype.forEach.call($("film-foot").children, function (b) { b.disabled = true; });
+    var n = at, was = filming;
+    change(was, "decide", { decision: what }).then(function (now) { if (at === n) filmDraw(now, said); },
+      function (e) { if (at === n) filmDraw(e.data.script || e.data.item || was, e.message); });
+  }
+
+  function resize(by) { size = Math.max(20, Math.min(96, size + by)); $("film-words").style.fontSize = size + "px"; }
+
+  $("to-film").addEventListener("click", function () { openFilm(); });
+  $("film-batch").addEventListener("change", function () { openFilm(this.value); });
+  $("bigger").addEventListener("click", function () { resize(6); });
+  $("smaller").addEventListener("click", function () { resize(-6); });
+  $("film-close").addEventListener("click", function () { $("film").close(); });
+  $("film").addEventListener("close", function () { filming = null; });
+  $("film").addEventListener("keydown", function (e) {
+    if (e.target.tagName === "SELECT" || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "ArrowRight" && at < run.length - 1) filmShow(at + 1);
+    else if (e.key === "ArrowLeft" && at > 0) filmShow(at - 1);
+    else if (e.key === "+" || e.key === "=") resize(6);
+    else if (e.key === "-") resize(-6);
+  });
+
+  $("batch").addEventListener("change", function () { more = {}; draw(board); });
+  $("search").addEventListener("input", function () { more = {}; if (board) draw(board); });
+  $("to-all").hidden = location.pathname.indexOf("/b/") !== 0;          // only when opened from the page of all brands
+  if (narrow()) $("flow-box").open = false;
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) load(); });
+  // Look again a while after the last look finished, so a big brand is never asked twice at once.
+  (function again() { (document.hidden ? Promise.resolve() : load()).then(function () { setTimeout(again, EVERY); }); })();
+})();
+</script>
+</body>
+</html>

@@ -5,14 +5,17 @@
     set           fill in the rest of the package: opening, structure, the ask, description, tags
     check         read the whole package against the brand's rules and facts, in plain words
     thumbnail     draw thumbnail concepts, measure them at feed size, choose one
+    presenter     the presenter's own photos for thumbnails: list, add, cut out, record their yes
     deck          draw a support deck: slides as pictures, one PDF, and a sheet of all of them
     teleprompter  check the script and make the plain-words file read on camera
     questions     keyword exports -> which videos to make: build, status, apply, briefs, enrich
-    status        where every video has got to, and moving one along
+    approve       save the person's own yes to one step: title, opening, script, final
+    publish       show exactly what would go out; schedule it after a yes, or make a folder to upload by hand
+    status        where every video has got to, which yeses still stand, and the one next step
 
 Every step needs --brand. There is no default brand and no "latest video": a step that is not
-told which brand (and, where it matters, which video) stops and says so. Nothing here posts,
-uploads or fetches anything. Research that costs money lives under `factory.py research`.
+told which brand (and, where it matters, which video) stops and says so. Only `publish --confirm`
+sends anything, and it goes through the same road as every other post (smf/youtube/publish.py). Research that costs money lives under `factory.py research`.
 """
 from __future__ import annotations
 
@@ -21,10 +24,14 @@ import json
 import os
 
 from smf import brands
-from smf.studio.files import StudioError
+from smf.studio.files import StudioError, relative
+from smf.studio.links import tag_words, untagged
+from smf.studio.posts import standing_comment
 from smf.youtube import YouTubeError, read_text
+from smf.youtube import approvals as AP
 from smf.youtube import deck as DK
 from smf.youtube import describe as D
+from smf.youtube import presenter as P
 from smf.youtube import questions as Q
 from smf.youtube import script as S
 from smf.youtube import thumbnail as TH
@@ -136,14 +143,15 @@ def _set(brand, a):
         done.append("where the topic comes from")
     if a.hook:
         hook = _json(a.hook, "The opening file")
-        brief["hook"] = {k: str(hook.get(k) or "").strip() for k in ("promise", "say", "show", "on_screen")}
+        brief["hook"] = {k: str(hook.get(k) or "").strip() for k in V.HOOK_FIELDS}
         done.append("the opening")
     if a.structure:
         parts = [p.strip() for p in (a.parts or "").split("|") if p.strip()]
         V.set_structure(brief, a.structure, a.minutes, part_titles=parts or None, parts=a.count)
         done.append("the structure")
-    if a.stage:
-        V.set_call_to_action(brand, brief, a.stage, a.offer, a.ask)
+    if a.stage or a.offer or a.ask:                              # an offer given alone was silently dropped
+        stage = a.stage or (brief.get("call_to_action") or {}).get("stage")
+        V.set_call_to_action(brand, brief, stage, "" if a.offer == "none" else a.offer or None, a.ask or None)
         done.append("the ask")
     if a.description:
         desc = _json(a.description, "The description file")
@@ -163,13 +171,62 @@ def _set(brand, a):
     if a.demand_run:
         found = V.attach_demand(brand, brief, a.demand_run)
         done.append("the demand check (%s)" % found["verdict"])
+    release = brief["release"]
+    for key, given, kind in (("video", a.final_video, "video"), ("thumbnail", a.thumbnail_file, "image")):
+        if given is not None:
+            release[key] = _brand_file(brand, given, kind)
+            done.append("the finished %s" % ("video" if kind == "video" else "thumbnail"))
+    if a.made_for_kids:
+        release["made_for_kids"] = a.made_for_kids == "yes"
+        done.append("the made-for-kids answer")
+        if a.made_for_kids == "yes" and a.first_comment is None and release.get("first_comment") \
+                and untagged(release["first_comment"]) == standing_comment(brand, "youtube"):
+            release["first_comment"] = ""
+            done.append("no first comment, because YouTube turns comments off on videos made for kids")
+    if a.category is not None:
+        release["category"] = "" if a.category == "none" else a.category
+        done.append("the category")
+    if a.first_comment is not None:
+        release["first_comment"] = a.first_comment.strip()
+        done.append("the first comment")
     if not done:
         raise YouTubeError("Nothing was given to set. Options: --hook, --structure, --stage, --description, "
-                           "--chapters, --tags, --source-ref, --demand-run.")
+                           "--chapters, --tags, --source-ref, --demand-run, --final-video, --thumbnail-file, "
+                           "--made-for-kids, --category, --first-comment.")
+    _tag_links(brand, brief, a)
     V.save(brand, brief)
     _say("Saved %s." % ", ".join(done))
     _say(V.check(brand, brief).lines())
     return 0
+
+
+def _tag_links(brand, brief, a):
+    """Links to the brand's website in what was just given say which video they are under (studio/links.py). Done as
+    the words are saved, so the person approves them as they go out and an earlier approval is never changed."""
+    def tag(group, key):
+        if group.get(key):
+            group[key], too_long = tag_words(brand, group[key], "youtube", "youtube-" + brief["video_id"])
+            if too_long:
+                _say("A link to the website was left without its tag, because the words would be too long for YouTube.")
+    if a.stage:
+        tag(brief["call_to_action"], "link")
+    if a.description:
+        for key in ("opening", "answer", "text"):
+            tag(brief["description"], key)
+    if a.first_comment is not None:
+        tag(brief["release"], "first_comment")
+
+
+def _brand_file(brand, given, kind):
+    """A finished file as a path inside the brand's folder, or a plain refusal."""
+    from smf.studio.review.store import MEDIA_KINDS, resolve_media
+    real, problem = resolve_media(brand, given)
+    if not problem and MEDIA_KINDS[os.path.splitext(real)[1].lower()] == kind:
+        return relative(brand, real)
+    raise YouTubeError("'%s' %s." % (os.path.basename(given), {
+        "outside": "is outside %s's folder. Copy it into the brand's Output folder first" % brand.name,
+        "missing": "could not be found"}.get(problem, "is not %s the Factory can use"
+                                             % ("a video" if kind == "video" else "a picture"))))
 
 
 def do_check(brand, a):
@@ -186,8 +243,69 @@ def _specs_from(data):
     return data if isinstance(data, list) else [data]
 
 
+def _make_scene(brand, a, brief):
+    from smf.studio.render import imagegen
+    try:
+        if a.person_scene is not None:
+            if not a.photo:
+                raise YouTubeError("Say which of the presenter's photos to work from, with --photo.")
+            rel = P.made_scene(brand, brief.get("identity"), a.photo, a.person_scene, confirm=a.confirm)
+        else:
+            rel = TH.make_scene(brand, a.scene, confirm=a.confirm, beside_person=a.beside_person)
+    except imagegen.NotConfirmed as e:
+        _say(str(e))
+        return 0
+    if a.person_scene is not None or a.beside_person:
+        _say(["Made and saved for %s as a generated image. Use it in a thumbnail as:" % brand.name,
+              '  "layout": "presenter-scene", "photo": "%s"' % rel if a.person_scene is not None else
+              '  "layout": "presenter", "background": "%s"' % rel,
+              "Look at it on its own first. %s Another try is another charge."
+              % ("Is it really their face, with the same clothes and nobody else, and is the left side empty? Show it to them: "
+                 "if they do not like it, it is not used." if a.person_scene is not None else
+                 "Nobody in it, the left side empty, the object just right of the middle?")])
+        return 0
+    _say(["Made and saved for %s as a generated image. Use it in a thumbnail as:" % brand.name,
+          '  "layout": "scene", "photo": "%s"' % rel,
+          "Look at it on its own first: nobody in it, and the left side empty. Another try is another charge."])
+    return 0
+
+
+def do_presenter(brand, a):
+    if a.made_scenes:
+        P.record_answer(brand, a.who, a.made_scenes, a.said, a.adult == "yes")
+        _say("Recorded: %s said %s to made pictures." % (P.people(brand)[a.who], a.made_scenes))
+        return 0
+    if a.add:
+        rel = P.add_photo(brand, a.add, a.who, a.expression, a.facing, a.may_use)
+        _say(["On the list: %s" % rel, "To take the person out of the background: --cut-out \"%s\"" % rel])
+        return 0
+    if a.cut_out:
+        rel, ours = P.cut_out(brand, a.cut_out)
+        _say(["The cut-out is saved as: %s" % rel])
+        if ours:
+            _say(["Look at it before using it: the whole head, the hair, both shoulders, nothing of the room.",
+                  "If an edge is wrong: %s." % P.BY_HAND])
+        return 0
+    data = P.read(brand)
+    _say("Presenter photos for %s:" % brand.name)
+    for rel, row in data["photos"].items():
+        _say("  %s: %s, %s, faces %s, may be used for: %s%s" % (rel, row.get("who"), row.get("expression"), row.get("facing"),
+                                                             P.allowed(data, row), ", cut out" if row.get("cut_from") else ""))
+    if not data["photos"]:
+        _say("  none yet.")
+    for who, name in P.people(brand).items():
+        row = data["made_scenes"].get(who)
+        _say("  %s (%s), made pictures: %s" % (name, who, "said %s on %s: \"%s\"" % (row.get("answer"), row.get("on"), row.get("said"))
+                                               if row else "not asked"))
+    return 0
+
+
 def do_thumbnail(brand, a):
     brief = V.load(brand, a.video)
+    if a.scene is not None or a.person_scene is not None:
+        if a.spec or a.choose or a.check or (a.scene is not None and a.person_scene is not None):
+            raise YouTubeError("Make the scene on its own first, then draw the thumbnails with --spec.")
+        return _make_scene(brand, a, brief)
     if a.spec:
         specs = _specs_from(_json(a.spec, "The thumbnail file"))
         for i, spec in enumerate(specs, 1):
@@ -199,6 +317,10 @@ def do_thumbnail(brand, a):
         if a.choose not in [str(s.get("name")) for s in specs]:
             raise YouTubeError("'%s' is not one of this video's thumbnail concepts (%s)."
                                % (a.choose, ", ".join(str(s.get("name")) for s in specs) or "none yet"))
+        why = TH.why_not_choose(os.path.join(V.video_dir(brand, a.video), "thumbnails"),
+                                next(s for s in specs if str(s.get("name")) == a.choose))
+        if why:
+            raise YouTubeError("'%s' cannot be chosen: %s." % (a.choose, why.rstrip(".")))
         brief["chosen_thumbnail"] = a.choose
         V.save(brand, brief)
         _say("Chosen thumbnail: %s" % a.choose)
@@ -207,6 +329,9 @@ def do_thumbnail(brand, a):
         raise YouTubeError("This video has no thumbnail concepts yet. Give some with --spec.")
     problems = ["Thumbnail '%s': %s" % (s.get("name"), p) for s in specs
                 for p in TH.validate_spec(brand, s, proof_ids=brief.get("proof_ids"))]
+    if not problems:
+        problems = ["Thumbnail '%s': that photo shows someone who is not presenting this video." % s.get("name") for s in specs
+                    if s.get("photo") and P.shows_someone_else(brand, brief.get("identity"), s["photo"])]
     if problems:
         _say(["These thumbnails cannot be drawn yet:"] + ["  - " + p for p in problems])
         return 1
@@ -222,9 +347,20 @@ def do_thumbnail(brand, a):
         _say("  %s (%s): %s%s" % (row["name"], row["layout"],
                                   "reads at feed size" if row["legible"] else "DOES NOT READ at feed size: " + row["why"],
                                   "".join("; note: " + n for n in row["notes"])))
+        if row["words"]:
+            _say("    The words cover %d%% of the picture." % round(row["words_share"] * 100))
+        if row["pictures"]:
+            _say("    Picture: %s." % ", ".join(row["pictures"]))
+        _say(["    FIX THIS: %s." % p for p in row["word_problems"]])
+        if row["please_look"]:
+            _say("    LOOK: %s." % row["please_look"])
+    if any(row["layout"] in TH.PRESENTER for row in report["thumbnails"]):
+        _say("To mark the face and the prop, open the copies ending -grid.png: the lines are 80 apart.")
+    if report["side_by_side"]:
+        _say("The ones that passed are side by side, large and small, in %s. Show the person that sheet." % report["side_by_side"])
     _say("Now open the small copies (the files ending -small.png) and look. The measurement catches faint and "
          "tiny; only eyes catch confusing.")
-    return 0 if report["all_legible"] else 1
+    return 0 if report["all_legible"] and report["words_pass"] else 1
 
 
 def do_deck(brand, a):
@@ -340,6 +476,90 @@ def do_questions(brand, a):
     raise YouTubeError("The question steps are: build, status, apply, briefs, enrich.")
 
 
+def _what_they_would_approve(brand, brief, step):
+    """The thing itself, so nobody is asked to say yes to a label."""
+    if step == "title":
+        return ["Title: %s" % (brief["chosen_title"] or "not chosen"),
+                "Thumbnail idea: %s" % (json.dumps(AP.concept(brief), ensure_ascii=False) if AP.concept(brief) else "not chosen"),
+                "Show them the drawing too, if there is one."]
+    if step == "opening":
+        return ["%s: %s" % (k.replace("_", " ").capitalize(), brief["hook"].get(k) or "missing") for k in V.HOOK_FIELDS]
+    if step == "script":
+        return ["The whole of script.md in %s. They read all of it, not a summary." % _where(brand, brief["video_id"]),
+                "The promise it has to keep: %s" % (brief["hook"].get("promise") or "none recorded")]
+    film = AP.video_facts(brand, brief)
+    if film["why"]:
+        return []
+    from smf.youtube import publish as PB
+    post = AP.as_post(brand, brief)
+    return PB.what_goes_out(brand, brief, post) if len(post.media_paths) == 2 else []
+
+
+def do_approve(brand, a):
+    brief = V.load(brand, a.video)
+    if a.quote is None:
+        early = AP.ready_problem(brand, brief, a.step_name)
+        rep, facts_ok, sign = AP.check_step(brand, brief, a.step_name)
+        _say(["%s of %s:" % (AP.NAMES[a.step_name], a.video)] + _what_they_would_approve(brand, brief, a.step_name))
+        _say(([early] if early else []) + rep.lines())
+        if not facts_ok:
+            _say("Some of it is not in the brand's own files. The person checks those, then add --facts-checked.")
+        if sign:
+            from smf.posting import compliance as C
+            _say("It needs a named sign-off from %s: add --signed-by with their name." % C.signer(brand))
+        _say("Nothing was approved. When the person says yes, run this again with --quote and their exact words.")
+        return 0 if rep.ok and not early else 1
+    rep = AP.approve(brand, brief, a.step_name, a.quote, a.signed_by, a.facts_checked)
+    V.save(brand, brief)
+    _say("Approved and locked: %s. Saved with their words: \"%s\"" % (AP.NAMES[a.step_name], brief["approvals"][a.step_name]["quote"]))
+    _say(["  worth a look: " + w for w in rep.warnings])
+    _say_next(brand, brief, AP.states(brand, brief))
+    return 0
+
+
+def do_publish(brand, a):
+    from smf.posting.posting_cli import _run
+    from smf.youtube import publish as PB                       # late: the posting tools are only needed here
+
+    def work():
+        try:
+            brief = V.load(brand, a.video)
+            if a.by_hand:
+                _folder, lines = PB.ready_folder(brand, brief)
+                rc = 0
+            else:
+                rc, lines = PB.schedule(brand, brief, a.when, a.privacy, a.confirm, a.not_uploaded)
+        except StudioError as e:
+            print(str(e))
+            return 1
+        _say(lines)
+        return rc
+    return _run(work)
+
+
+def _say_next(brand, brief, rows):
+    sentence, command = AP.next_step(brand, brief, rows)
+    _say(["Next: " + sentence] + (["  " + command] if command else []))
+
+
+def _say_approvals(brand, video_id):
+    """The four yeses and the one next step. A video that is out is not read again."""
+    from smf.posting.hand_posted import HandPostedError
+    from smf.posting.state import StateError
+    from smf.youtube import publish as PB
+    try:
+        brief = V.load(brand, video_id)
+        code, why = PB.already_out(brand, brief)
+        if code:
+            _say("      " + why)
+            return
+        rows = AP.states(brand, brief)
+        _say(["      " + line for line in AP.status_lines(rows)])
+        _say_next(brand, brief, rows)
+    except (StudioError, StateError, HandPostedError) as e:
+        _say("      Could not be checked: %s" % e)
+
+
 def do_status(brand, a):
     if a.video and a.set:
         brief = V.load(brand, a.video)
@@ -354,6 +574,8 @@ def do_status(brand, a):
     for r in rows:
         _say("  %-10s %s   %s%s" % (r["status"], r["video_id"], r["title"],
                                   ("   (%d to fix)" % r["problems"]) if r.get("problems") else ""))
+        if r["status"] != "unreadable":
+            _say_approvals(brand, r["video_id"])
     return 0
 
 
@@ -397,12 +619,19 @@ def _parser():
     p.add_argument("--parts", help="the names of the counted parts, separated by |")
     p.add_argument("--count", type=int, help="how many counted parts, when they are not named yet")
     p.add_argument("--stage", choices=sorted(V.STAGES))
-    p.add_argument("--offer")
-    p.add_argument("--ask")
+    p.add_argument("--offer", help="the id of one of the brand's offers, or none to take the saved one off")
+    p.add_argument("--ask", help="the words of the ask; without it the saved ones stay")
     p.add_argument("--description")
     p.add_argument("--chapters")
     p.add_argument("--tags")
     p.add_argument("--demand-run", dest="demand_run")
+    p.add_argument("--final-video", dest="final_video", metavar="FILE", help="the finished edit, inside the brand's folder")
+    p.add_argument("--thumbnail-file", dest="thumbnail_file", metavar="FILE",
+                   help="a finished thumbnail to use instead of the one the Factory drew")
+    p.add_argument("--made-for-kids", dest="made_for_kids", choices=("yes", "no"), help="the person's own answer")
+    p.add_argument("--category", choices=D.CATEGORIES + ("none",), metavar="CATEGORY",
+                   help="one of: %s, none" % ", ".join(D.CATEGORIES))
+    p.add_argument("--first-comment", dest="first_comment")
 
     p = step("check", "read the package against the brand's rules and facts")
     p.add_argument("--video", required=True)
@@ -413,6 +642,27 @@ def _parser():
     p.add_argument("--spec")
     p.add_argument("--check", action="store_true")
     p.add_argument("--choose")
+    p.add_argument("--scene", metavar="DESCRIPTION", help="make a background scene with the person's own OpenAI key; "
+                                                          "shows the price and stops unless --confirm is given")
+    p.add_argument("--beside-person", dest="beside_person", action="store_true",
+                   help="with --scene: leave room for the presenter's cut-out as well")
+    p.add_argument("--person-scene", dest="person_scene", metavar="DESCRIPTION",
+                   help="make a picture that shows the presenter, from --photo; only with their recorded yes, price first")
+    p.add_argument("--photo", help="with --person-scene: which of the presenter's listed photos to work from")
+    p.add_argument("--confirm", action="store_true", help="when making a picture: the person has seen the price and said yes")
+
+    p = step("presenter", "the presenter's own photos for thumbnails; with no option, the list")
+    one = p.add_mutually_exclusive_group()
+    one.add_argument("--add", metavar="FILE", help="put a real photo of the presenter on the list, or change what it says")
+    one.add_argument("--cut-out", dest="cut_out", metavar="PHOTO", help="take the person out of the background of a listed photo")
+    one.add_argument("--made-scenes", dest="made_scenes", choices=["yes", "no"],
+                     help="what they answered to: %s" % P.THE_QUESTION)
+    p.add_argument("--who", help="the identity id of the person")
+    p.add_argument("--expression", help="with --add: what the face is doing, in plain physical words")
+    p.add_argument("--facing", choices=P.FACING, help="with --add: which way they look, as you look at the photo")
+    p.add_argument("--may-use", dest="may_use", choices=P.MAY_USE)
+    p.add_argument("--said", help="with --made-scenes: their own words")
+    p.add_argument("--adult", choices=["yes", "no"], help="with --made-scenes yes: they are 18 or over")
 
     p = step("deck", "draw a support deck")
     p.add_argument("--video")
@@ -436,7 +686,25 @@ def _parser():
     p.add_argument("--run")
     p.add_argument("--top", type=int, default=15)
 
-    p = step("status", "where every video has got to")
+    p = step("approve", "save the person's own yes to one step (without --quote it only shows what they would approve)")
+    p.add_argument("--video", required=True)
+    p.add_argument("--step", dest="step_name", required=True, choices=AP.STEPS)
+    p.add_argument("--quote", metavar="WORDS", help="exactly what the person said")
+    p.add_argument("--signed-by", dest="signed_by", default="", metavar="NAME",
+                   help="who gave the named sign-off, when the brand's rules ask for one")
+    p.add_argument("--facts-checked", dest="facts_checked", action="store_true",
+                   help="the person says they checked the facts the Factory could not find in the brand's files")
+
+    p = step("publish", "show exactly what would go out; with --confirm, schedule it")
+    p.add_argument("--video", required=True)
+    p.add_argument("--when", metavar="\"YYYY-MM-DD HH:MM\"", help="in the brand's own time")
+    p.add_argument("--privacy", choices=("private", "unlisted", "public"))
+    p.add_argument("--by-hand", dest="by_hand", action="store_true", help="make a folder to upload from instead of sending")
+    p.add_argument("--not-uploaded", dest="not_uploaded", action="store_true",
+                   help="a folder was made earlier and never used, so scheduling it is safe")
+    p.add_argument("--confirm", action="store_true", help="the person saw the preview and said yes")
+
+    p = step("status", "where every video has got to, and the one next step")
     p.add_argument("--video")
     p.add_argument("--set", choices=V.STATUSES)
     p.add_argument("--note")
@@ -444,7 +712,8 @@ def _parser():
 
 
 _STEPS = {"new": do_new, "titles": do_titles, "set": do_set, "check": do_check, "thumbnail": do_thumbnail,
-          "deck": do_deck, "teleprompter": do_teleprompter, "questions": do_questions, "status": do_status}
+          "presenter": do_presenter, "deck": do_deck, "teleprompter": do_teleprompter, "questions": do_questions,
+          "approve": do_approve, "publish": do_publish, "status": do_status}
 
 
 def cli_youtube(args):

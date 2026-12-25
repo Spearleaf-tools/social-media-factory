@@ -12,7 +12,11 @@ A script moves forward one step at a time:
     draft       the script has been written, and the checker still finds something to fix
                 (or the script changed after it last passed).
     validated   the script passes every check, exactly as it stands now.
-    recorded    it has been filmed.
+    recorded    it has been filmed. Only a script whose exact words a person said yes to gets here.
+
+Two things a person says about a written script sit beside its status: a yes to its exact words
+(`words_yes`, tied to a fingerprint of the file) and a note sending it back (`note`). `where` puts
+status, file, yes and note together into the one answer every screen and command uses.
 
 Three behaviours matter more than the rest:
 
@@ -23,13 +27,21 @@ Three behaviours matter more than the rest:
     because an empty batch says "nothing has been pitched or filmed yet" and the next step would
     happily pitch the same subjects again or write over finished scripts.
   * A batch belongs to one brand. A manifest that names another brand is refused.
+
+A batch started from the menu also carries its `mix`: how many scripts of each type it was planned
+to hold. Every pitch in such a batch names its type, or its style and its shape (menu.py), and every script in it states its hook test,
+its open loop and its last line before it can pass. A batch with no mix (every batch from before the menu) is
+left exactly as it was.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import time
 
 from smf.scripts import ScriptsError
+from smf.scripts import menu
 from smf.scripts import paths as P
 from smf.studio.files import StudioError, as_brand, read_json, write_json
 
@@ -63,6 +75,10 @@ class ManifestBusy(ManifestError):
     """Someone else is changing this batch right now."""
 
 
+class Moved(ManifestError):
+    """The script is no longer the one the person was looking at."""
+
+
 # ----------------------------------------------------------------------------- the lock
 class Lock(object):
     """Hold this while reading, changing and writing a manifest.
@@ -83,6 +99,13 @@ class Lock(object):
                 self.fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
                 os.write(self.fd, ("%d %f" % (os.getpid(), time.time())).encode("ascii"))
                 return self
+            except PermissionError:
+                # Windows says this while another run is deleting the lock file: wait, as for a lock that is held.
+                if time.time() > deadline:
+                    raise ManifestBusy("The lock file of this batch of scripts could not be opened (permission denied). "
+                                       "Close any other Social Media Factory run for this brand and run the same command "
+                                       "again. Nothing was changed.")
+                time.sleep(0.05)
             except FileExistsError:
                 try:
                     age = time.time() - os.path.getmtime(self.path)
@@ -118,7 +141,7 @@ def _check_shape(data, brand, batch):
     what = _what(brand, batch)
     if not isinstance(data, dict) or not isinstance(data.get("scripts"), list):
         raise ManifestError("%s is not in the expected shape, so nothing was read from it and nothing was "
-                            "changed. Ask Claude to repair it." % what)
+                            "changed. Ask your AI to repair it." % what)
     if data.get("brand") != brand.id:
         raise ManifestError("This batch of scripts belongs to '%s', not to %s. Nothing was loaded."
                             % (data.get("brand"), brand.id))
@@ -128,7 +151,7 @@ def _check_shape(data, brand, batch):
     seen = set()
     for s in data["scripts"]:
         if not isinstance(s, dict) or not isinstance(s.get("id"), str) or not s["id"].strip():
-            raise ManifestError("%s holds an entry with no id. Nothing was changed. Ask Claude to repair it." % what)
+            raise ManifestError("%s holds an entry with no id. Nothing was changed. Ask your AI to repair it." % what)
         if s["id"] in seen:
             raise ManifestError("%s holds two scripts with the id '%s'. Nothing was changed." % (what, s["id"]))
         seen.add(s["id"])
@@ -191,9 +214,60 @@ def normalise_id(script_id):
     return "%02d" % int(text) if text.isdigit() else text
 
 
+# ----------------------------------------------------------------------------- where a script stands
+def script_text(brand, batch, entry):
+    """The script file as it is on disk now, or None when there is none."""
+    name = entry.get("script_file") or ""
+    path = P.file_in_batch(brand, batch, name) if name else ""
+    return P.read_text(path, "The script file for script %s" % entry["id"]) if path and os.path.isfile(path) else None
+
+
+def file_sha(text):
+    from smf.scripts.brief import text_sha
+    return None if text is None else text_sha(text)
+
+
+def open_note(entry):
+    """The note a person sent the script back with, while nobody has answered it yet."""
+    note = entry.get("note")
+    return note if isinstance(note, dict) and not note.get("answered_at") else None
+
+
+def where(entry, sha):
+    """Where a script really stands. `sha` is the fingerprint of its file as it is now. The status, except:
+
+    sent_back   a person sent it back with a note
+    changed     it passed its check and was changed afterwards
+    needs_yes   it passes, and nobody has said yes to these exact words
+
+    so "validated" from here means ready to film."""
+    status = entry["status"]
+    if status in ("approved", "draft", "validated") and open_note(entry):
+        return "sent_back"
+    if status != "validated":
+        return status
+    if sha is None or sha != entry.get("checked_sha"):
+        return "changed"
+    return "validated" if (entry.get("words_yes") or {}).get("sha") == sha else "needs_yes"
+
+
+def rev(entry, sha):
+    """A fingerprint of a script's record and its file together. It moves whenever anything about the
+    script does, so a decision made on an old view of it is refused."""
+    return hashlib.sha256(json.dumps([entry, sha], sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
+
+
+def check_rev(brand, batch, entry, wanted):
+    """Call this holding the lock. `wanted` is the rev a page was showing, or None for a command."""
+    if wanted is not None and wanted != rev(entry, file_sha(script_text(brand, batch, entry))):
+        raise Moved("This script changed after the page showed it to you, so nothing was saved. "
+                    "Here it is as it stands now.")
+
+
 # ----------------------------------------------------------------------------- a new batch
-def create_batch(brand, batch, track="topics", source="", note=""):
-    """Start an empty batch. Refuses to touch a batch that already exists."""
+def create_batch(brand, batch, track="topics", source="", note="", mix=None):
+    """Start an empty batch. Refuses to touch a batch that already exists. `mix` is how many
+    scripts of each type the batch was planned to hold: {type name: number}."""
     brand = as_brand(brand)
     P.check_batch_name(batch)
     if track not in TRACKS:
@@ -207,6 +281,8 @@ def create_batch(brand, batch, track="topics", source="", note=""):
                                 "Choose another name, or carry on with that batch." % (brand.name, batch))
         data = {"brand": brand.id, "batch": batch, "created": time.strftime("%Y-%m-%d"), "track": track,
                 "source": str(source or ""), "note": str(note or ""), "scripts": []}
+        if mix:
+            data["mix"] = dict(mix)
         write_json(path, data)
     return data
 
@@ -280,6 +356,13 @@ def add_pitches(brand, batch, pitches, allow_repeat=False):
     return update(brand, batch, change)
 
 
+# What a pitch must say about its opening when the batch was started from the menu.
+OPENING_FIELDS = (("opening_picture", "what is seen first ('opening_picture')"),
+                  ("picture_pattern", "which kind of picture that is ('picture_pattern')"),
+                  ("hook", "the words on screen ('hook')"),
+                  ("hook_pattern", "which opening pattern it uses ('hook_pattern')"))
+
+
 def _pitch_entry(brand, data, pitch):
     from smf.scripts.brief import normalise_job
     from smf.studio import topics
@@ -307,16 +390,32 @@ def _pitch_entry(brand, data, pitch):
     if track == "recording" and not body:
         raise ManifestError("This batch is made from a recording, so the pitch '%s' must say which body of the "
                             "cut list it comes from ('body'). One pitch per body. Nothing was saved." % title)
+    kind, style, shape = menu.choose(title, pitch.get("type"), pitch.get("style"), pitch.get("shape"), job, data.get("mix"))
+    if not kind and data.get("mix"):
+        raise ManifestError("This batch was started from a mix of script types, so the pitch '%s' must say which "
+                            "type it is ('type'), or its style and its shape. The ready-made types are: %s. Nothing "
+                            "was saved." % (title, ", ".join(menu.names())))
+    if data.get("mix"):
+        absent = [words for key, words in OPENING_FIELDS if not str(pitch.get(key) or "").strip()]
+        if absent:
+            raise ManifestError("The pitch '%s' does not say %s. Work the opening out first (playbooks/hooks.md, \"How to "
+                                "build one opening\"), so the person approves what will be seen as well as said. "
+                                "Nothing was saved." % (title, ", or ".join(absent)))
     try:
         length = int(pitch.get("length") or 45)
     except (TypeError, ValueError):
         raise ManifestError("The pitch '%s' has a length that is not a number of seconds." % title)
+    chosen = {"style": style, "shape": shape} if style else {}      # a ready-made type has neither, as before
+    if pitch.get("hook_sheet") is True and menu.hook_sheet_on(brand):
+        chosen["hook_sheet"] = True                                 # so opening_sheet.verdict can compare the two kinds
     return {"id": "", "slug": P.slugify(pitch.get("slug") or title), "title": title, "status": "pitched",
-            "job": job, "speaker": speaker, "pillar": str(pitch.get("pillar") or ""),
+            "job": job, "speaker": speaker, "type": kind, **chosen, "pillar": str(pitch.get("pillar") or ""),
             "topic_id": topic_id, "body": body, "source_ref": source_ref,
             "source_is_checkable": found["kind"] != "note",
             "hook": str(pitch.get("hook") or "").strip(), "angle": str(pitch.get("angle") or "").strip(),
             "hook_pattern": str(pitch.get("hook_pattern") or "").strip(),
+            "opening_picture": " ".join(str(pitch.get("opening_picture") or "").split()),    # becomes one Show: line
+            "picture_pattern": str(pitch.get("picture_pattern") or "").strip(),
             "length": length, "script_file": "", "teleprompter_file": "",
             "pitched_at": _now(), "approved_at": "", "checked_at": "", "checked_sha": "", "sourcing": "unverified",
             "open_findings": 0, "needs_sign_off": False, "teleprompter": {}, "recorded_at": "", "numbers": {}}
@@ -352,13 +451,27 @@ def _why_not(entry, status):
     return "Script %s is '%s', so it cannot go straight to '%s'. The steps are: %s." % (sid, now, status, " -> ".join(STEPS))
 
 
-def set_status(brand, batch, script_ids, status):
-    """Move one or more scripts to a status a PERSON decides: approved, cut, pitched, recorded."""
+_NOT_FILMED = {
+    "needs_yes": "Script %s passes its checks, but nobody has said yes to its exact words yet. The person reads it "
+                 "and says yes first, on the board or in the chat. Nothing was changed.",
+    "sent_back": "Script %s was sent back with a note, so it cannot be marked as filmed. Nothing was changed.",
+    "changed": "Script %s was changed after its last check, so it cannot be marked as filmed. Check it again, then "
+               "the person says yes to the new words. Nothing was changed.",
+}
+
+
+def set_status(brand, batch, script_ids, status, seen=None):
+    """Move one or more scripts to a status a PERSON decides: approved, cut, pitched, recorded. `seen` is
+    the rev a page was showing; the command has none."""
     def change(data):
         moved = []
         for sid in script_ids:
             entry = find(data, sid)
+            check_rev(brand, batch, entry, seen)
+            stands = where(entry, file_sha(script_text(brand, batch, entry)))
             _move(entry, status)
+            if status == "recorded" and stands in _NOT_FILMED:
+                raise ManifestError(_NOT_FILMED[stands] % entry["id"])
             if status == "approved":
                 entry["approved_at"] = _now()
             if status == "recorded":
@@ -368,17 +481,46 @@ def set_status(brand, batch, script_ids, status):
     return update(brand, batch, change)
 
 
-def record_check(brand, batch, script_id, report, file_sha):
-    """Store the result of checking one script, and move it to draft or validated."""
+def not_recorded(brand, batch, script_ids, seen=None):
+    """Undo "filmed". The script goes back to where its words put it: ready to film, waiting for a yes, or
+    needing a check when the file is no longer the one that passed."""
+    def change(data):
+        back = []
+        for sid in script_ids:
+            entry = find(data, sid)
+            check_rev(brand, batch, entry, seen)
+            if entry["status"] != "recorded":
+                raise ManifestError("Script %s is not marked as filmed, so there is nothing to undo." % entry["id"])
+            sha = file_sha(script_text(brand, batch, entry))
+            passed = sha is not None and sha == entry.get("checked_sha")
+            entry.update({"status": "validated" if passed else "draft", "recorded_at": ""})
+            if not passed:
+                entry.update({"checked_sha": "", "open_findings": 0})
+                entry.pop("words_yes", None)
+            back.append(entry)
+        return back
+    return update(brand, batch, change)
+
+
+def apply_check(entry, report, sha):
+    """Put the result of checking one script on its record, and move it to draft or validated. A yes given
+    to other words than these is over."""
+    if entry["status"] in ("pitched", CUT):
+        raise ManifestError(_why_not(entry, "draft"))
+    if entry["status"] != "recorded":
+        _move(entry, "validated" if report["ok"] else "draft", by_checker=True)
+    entry.update({"checked_at": _now(), "checked_sha": sha if report["ok"] else "",
+                  "sourcing": report["sourcing"], "open_findings": len(report["errors"]),
+                  "needs_sign_off": bool(report["needs_sign_off"]), "spoken_words": report["spoken_words"]})
+    if (entry.get("words_yes") or {}).get("sha") != sha:
+        entry.pop("words_yes", None)
+
+
+def record_check(brand, batch, script_id, report, sha):
+    """Store the result of checking one script."""
     def change(data):
         entry = find(data, script_id)
-        if entry["status"] in ("pitched", CUT):
-            raise ManifestError(_why_not(entry, "draft"))
-        if entry["status"] != "recorded":
-            _move(entry, "validated" if report["ok"] else "draft", by_checker=True)
-        entry.update({"checked_at": _now(), "checked_sha": file_sha if report["ok"] else "",
-                      "sourcing": report["sourcing"], "open_findings": len(report["errors"]),
-                      "needs_sign_off": bool(report["needs_sign_off"]), "spoken_words": report["spoken_words"]})
+        apply_check(entry, report, sha)
         return dict(entry)
     return update(brand, batch, change)
 
@@ -390,7 +532,7 @@ def record_teleprompter(brand, batch, script_id, stamp):
 
 
 def record_details(brand, batch, script_id, details):
-    """Details read from the finished script (its format, hook pattern, call to action), kept so
+    """Details read from the finished script (its format, hook and picture patterns, call to action), kept so
     the audit can compare scripts without opening every file."""
     def change(data):
         find(data, script_id).update({k: v for k, v in details.items() if v not in (None, "")})
@@ -421,7 +563,8 @@ def demote_changed(brand, batch, current_shas):
             now = current_shas.get(entry["id"])
             if entry["status"] == "validated" and now is not None and now != entry.get("checked_sha"):
                 _move(entry, "draft", by_checker=True)
-                entry["checked_sha"] = ""
+                entry.update({"checked_sha": "", "open_findings": 0})      # not checked yet, so no count is known
+                entry.pop("words_yes", None)
                 back.append(entry["id"])
         return back
     return update(brand, batch, change)

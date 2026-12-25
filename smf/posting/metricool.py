@@ -17,7 +17,7 @@ import mimetypes
 import os
 import urllib.parse
 from datetime import datetime
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from smf import keys
 from smf.posting.provider import PostingProvider, ProviderError, Transport
@@ -44,10 +44,12 @@ METRICS = {
                  "url": ["permalinkUrl", "link"], "text": ["text"], "views": ["videoViews", "totalMediaViewUnique"],
                  "likes": ["reactions", "like"], "comments": ["comments"], "shares": ["shares"],
                  "reach": ["impressionsUnique"], "impressions": ["impressions"], "clicks": ["clicks"]}),
-    "linkedin": ("v1", "/stats/linkedin/posts", {"post_id": ["postId", "id"], "published_at": ["created", "date"],
-                 "url": ["url", "permalinkUrl", "link"], "text": ["text", "content"], "views": ["views", "impressions"],
-                 "likes": ["likes", "reactions"], "comments": ["comments"], "shares": ["shares"],
-                 "impressions": ["impressions"], "clicks": ["clicks"]}),
+    # The older /stats/linkedin/posts answers with an empty list for every account.
+    "linkedin": ("v2", "/v2/analytics/posts/linkedin", {"post_id": ["postId", "id"], "published_at": ["created", "date"],
+                 "url": ["url", "permalinkUrl", "link"], "text": ["comment", "text", "content"],
+                 "views": ["videoViews", "impressions"], "likes": ["likes", "like"], "comments": ["comments"],
+                 "shares": ["shares"], "reach": ["uniqueImpressions"], "impressions": ["impressions"],
+                 "clicks": ["clicks"]}),
     "twitter": ("v1", "/stats/twitter/posts", {"post_id": ["postId", "id"], "published_at": ["created", "date"],
                 "url": ["url"], "text": ["text", "content"], "views": ["impressions", "views"],
                 "likes": ["likes", "favorites"], "comments": ["replies", "comments"],
@@ -62,6 +64,25 @@ METRICS = {
                 "published_at": ["createTime", "created"], "url": ["permalink", "url"], "text": ["text", "content"],
                 "views": ["views"], "likes": ["likes"], "comments": ["replies"], "shares": ["reposts"]}),
 }
+# Reels are kept apart: the addresses above never return them.
+REELS = {
+    "instagram": ("v2", "/v2/analytics/reels/instagram", {"post_id": ["reelId"], "published_at": ["publishedAt"],
+                  "url": ["url"], "text": ["content"], "views": ["views"], "likes": ["likes"], "comments": ["comments"],
+                  "shares": ["shares"], "saves": ["saved"], "reach": ["reach"], "impressions": ["impressionsTotal"]}),
+    "facebook": ("v2", "/v2/analytics/reels/facebook", {"post_id": ["reelId"], "published_at": ["created"],
+                 "url": ["reelUrl"], "text": ["description"], "views": ["blueReelsPlayCount"],
+                 "likes": ["postVideoReactions"], "reach": ["postImpressionsUnique"]}),
+}
+
+
+def _moment(value):
+    """The newer addresses give a time as {"dateTime": ..., "timezone": ...}, in the service's own zone."""
+    if not isinstance(value, dict):
+        return value
+    try:
+        return datetime.fromisoformat(value["dateTime"]).replace(tzinfo=ZoneInfo(value["timezone"])).isoformat()
+    except (KeyError, TypeError, ValueError, ZoneInfoNotFoundError):
+        return None
 
 
 def local_wall_clock(iso, tz):
@@ -164,8 +185,10 @@ class Metricool(PostingProvider):
             providers = [x for x in (p.get("providers") or []) if isinstance(x, dict)]
             published = p.get("publicationDate")
             out.append({"id": str(p.get("id", "")), "text": p.get("text") or "",
+                        "first_comment": p.get("firstCommentText") or "",
                         "network": ",".join(x.get("network", "") for x in providers),
                         "when": published.get("dateTime", "") if isinstance(published, dict) else "",
+                        "timezone": (published.get("timezone") or "") if isinstance(published, dict) else "",
                         "status": ",".join(sorted({str(x.get("status", "")) for x in providers})),
                         "detail": "; ".join(str(x.get("detailedStatus") or "") for x in providers if x.get("detailedStatus")),
                         "draft": bool(p.get("draft"))})
@@ -174,49 +197,67 @@ class Metricool(PostingProvider):
     def metrics(self, provider_brand_id, platform, start_date, end_date, timezone):
         if platform not in METRICS:
             return []
-        dialect, path, fields = METRICS[platform]
-        if dialect == "v1":
-            params = {"start": start_date.replace("-", ""), "end": end_date.replace("-", ""), "timezone": timezone}
-        else:
-            params = {"from": start_date + "T00:00:00", "to": end_date + "T23:59:59", "timezone": timezone}
-        rows = self._call("GET", path, brand_id=provider_brand_id, params=params) or []
         out = []
-        for rec in rows:
-            row = {"platform": platform}
-            for name, candidates in fields.items():
-                row[name] = next((rec[k] for k in candidates if rec.get(k) not in (None, "")), None)
-            out.append(row)
+        for dialect, path, fields in [METRICS[platform]] + ([REELS[platform]] if platform in REELS else []):
+            if dialect == "v1":
+                params = {"start": start_date.replace("-", ""), "end": end_date.replace("-", ""), "timezone": timezone}
+            else:
+                params = {"from": start_date + "T00:00:00", "to": end_date + "T23:59:59", "timezone": timezone}
+            for rec in self._call("GET", path, brand_id=provider_brand_id, params=params) or []:
+                row = {"platform": platform}
+                for name, candidates in fields.items():
+                    row[name] = next((rec[k] for k in candidates if rec.get(k) not in (None, "")), None)
+                row["published_at"] = _moment(row["published_at"])
+                out.append(row)
         return out
 
     # ---------------------------------------------------------------- writes
     def upload(self, local_path, provider_brand_id, expect_sha256=None):
         """`expect_sha256` is the fingerprint of the file the person approved. The bytes read here
         are the bytes that are sent, so they are the ones checked against it, and a file that was
-        swapped a moment ago is refused before a single request is made."""
+        swapped a moment ago is refused before a single request is made.
+
+        The file is read twice, a part at a time, so a video of many gigabytes never sits in memory:
+        once to fingerprint the whole and every part before anything is asked for, and once to send.
+        Each part is checked again as it is sent, so a file changed in between is still caught."""
         if not os.path.isfile(local_path):
             raise ProviderError("an attached file is missing: %s" % os.path.basename(local_path), "rejected")
+        whole, parts, size = hashlib.sha256(), [], 0
         with open(local_path, "rb") as f:
-            blob = f.read()
-        if not blob:
+            for chunk in iter(lambda: f.read(CHUNK), b""):
+                whole.update(chunk)
+                parts.append({"size": len(chunk), "startByte": size, "endByte": size + len(chunk),
+                              "hash": _sha256_b64(chunk)})
+                size += len(chunk)
+        if not size:
             raise ProviderError("an attached file is empty: %s" % os.path.basename(local_path), "rejected")
-        if expect_sha256 and hashlib.sha256(blob).hexdigest() != expect_sha256:
-            raise ProviderError("'%s' changed after it was approved" % os.path.basename(local_path), "media-changed")
+        changed = ProviderError("'%s' changed after it was approved" % os.path.basename(local_path), "media-changed")
+        if expect_sha256 and whole.hexdigest() != expect_sha256:
+            raise changed
+        hashes = {(p["startByte"], p["endByte"]): p["hash"] for p in parts}
+
+        def read_part(start, end):
+            with open(local_path, "rb") as f:
+                f.seek(start)
+                chunk = f.read(end - start)
+            if _sha256_b64(chunk) != hashes.get((start, end)):
+                raise changed
+            return chunk
+
         ctype = mimetypes.guess_type(local_path)[0] or "application/octet-stream"
-        size = len(blob)
-        part_size = CHUNK if size > S3_MIN_PART else size
-        parts = [{"size": min(s + part_size, size) - s, "startByte": s, "endByte": min(s + part_size, size),
-                  "hash": _sha256_b64(blob[s:min(s + part_size, size)])} for s in range(0, size, part_size)]
         ext = os.path.splitext(local_path)[1].lstrip(".").lower()
         tx = self._call("PUT", "/v2/media/s3/upload-transactions", brand_id=provider_brand_id,
                         body={"resourceType": "planner", "contentType": ctype, "fileExtension": ext, "parts": parts})
         if tx.get("uploadType") == "SIMPLE":
-            self._put_storage(tx["presignedUrl"], blob, ctype, parts[0]["hash"])
+            if len(parts) > 1:                          # one link cannot carry a file that was offered in parts
+                raise ProviderError("the service offered one upload link for a file sent in %d parts" % len(parts), "server")
+            self._put_storage(tx["presignedUrl"], read_part(0, size), ctype, parts[0]["hash"])
             done = self._call("PATCH", "/v2/media/s3/upload-transactions", brand_id=provider_brand_id,
                               body={"simple": {"fileUrl": tx["fileUrl"]}})
         else:
             completed = []
             for part in tx["parts"]:
-                chunk = blob[part["startByte"]:part["endByte"]]
+                chunk = read_part(part["startByte"], part["endByte"])
                 etag = self._put_storage(part["presignedUrl"], chunk, ctype, _sha256_b64(chunk))
                 completed.append({"partNumber": part["partNumber"], "etag": etag})
             done = self._call("PATCH", "/v2/media/s3/upload-transactions", brand_id=provider_brand_id,
@@ -253,6 +294,13 @@ class Metricool(PostingProvider):
             body["youtubeData"] = {"title": (post.text or "").splitlines()[0][:100] if post.text else "",
                                    "privacy": "public", "madeForKids": False,
                                    "type": "video" if post.media_type == "video" else "short"}
+            if post.youtube:                                # a long video with its own title (studio/posts.py)
+                own = post.youtube
+                body["youtubeData"] = {"title": own["title"], "privacy": own["privacy"],
+                                       "madeForKids": own["made_for_kids"], "type": "video"}
+                body["youtubeData"].update({k: own[k] for k in ("tags", "category") if own.get(k)})
+                if len(media_urls) > 1:                     # the second file is the thumbnail, not more media
+                    body["media"], body["videoThumbnailUrl"] = [media_urls[0]], media_urls[1]
         elif network == "tiktok":
             body["tiktokData"] = {"privacyOption": "PUBLIC_TO_EVERYONE", "disableComment": False,
                                   "disableDuet": False, "disableStitch": False}
@@ -270,3 +318,19 @@ class Metricool(PostingProvider):
             raise ProviderError("Metricool answered without a post id, so it is unclear whether it was scheduled",
                                 "server", definitive=False)
         return str(res["id"])
+
+    def withdraw(self, provider_post_id, provider_brand_id):
+        """Metricool's documentation promises `true` for a delete and says nothing about the answers
+        for a post that is already gone, going out or published. So `true` is the only yes, a refused
+        key is the only certain no, and everything else is unclear."""
+        if not str(provider_post_id).isdigit():             # it becomes part of the address: never a name or a blank
+            raise ProviderError("this booking has no usable Metricool number, so it cannot be removed from here",
+                                "rejected")
+        try:
+            done = self._call("DELETE", "/v2/scheduler/posts/%s" % provider_post_id, brand_id=provider_brand_id)
+        except ProviderError as e:
+            if e.kind in ("no-api-access", "not-configured"):
+                raise
+            raise ProviderError(str(e), e.kind, definitive=False)
+        if done is not True:
+            raise ProviderError("Metricool did not say clearly whether it removed the post", "server", definitive=False)

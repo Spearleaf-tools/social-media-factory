@@ -79,8 +79,8 @@ seconds usually fail. The shape is well replicated even where the exact numbers 
 - Movement and annotation: zoom in, draw the circle live, point at the thing.
 - Every spoken claim gets its picture within about three seconds. Say "twice the rise" and the two loaves are on screen.
 
-**Openings to drop:** your name, a channel introduction, a description of the video's contents, a logo
-animation, or a request to subscribe.
+**Openings to drop:** starting on your name, a channel introduction, a logo animation, or a request to
+subscribe. The name belongs one line later, with the reason to believe you (`youtube-packaging.md`, section 4).
 
 **Agreement.** Thumbnail, spoken claim and on-screen evidence all promise one thing. Within 30
 seconds the viewer should be looking at what the thumbnail showed them. A mismatch is
@@ -166,9 +166,9 @@ opening logic is identical: a claim, its evidence on screen, and one open questi
 
 ## 4. Length, links, hashtags and calls to action
 
-**Length.** The general range in 2025 and 2026 is 7 to 15 minutes. A sensible target is 8 to 14.
-**Let retention set the length. Do not aim at a number of minutes.** Cut whatever does not hold
-attention, however short the video becomes.
+**Length.** Most videos ran 7 to 15 minutes in 2025 and 2026. That is a description, not a target, and
+there is no minimum. **The subject sets the length.** Cut whatever does not hold attention, however short
+the video becomes, and never cut a step the viewer needs.
 How-to videos hold viewers better than any other category, because the viewer came to learn.
 
 **Calls to action.**

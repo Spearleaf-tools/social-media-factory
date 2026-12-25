@@ -1,6 +1,6 @@
 """titles.py - title patterns as data, the keep-the-keyword rule, and scoring you can see into.
 
-A title is written by a person (with Claude) from a PATTERN: a sentence shape with slots. The
+A title is written by a person (with the assistant) from a PATTERN: a sentence shape with slots. The
 patterns below are shapes only. Every example is invented for the two fictional brands the
 Factory ships with, and none is, or is adapted from, a real video's title. A pattern is filled
 from the brand's own material; when a slot needs a number and the brand has no real one, the
@@ -113,19 +113,19 @@ PATTERNS = [
      "examples": {"bakery": "A crisp crust at home, without a special oven",
                   "clinic": "Run three times a week, without the Monday limp"}},
     {"id": "what-changed", "job": "browse", "name": "What changed, explained calmly",
-     "template": "{what changed} {where}: what it means for {who}",
+     "template": "{what changed} {where}, and what it means for {who}",
      "needs": [],
      "when": "Something in the viewer's world has changed and people are confused or worried.",
      "avoid_when": "The brand has no first-hand view of the change. Reporting rumours is not a video.",
-     "examples": {"bakery": "Flour prices went up again: what it means for your weekly loaf",
-                  "clinic": "The park path is closed till spring: three flat loops that still work"}},
+     "examples": {"bakery": "Flour prices went up again, and what it means for your loaf",
+                  "clinic": "The park path is closed till spring, and three loops that still work"}},
     {"id": "side-by-side", "job": "browse", "name": "Two things, side by side",
-     "template": "{A} vs {B}: {how they are judged}",
+     "template": "{A} vs {B} ({how they are judged})",
      "needs": [],
      "when": "The difference can be SEEN, and the brand can make both versions honestly.",
      "avoid_when": "One side is a named competitor. Compare methods, never businesses.",
-     "examples": {"bakery": "Cold oven vs hot oven: same dough, cut open",
-                  "clinic": "Treadmill vs pavement: what changes in the same runner"}},
+     "examples": {"bakery": "Cold oven vs hot oven (same dough, cut open)",
+                  "clinic": "Treadmill vs pavement (what changes in the same runner)"}},
     # ---- proof --------------------------------------------------------------------------
     {"id": "count-of-experience", "job": "proof", "name": "What a count of experience taught",
      "template": "I have {taught / assessed / baked} {N} {things}. {The pattern that surprised me}",
@@ -457,6 +457,9 @@ def check_title(brand, title, keyword=None, proof_ids=(), length_minutes=None, p
     elif len(text) > SOFT_LIMIT:
         warnings.append("The title is %d characters. Past about %d the end is cut off; aim for %d or fewer."
                         % (len(text), SOFT_LIMIT, AIM))
+    if re.search(r":(?!\d)", text):
+        warnings.append("A colon splits the title into a label and a title. Write it as one sentence, or put the "
+                        "second half in brackets.")
 
     if _plain(keyword):
         ok, reason = keeps_keyword(text, keyword)

@@ -541,7 +541,7 @@
       '<div class="panel"><span class="kicker">That’s all eight</span><h1>Ready to finish?</h1>' +
       (open.length ? '<p class="lead">Still open: ' + esc(open.map(function (q) { return q.tile; }).join(", ")) +
          ". They stay as placeholders, never guesses, and you can fill them in any time.</p>"
-         : '<p class="lead">Every answer is confirmed. When you finish, Claude saves your brand, checks it and makes a first sample.</p>') +
+         : '<p class="lead">Every answer is confirmed. When you finish, your AI assistant saves your brand, checks it and makes a first sample.</p>') +
       '<div class="row"><button class="main" type="button" id="finish">Finish</button>' +
       (open.length ? '<button type="button" id="fill">Fill in what’s open</button>' : "") + "</div>" +
       '<p class="error" id="error" role="alert" hidden></p></div>';
@@ -556,18 +556,19 @@
   function finishing() {
     var s = S;
     if (s.handoff === "finished" && s.result) {
-      if (s.result.ok) { ready(s); } else {
+      if (s.result.ok) { ready(s); stopPolling(); } else {
         $("screen").innerHTML = '<div class="kicker">Almost</div><h1>' + esc(s.result.message || "I need one more thing from you in the chat.") +
           '</h1><p class="lead">Go back to the chat to finish. Your confirmed answers are safe.</p>';
+        startPolling();                     // the assistant puts it right in the chat, and this page follows
       }
-      stopPolling();
       return;
     }
     var title, text, trouble = false;
-    if (s.via === "chat") { title = "Your confirmed answers are kept."; text = "Go back to the chat. Claude will finish the rest with you there."; }
+    if (s.nothing_confirmed) { title = "You haven’t confirmed any answers yet"; text = "Nothing from this page has been added to your brand. Go back to the chat, and your AI assistant will ask you the questions there."; }
+    else if (s.via === "chat") { title = "Your confirmed answers are kept."; text = "Go back to the chat to finish the rest there."; }
     else if (s.handoff === "backstop") { title = "Your answers are safe."; text = "Go back to the chat and say “I’m done”."; }
     else if (s.handoff === "trouble") { title = "I’m having trouble finishing this."; text = "Your confirmed answers are safe. Try again, or finish in the chat."; trouble = true; }
-    else { title = "I have your answers. Finishing your brand..."; text = s.handoff === "building" ? "Claude is saving your brand, checking it and making a sample." : "Waiting for Claude to pick up your answers."; }
+    else { title = "I have your answers. Finishing your brand..."; text = s.handoff === "building" ? "Your AI assistant is saving your brand, checking it and making a sample." : "Waiting for your AI assistant to pick up your answers."; }
     $("screen").innerHTML = '<div class="panel"><span class="kicker">Finishing</span><h1>' + esc(title) + '</h1><p class="lead">' + esc(text) + "</p>" +
       (trouble ? '<div class="row"><button type="button" id="retry">Try again</button></div>' : "") + "</div>";
     if (trouble) { $("retry").onclick = refresh; }
@@ -584,7 +585,7 @@
     var ticks = [["saved", "Saved your brand"], ["checked", "Checked it"], ["sample", "Made a first sample"]]
       .filter(function (x) { return steps[x[0]]; })
       .map(function (x) { return '<span class="chip s-saved"><span class="dot"></span>' + x[1] + "</span>"; }).join("");
-    var closed = s.closing === "first-post" ? "Go back to the chat: Claude is ready to write your first post with you."
+    var closed = s.closing === "first-post" ? "Go back to the chat: your AI assistant is ready to write your first post with you."
                : s.closing === "done" ? "All done. You can close this page." : "";
     $("screen").innerHTML =
       '<div class="kicker">Done</div><h1 class="big">' + esc(s.result.message || "Your brand is ready.") + "</h1>" +
@@ -662,6 +663,7 @@
       var was = S && S.handoff; S = s;
       if (view === "finishing" && (s.handoff !== was || s.result)) { finishing(); frame(); }
     }).catch(function () {
+      if (S && S.result) { return; }        // what the assistant said stands
       $("screen").innerHTML = '<div class="panel"><span class="kicker">Finishing</span><h1>I’m having trouble finishing this.</h1>' +
         '<p class="lead">Your confirmed answers are safe. Try again, or go back to the chat.</p><div class="row"><button type="button" id="retry">Try again</button></div></div>';
       $("retry").onclick = refresh;
@@ -710,7 +712,7 @@
     denied: "Your browser said no to the microphone. Allow it for this page (the microphone icon in the address bar), then try again.",
     missing: "I can't find a microphone on this computer. Plug one in, or type instead.",
     unsupported: "This browser can't record here. Try Chrome or Edge, or type instead.",
-    insecure: "The page wasn't opened at its own address, so the browser won't share the microphone. Type instead, or ask Claude to reopen the page."
+    insecure: "The page wasn't opened at its own address, so the browser won't share the microphone. Type instead, or ask in the chat to open the page again."
   };
 
   function startTalk() {
@@ -981,6 +983,7 @@
     Q = r[0].questions; S = r[1]; voiceOK = !!r[2].available;
     if (voiceOK) { $("voice-toggle").hidden = false; }
     show(S.state === "complete" ? "finishing" : "welcome");
+    if (S.state !== "complete" && !S.reopened) { api("clock", { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }).catch(function () {}); }
   }).catch(function (e) {
     $("screen").innerHTML = '<div class="panel"><h1>This page can’t start.</h1><p class="lead">' + esc(e.message) + "</p></div>";
   });

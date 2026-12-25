@@ -13,11 +13,13 @@ no photos, no fonts of its own. The brand is always given; there is no brand to 
 WHERE THE FILES GO
     Client/<brand>/Output/visuals/<date>-<time>-<name>/<name>-01-cover.png ...
 plus `render-report.json` beside them (fonts used, text that was shrunk to fit, warnings such
-as a number with no source). Pass `out_dir` to write somewhere else. Pictures are 1080x1350
+as a number with no source) and `<name>-words.txt`, the words sheet: every line of words on every
+picture with the source it was given (see referee.py). Pass `out_dir` to write somewhere else.
+Pictures are 1080x1350
 unless the spec asks for another size, or 1080x1920 (tall) for a brand that posts only to
 TikTok (see default_size).
 
-THE SPEC (a plain dict; save it as JSON and it is a file Claude or a person can edit)
+THE SPEC (a plain dict; save it as JSON and it is a file the assistant or a person can edit)
 
     {
       "format":   "carousel",            one of NO_KEY_FORMATS, below
@@ -61,13 +63,17 @@ FORMATS AND THEIR SLIDES
 The card formats draw one picture per entry in "slides".
 
 A FREE DESIGN
-  free             {name?, html, css?, source?}   one picture per entry
+  free             {name?, html, css?, source?, seconds?}   one picture per entry, and beside "slides":
+                   "plan": {idea, way, look, setting, style?}   what the picture is meant to show, and
+                   how it should look in the person's own words (the brand's own style when left out)
 A page designed for this brand and this picture instead of a fixed layout. What may go in it,
 what it is given (the brand's fonts and colours) and what it must pass are in free.py. It is
 drawn locked (it can open the brand's fonts and nothing else on this computer, and scripts do
 not run) and checked as drawn: every word on the picture, not cut off, big enough for a phone,
 in the brand's fonts and readable against what is behind it. Its claims are read from the drawn
 picture, not from the spec. The design is saved beside the pictures as `<name>-design.json`.
+A picture with "seconds" is also saved as a silent MP4 of its own CSS animations (motion.py), with a
+sheet of its frames beside the phone-size overview.
 
 NUMBERS AND CLAIMS
 Words drawn on a picture are read by exactly the same people as the caption, so they are checked
@@ -79,6 +85,11 @@ A `stat` slide's "source" may point into the brand's own files ("fact:<id>" or "
 picture then shows where the fact really comes from, and the pointer counts as evidence only when
 that fact states the figure. A source line somebody typed is printed as written and confirms
 nothing: a picture cannot carry an explanation, so a caption under a number is not a check.
+
+PICTURES ARE ALSO JUDGED TOGETHER
+One picture can pass every check here and still be the same picture as the one before it. Once
+pictures are attached to posts, referee.py compares the first pictures of a batch with each other
+and with the brand's earlier ones; `posts attach` and `posts check` report what it finds.
 
 NOTHING IS HALF-REPLACED
 A set of pictures is drawn into a fresh folder beside the destination and moved into place only
@@ -97,6 +108,7 @@ image-generation key or photos of a person.
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -108,7 +120,7 @@ from pathlib import Path
 from smf import brands
 from smf.brands import Brand, BrandError, replace_patiently
 from smf.studio import grounding
-from smf.studio.render import cards, carousel, free, raw, text_ad
+from smf.studio.render import cards, carousel, free, motion, raw, referee, text_ad
 from smf.studio.render.engine import RenderError, Renderer, renderer_available, size_for
 from smf.studio.render.kit import resolve
 from smf.studio.render.pdf import PdfError, images_to_pdf
@@ -119,6 +131,7 @@ __all__ = ["default_size", "NO_KEY_FORMATS", "FORMATS_FOR_PLANNED_VISUAL", "rend
            "default_out_dir", "renderer_available", "SpecError", "RenderError", "PdfError", "BrandError"]
 
 REPORT_NAME = "render-report.json"
+WORDS_SUFFIX = "-words.txt"
 
 
 def _as_brand(brand):
@@ -235,23 +248,24 @@ OVERVIEW_FOLDER = "phone-size"
 PHONE_WIDTH = 360            # about how wide a picture is on a phone, in pixels of the picture
 
 
-def _overview(files, out_dir, name):
+def _overview(files, out_dir, name, ending="-overview.png", across=4):
     """One sheet with every picture of a set at about phone size, in order, so the whole set can be
     judged at the size people will meet it. Kept in its own folder beside the pictures, so it is
-    never mistaken for one of them. None when the imaging library is missing."""
+    never mistaken for one of them. `files` are paths, or open files. None when there is nothing
+    to show or the imaging library is missing."""
     try:
         from PIL import Image
     except ImportError:
         return None
     tiles = []
     for path in files:
-        with Image.open(str(path)) as im:
+        with Image.open(path) as im:
             tile = im.convert("RGB")
             tiles.append(tile.resize((PHONE_WIDTH, max(1, round(tile.height * PHONE_WIDTH / tile.width))),
                                      Image.LANCZOS))
     if not tiles:
         return None
-    gap, columns = 16, min(4, len(tiles))
+    gap, columns = 16, min(across, len(tiles))
     rows = (len(tiles) + columns - 1) // columns
     height = max(t.height for t in tiles)
     sheet = Image.new("RGB", (columns * PHONE_WIDTH + (columns + 1) * gap, rows * height + (rows + 1) * gap),
@@ -260,7 +274,7 @@ def _overview(files, out_dir, name):
         sheet.paste(tile, (gap + (i % columns) * (PHONE_WIDTH + gap), gap + (i // columns) * (height + gap)))
     folder = Path(out_dir) / OVERVIEW_FOLDER
     folder.mkdir(exist_ok=True)
-    path = folder / (name + "-overview.png")
+    path = folder / (name + ending)
     sheet.save(str(path))
     return path
 
@@ -307,6 +321,14 @@ def _render_one(renderer, brand, spec, out_dir, proof_ids=()):
     problems = validate_spec(brand, spec)
     if problems:
         raise SpecError(problems)
+    is_free, style_from = spec["format"] == free.FORMAT, None
+    if is_free:
+        spec, style_from = free.with_style(brand, spec)
+        if any(s.get("seconds") for s in spec["slides"]):
+            try:
+                motion.encoder()
+            except RuntimeError as e:
+                raise RenderError("%s Nothing was drawn. Without 'seconds' the still picture can be drawn now." % e)
     kit = resolve(brand)
     size = size_for(spec.get("size") or default_size(brand))
     size_note = []
@@ -325,19 +347,33 @@ def _render_one(renderer, brand, spec, out_dir, proof_ids=()):
     staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=str(out_dir.parent)))
     written, shrunk, warnings, fonts_seen = [], [], [], set()
     refused_before, keep_staging = len(renderer.refused), False
-    is_free = spec["format"] == free.FORMAT
+    used, films, strips = [], [], []
     used = free.images_used(brand, spec) if is_free else []
-    locked, drawn = (None, None)
+    locked, drawn, drawing, bare = (None, None, [], [])
     if is_free:
         locked, drawn = free.lock_for(kit, size, [row["file"] for rows in used for row in rows]), []
     try:
         for i, slide in enumerate(slides, 1):
             path = staging / ("%s-%02d-%s.png" % (name, i, slide.name))
+            seconds = spec["slides"][i - 1].get("seconds") if is_free else None
+            if seconds:
+                locked = dict(locked, film={"seconds": seconds, "file": path.with_suffix(".mp4")})
+            elif is_free:
+                locked = {k: v for k, v in locked.items() if k != "film"}
+            started = time.monotonic()
             info = (renderer.render(slide.html, path, slide.size, slide.label, locked=locked) if is_free
                     else renderer.render(slide.html, path, slide.size, slide.label))
             if is_free:
                 drawn.append(info["texts"])
+                drawing.append(info.get("drawing"))
+                bare.append(info.get("bare"))
                 _brand_rules_on(brand, slide.label, info["texts"])
+            if info.get("film"):
+                f = info["film"]
+                films.append(dict({k: f[k] for k in ("seconds", "fps", "words_still_for", "drawing_moves")},
+                                  file=path.stem + ".mp4", still=path.name, took=round(time.monotonic() - started, 1)))
+                strips.append(f["strip"])
+                warnings.extend(motion.notes(slide.label, f, slide.size))
             written.append(path)
             fonts_seen.update(info["fonts"])
             shrunk.extend(dict(item, slide=i) for item in info["shrunk"])
@@ -353,10 +389,20 @@ def _render_one(renderer, brand, spec, out_dir, proof_ids=()):
         if is_free:
             # The design is kept beside its pictures: a later session has no memory of it, and
             # "the same as last time" has to be something that can be read back.
+            notes.extend(free.plan_notes(spec.get("plan")))
             notes.extend(free.word_notes([s.label for s in slides], drawn))
             notes.extend(free.picture_notes(brand, [s.label for s in slides], used, claims, drawn))
+            notes.extend(free.drawing_notes([s.label for s in slides], drawing))
             design_name = name + "-design.json"
             _write_json_atomic(staging / design_name, spec)
+        style = ({"words": spec["plan"]["style"], "from": style_from} if style_from else None)
+        words_name = name + WORDS_SUFFIX
+        (staging / words_name).write_text(referee.words_sheet(brand, name, claims, style), encoding="utf-8")
+        # A film shows its still's words, so it carries its still's record: attaching either is checked alike.
+        for f in films:
+            claims.append(dict(next(c for c in claims if c["file"] == f["still"]), file=f["file"]))
+        shown_in = [(written[i].name, rows) for i, rows in enumerate(used)]
+        shown_in += [(f["file"], dict(shown_in)[f["still"]]) for f in films]
         report = {
             "brand": brand.id, "identity": spec["identity"], "format": spec["format"],
             "size": [size[0], size[1]], "folder": str(out_dir),
@@ -364,16 +410,18 @@ def _render_one(renderer, brand, spec, out_dir, proof_ids=()):
             "fonts": {f.role: "%s (%s)" % (f.path.name, f.origin) for f in kit.faces},
             "fonts_drawn": sorted(fonts_seen),
             "notes": notes, "warnings": warnings, "shrunk_to_fit": shrunk,
-            "picture_claims": claims, "design": design_name,
-            "images": [{"file": written[i].name, "uses": [{k: row[k] for k in ("image", "source", "shows_person")}
-                                                          for row in rows]} for i, rows in enumerate(used)],
+            "films": films, "style": style,
+            "picture_claims": claims, "plan": spec.get("plan"), "design": design_name, "words_sheet": words_name,
+            "drawing": drawing,         # free designs: how much of each picture is drawn once its words are hidden
+            "images": [{"file": file, "uses": [{k: row[k] for k in ("image", "source", "shows_person")} for row in rows]}
+                       for file, rows in shown_in],
             "network_requests": renderer.refused[refused_before:],
             "made_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         }
         _write_json_atomic(staging / REPORT_NAME, report)
-        _move_into_place(staging, out_dir, [p.name for p in written]
+        _move_into_place(staging, out_dir, [p.name for p in written] + [f["file"] for f in films]
                          + ([pdf_path.name] if pdf_path else []) + ([design_name] if design_name else [])
-                         + [REPORT_NAME])
+                         + [words_name, REPORT_NAME])
     except _CouldNotPlace as e:
         if e.stranded:
             keep_staging = True
@@ -398,20 +446,25 @@ def _render_one(renderer, brand, spec, out_dir, proof_ids=()):
     written = [out_dir / p.name for p in written]
     try:
         overview = _overview(written, out_dir, name)
+        covered = _overview([io.BytesIO(b) for b in bare if b], out_dir, name, "-words-covered.png")
+        for f, strip in zip(films, strips):
+            f["strip"] = str(_overview([io.BytesIO(b) for b in strip], out_dir, Path(f["file"]).stem, "-frames.png",
+                                       across=len(strip)) or "")
     except OSError:
-        overview = None
+        overview = covered = None
     report["overview"] = str(overview) if overview else None
+    report["words_covered"] = str(covered) if covered else None     # a free design with its words hidden: does it still say it?
     if overview:
         try:
             _write_json_atomic(out_dir / REPORT_NAME, report)
         except OSError:
             pass
-    return written + ([out_dir / pdf_path.name] if pdf_path else []), report
+    return written + [out_dir / f["file"] for f in films] + ([out_dir / pdf_path.name] if pdf_path else []), report
 
 
 def render_with_report(brand, spec, out_dir=None, renderer=None, proof_ids=()):
-    """Draw one spec. Returns (files, report). `files` is the slide PNGs in order, then the PDF
-    when the spec asked for one. Pass an open Renderer to share one browser across calls, and
+    """Draw one spec. Returns (files, report). `files` is the slide PNGs in order, then any
+    films, then the PDF when the spec asked for one. Pass an open Renderer to share one browser across calls, and
     `proof_ids` when the post links proof, so a figure drawn from it can be confirmed."""
     brand = _as_brand(brand)
     if renderer is not None:

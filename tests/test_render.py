@@ -383,7 +383,7 @@ class TestBundledFonts(unittest.TestCase):
         self.assertEqual(names, {"Inter", "Geist Mono", "Anton"})
 
     def test_every_font_has_its_licence_beside_it_and_is_listed_with_its_checksum(self):
-        lock = json.loads((ROOT / "BINARIES.lock").read_text(encoding="utf-8"))["binaries"]
+        lock = json.loads((ROOT / "smf" / "BINARIES.lock").read_text(encoding="utf-8"))["binaries"]
         files = self.font_files()
         self.assertEqual(len(files), 3)
         for path in files:
@@ -391,7 +391,7 @@ class TestBundledFonts(unittest.TestCase):
             self.assertEqual(path.read_bytes()[:4], b"\x00\x01\x00\x00", "%s is not a TrueType font" % rel)
             licence = (path.parent / "OFL.txt").read_text(encoding="utf-8")
             self.assertIn("SIL OPEN FONT LICENSE Version 1.1", licence)
-            self.assertIn(rel, lock, "%s is not listed in BINARIES.lock" % rel)
+            self.assertIn(rel, lock, "%s is not listed in smf/BINARIES.lock" % rel)
             self.assertEqual(lock[rel]["sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
             self.assertTrue(lock[rel]["source"].startswith("https://raw.githubusercontent.com/google/fonts/"))
         self.assertEqual({spec["file"] for spec in K.BUNDLED.values()},
@@ -837,12 +837,21 @@ class TestAGeneratedImageCostsNothingWithoutAYes(LibraryCase):
             self.gen.generate(self.bakery, "a warm loaf on a floured board", opener=self.opener)
         self.assertEqual(self.calls, [], "a request was sent before the person said yes")
         said = str(cm.exception)
-        self.assertIn("about 5 cents", said)
+        self.assertIn("about 3.4 cents", said)
         self.assertIn('"a warm loaf on a floured board"', said)
-        self.assertEqual(cm.exception.plan["price_usd"], 0.05)
+        self.assertEqual(cm.exception.plan["price_usd"], 0.034)
         with self.assertRaises(self.gen.ImageError) as cm:
             self.gen.plan("a loaf", model="some-newer-model")
         self.assertIn("could not be said first", str(cm.exception))
+
+    def test_with_no_key_the_price_comes_with_what_is_missing_and_no_request_for_a_yes(self):
+        with mock.patch.object(self.gen.keys, "has", return_value=False):
+            with self.assertRaises(self.gen.NotConfirmed) as cm:
+                self.gen.generate(self.bakery, "a loaf", opener=self.opener)
+        said = str(cm.exception)
+        self.assertIn("about 3.4 cents", said)
+        self.assertIn("There is no OpenAI key yet", said)
+        self.assertNotIn("Say yes", said)
 
     @needs_pillow
     def test_a_yes_makes_one_image_filed_as_generated_with_its_cost(self):
@@ -852,12 +861,12 @@ class TestAGeneratedImageCostsNothingWithoutAYes(LibraryCase):
         self.assertEqual(rel, "Brand/brand-kit/photos/generated/kneading.png")
         self.assertEqual(len(self.calls), 1)
         sent = json.loads(self.calls[0].data.decode("utf-8"))
-        self.assertEqual((sent["model"], sent["size"], sent["quality"], sent["n"]), ("gpt-image-1.5", "1024x1024", "low", 1))
+        self.assertEqual((sent["model"], sent["size"], sent["quality"], sent["n"]), ("gpt-image-2.6-sunburst", "1024x1024", "low", 1))
         self.assertNotIn(self.KEY, self.calls[0].full_url)                         # the key travels in a header only
         record = library.read_record(Path(self.bakery.home) / rel)
-        self.assertEqual((record["source"], record["shows_person"], record["cost_usd"]), ("generated", True, 0.009))
+        self.assertEqual((record["source"], record["shows_person"], record["cost_usd"]), ("generated", True, 0.0247))
         self.assertEqual(record["from"], "a person kneading dough")
-        self.assertEqual(self.gen.spent(self.bakery), (1, 0.009))
+        self.assertEqual(self.gen.spent(self.bakery), (1, 0.0247))
         self.assertEqual(validate_spec(self.bakery, free_spec("<img src='brand:%s'>" % rel + GOOD_HTML, GOOD_CSS)), [])
 
     def test_no_key_and_a_refused_key_are_explained_without_showing_a_key(self):
@@ -893,7 +902,7 @@ class TestAGeneratedImageCostsNothingWithoutAYes(LibraryCase):
             code = cli_visuals(["--brand", "maple-and-main", "--generate", "a warm loaf", "--quality", "high"])
         self.assertEqual(code, 0)
         self.assertIn("Nothing was made and nothing was spent", buf.getvalue())
-        self.assertIn("about 20 cents", buf.getvalue())
+        self.assertIn("about 4.1 cents", buf.getvalue())
 
 
 # ============================================================================ version 2: dark brands, small text, tall

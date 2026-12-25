@@ -39,7 +39,7 @@ from smf import keys
 from smf.video import gate
 from smf.video.common import (ON_CAMERA_FILE, PLAIN_FILE, READABLE_FILE, TRANSCRIPT_FILE, Transcript, VideoError,
                               as_brand, fmt_ts, has_audio, locate, minutes_words, probe_duration, programs, read_json,
-                              recording_dir, run, sentences_from_words, transcriptions_dir, turns_from_words,
+                              recording_dir, resolve, run, sentences_from_words, transcriptions_dir, turns_from_words,
                               write_json_atomic, write_text_atomic)
 
 KEY_NAME = "ELEVENLABS_API_KEY"
@@ -172,7 +172,8 @@ def plan(brand, recording, media):
     """Measure the recording and say what sending it would cost. Touches no network."""
     brand = as_brand(brand)
     recording_dir(brand, recording)                          # validates the name
-    if not media or not os.path.isfile(media):
+    media = media if media and os.path.isfile(media) else resolve(brand, recording, media)     # "Face.mp4" is enough
+    if not media:
         raise VideoError("That recording could not be found. Give the video or audio file itself.")
     if not has_audio(media):
         raise VideoError("'%s' has no sound in it, so there is nothing to transcribe." % os.path.basename(media))
@@ -200,6 +201,7 @@ def transcribe(brand, recording, media, confirm=False, speakers=None, again=Fals
     `send(audio_path, api_key, speakers)` is injectable so the whole path can be tested offline."""
     brand = as_brand(brand)
     p = plan(brand, recording, media)
+    media = p["media"]
     if not confirm:
         return {"sent": False, "plan": p}
     if p["already_transcribed"] and not again:
@@ -297,13 +299,18 @@ def ingest_srt(brand, recording, srt_path, media=None):
     """File an editor's subtitle file as this recording's transcript. Its times match the edited
     video it was made for, which is the point: the cut list will refer to a file the editor has."""
     brand = as_brand(brand)
-    if not srt_path or not os.path.isfile(srt_path):
+    asked = bool(media)
+    # A bare file name means the one in the recording's folder, the same as for --media elsewhere.
+    srt_path = srt_path and (srt_path if os.path.isfile(srt_path) else resolve(brand, recording, srt_path))
+    if not srt_path:
         raise VideoError("That subtitle file could not be found.")
     with open(srt_path, "r", encoding="utf-8-sig", errors="replace") as f:
         segments = parse_srt(f.read())
     if not segments:
         raise VideoError("No subtitles could be read from '%s'. It should be an .srt file." % os.path.basename(srt_path))
-    if media and not os.path.isfile(media):
+    if media:
+        media = media if os.path.isfile(media) else resolve(brand, recording, media)
+    if media is None and asked:
         raise VideoError("The video these subtitles belong to could not be found.")
     source = {"media": locate(brand, media) if media else "", "media_name": os.path.basename(media) if media else "",
               "made_by": "an editor's subtitle file (%s)" % os.path.basename(srt_path),

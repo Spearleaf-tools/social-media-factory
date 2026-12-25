@@ -42,6 +42,8 @@ A passage that fails this gate is out, however good it sounds.
 A brand in a regulated field gets a stricter pack. For a health brand, for example, a cure
 claim, a guaranteed result, advice to go without usual care, or a specific dose is a DROP. Softer
 things (dosing language with no number, one person's result, what a treatment "does") are a HOLD.
+A brand that decided an exact dose may go out with its disclaimer sets `compliance.doses_with_disclaimer`
+to true: a dose is then a HOLD. Never set it unless the person who signs off for the brand said so.
 A brand that is not regulated runs with a nearly empty gate: only its own listed terms and its
 never-mention list.
 

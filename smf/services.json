@@ -1,31 +1,71 @@
 {
-  "about": "The outside services the Social Media Factory can use, for a business owner who has never set up an account like this (spec smf-spec-onboarding-v2.md rev 11, 'Outside services and keys'). The one place prices live: SERVICES.md, the setup checklist, GUIDE.md and the setup skill's walkthroughs all read from here. Every price has the date it was checked and its source; a price older than stale_after_days is shown as 'last checked, see the link' instead of a bare number. spending says how money can run away: subscription (charges on a date whatever you use), plan (a free plan that is never charged; its paid plans are monthly subscriptions), credit (prepaid, stops when it runs out, may run slightly over), free (no money).",
+  "about": "The outside services the Social Media Factory can use, for a business owner who has never set up an account like this (spec smf-spec-onboarding-v2.md rev 11, 'Outside services and keys'). The one place prices live: SERVICES.md, the setup checklist, GUIDE.md and the setup skill's walkthroughs all read from here. 'assistants' is the ONE comparison of the AI tools that can run the Social Media Factory: SERVICES.md and guides/start-here.html are made from it (factory.py guide), and everything else points there. In it, protection says whether the keys check runs before a command (on, approve = on once the person approves it, none); protection_seen is true only once someone has watched it stop a command in that tool; tried says what we have really done with it. Every price has the date it was checked and its source; a price older than stale_after_days is shown as 'last checked, see the link' instead of a bare number. spending says how money can run away: subscription (charges on a date whatever you use), plan (a free plan that is never charged; its paid plans are monthly subscriptions), credit (prepaid, stops when it runs out, may run slightly over), free (no money).",
   "stale_after_days": 90,
   "always": [
-    "Keys go in your keys file, never in the chat, an email or a screenshot. Claude opens the file; you paste the key in yourself.",
+    "Keys go in your keys file, never in the chat, an email or a screenshot. Your AI assistant opens the file; you paste the key in yourself.",
     "If a key ever lands somewhere it shouldn't (a chat, an email, a screenshot, a recording): make a new key, delete the old one, and put the new one in your keys file.",
-    "Screens on these websites change. If what you see doesn't match a step, take a screenshot with nothing private showing (no keys, passwords, codes or customer details) and ask Claude."
+    "Screens on these websites change. If what you see doesn't match a step, take a screenshot with nothing private showing (no keys, passwords, codes or customer details) and ask in the chat."
+  ],
+  "assistants": [
+    {"id": "chatgpt", "name": "ChatGPT (Codex)",
+     "install": "The ChatGPT desktop app. Codex is the part of it that works with folders: open your Social Media Factory folder there.",
+     "cost": "Every plan includes some Codex use, the free one too, with limits. Check today's plans on their page.",
+     "checked": "2026-12-23", "source": "https://learn.chatgpt.com/docs/pricing",
+     "first": "set this up",
+     "protection": "approve", "protection_seen": true,
+     "protection_how": "Type /hooks in Codex and approve the Social Media Factory's checks. It asks again when a check changes.",
+     "tried": "Yes, on a Mac, in its terminal version: writing, reviewing, and a practice send."},
+
+    {"id": "claude", "name": "Claude",
+     "install": "The Claude desktop app, from claude.ai/download. Open the Code tab, then Open folder. (Claude Code in a terminal works too.)",
+     "cost": "A paid plan: Claude Pro, about $20 a month before tax. The free plan can't run the Social Media Factory.",
+     "checked": "2026-10-15", "source": "https://claude.com/pricing",
+     "first": "set this up",
+     "protection": "on", "protection_seen": true,
+     "protection_how": "Say yes when Claude asks whether you trust the folder.",
+     "tried": "Yes: we use it every day."},
+
+    {"id": "copilot", "name": "GitHub Copilot",
+     "install": "Visual Studio Code with GitHub Copilot. Open the folder and choose agent mode.",
+     "cost": "There is a free plan. Paid plans for one person are $10, $39 or $100 a month.",
+     "checked": "2026-12-23", "source": "https://docs.github.com/en/copilot/get-started/plans",
+     "first": "set this up",
+     "protection": "approve", "protection_seen": false,
+     "protection_how": "Say yes when it asks whether you trust the folder.",
+     "tried": "Not tried. It should work."},
+
+    {"id": "antigravity", "name": "Google Antigravity (Gemini)",
+     "install": "The Antigravity app, from antigravity.google (macOS 13 or later, Windows 10 or 11). Open the folder in it.",
+     "cost": "There is a free plan with a weekly limit. Check the paid plans on their page.",
+     "checked": "2026-12-23", "source": "https://antigravity.google/docs/plans.md",
+     "first": "set this up",
+     "protection": "approve", "protection_seen": false,
+     "protection_how": "Say yes when Antigravity asks whether you trust the folder.",
+     "tried": "Yes, on a Mac, in its terminal version: writing, reviewing, and a practice send."},
+
+    {"id": "grok", "name": "Grok Build",
+     "install": "The Grok Build desktop app (it used to be called Cursor), from docs.grok.com/build. Open the folder in it.",
+     "cost": "There is a free plan with limited use. Paid plans start at $8 a month.",
+     "checked": "2026-12-23", "source": "https://docs.grok.com/build/agents-window/help/account-and-billing/pricing",
+     "first": "set this up",
+     "protection": "approve", "protection_seen": false,
+     "protection_how": "Say yes when it asks whether you trust the folder. In the terminal version, type /hooks-trust.",
+     "tried": "Yes, on a Mac, in its terminal version: writing, reviewing, and a practice send."},
+
+    {"id": "perplexity", "name": "Perplexity Computer",
+     "install": "The Perplexity desktop app. Choose Run on, then This Mac or This PC, then the folder. On Windows, first turn on its sandbox and Desktop tools.",
+     "cost": "A paid plan that includes Computer. Check which ones do on their page.",
+     "checked": "2026-12-23", "source": "https://www.perplexity.ai/help-center/en/articles/19800001-about-the-app",
+     "first": "Read AGENTS.md in this folder and follow it. Then set this up.",
+     "protection": "none", "protection_seen": false,
+     "protection_how": "Perplexity has no way to check a command before it runs, so use it without keys in the folder. On a Mac it can also change files outside the folder without asking.",
+     "tried": "Not tried. It should work."}
   ],
   "services": [
-    {"id": "claude", "short": "Claude Pro, about $20 a month", "name": "Claude", "keys": [],
-     "for": "running the Social Media Factory at all: you talk, it does the work on your computer",
-     "needed_for": "everything",
-     "cost": "Claude Pro, about $20 a month before tax. The free plan can't run the Social Media Factory.",
-     "checked": "2026-10-15", "source": "https://claude.com/pricing", "spending": "subscription",
-     "limit": "It's a subscription: it renews monthly whatever you use. Cancel any time in your Claude settings.",
-     "signup": "https://claude.ai",
-     "steps": [
-       "Go to claude.ai and create an account with an email you'll keep. You'll get a code by email to confirm it.",
-       "Choose the Pro plan and pay by card. You'll see a confirmation that you're on Pro.",
-       "Download the Claude desktop app from claude.ai/download, install it and sign in.",
-       "Open the Code tab. That's the part that works with folders on your computer; the Social Media Factory runs there."
-     ],
-     "remove": "To stop paying: Claude settings, then Billing, then cancel. Your Social Media Factory folder stays on your computer."},
-
     {"id": "metricool", "short": "Advanced plan or higher", "name": "Metricool", "keys": ["METRICOOL_USER_TOKEN", "METRICOOL_USER_ID"],
      "for": "scheduling posts and videos to your accounts, and reading how they did",
      "needed_for": "scheduling, one short a day, the TikTok test-and-promote loop, and checking results",
-     "cost": "The Advanced plan or higher: about $53 a month paid yearly ($636 a year) or $67 paid monthly, before tax. The cheaper plans can't connect to the Social Media Factory.",
+     "cost": "The Advanced plan or higher: about $53 a month paid yearly ($636 a year) or $67 paid monthly, before tax. The cheaper plans can't connect to the Social Media Factory. Posting to X costs extra: $10 a month for each X account when checked on 23 December 2026.",
      "checked": "2026-10-15", "source": "https://metricool.com/pricing/", "spending": "subscription",
      "limit": "It's a subscription: it charges on the renewal date whether you post twice or two hundred times. Start monthly, the lower-risk choice, and set a calendar reminder a few days before it renews.",
      "signup": "https://metricool.com",
@@ -42,7 +82,7 @@
        "Go to metricool.com and sign up with an email your business controls. Turn on two-step login.",
        "Choose the Advanced plan and pay by card. Monthly billing is the lower-risk start.",
        "Create a brand in Metricool for your business: one Metricool brand for each brand in your Social Media Factory.",
-       "Connect each social account inside that brand. You log in to each platform yourself; your passwords never go to Claude or the Social Media Factory.",
+       "Connect each social account inside that brand. You log in to each platform yourself; your passwords never go to your AI assistant or the Social Media Factory.",
        "Find your key: in Metricool, Account settings, then API. Copy the token, and the user id shown on the same page."
      ],
      "key_words": {"METRICOOL_USER_TOKEN": "the API token", "METRICOOL_USER_ID": "the user id"},
@@ -62,26 +102,35 @@
      "remove": "In the Apify console: Settings, then API and Integrations. Delete the token, or make a new one."},
 
     {"id": "elevenlabs", "short": "about 22 cents per hour of audio", "name": "ElevenLabs", "keys": ["ELEVENLABS_API_KEY"],
-     "for": "turning speech into exact words, and telling speakers apart",
-     "needed_for": "answering the onboarding page by voice, and clips from your recordings",
-     "cost": "About 22 cents per hour of audio. The free plan includes about 30 minutes of transcription a month, enough to answer the onboarding page by voice. For clips and regular business use, choose the cheapest paid plan (about $6 a month when checked): the free plan may not include commercial use.",
+     "for": "turning speech into exact words, and telling speakers apart. If you ask, also reading a film's narration aloud and making its music",
+     "needed_for": "answering the onboarding page by voice, clips from your recordings, and narration or music made for a film",
+     "cost": "About 22 cents per hour of audio. The free plan includes about 30 minutes of transcription a month, enough to answer the onboarding page by voice. For clips and regular business use, choose the cheapest paid plan (about $6 a month when checked): the free plan may not include commercial use. Narration and music use credits from the same plan.",
      "price_per_hour_usd": 0.22,
+     "speech": {"checked": "2026-12-23", "source": "https://elevenlabs.io/pricing/api", "models": {
+       "eleven_v4": {"usd_per_1000_characters": 0.08, "credits_per_character": 1},
+       "eleven_v3": {"usd_per_1000_characters": 0.08, "credits_per_character": 1},
+       "eleven_multilingual_v2": {"usd_per_1000_characters": 0.08, "credits_per_character": 1},
+       "eleven_v4_turbo": {"usd_per_1000_characters": 0.04, "credits_per_character": 0.5},
+       "eleven_turbo_v2": {"usd_per_1000_characters": 0.04, "credits_per_character": 0.5},
+       "eleven_turbo_v2_5": {"usd_per_1000_characters": 0.04, "credits_per_character": 0.5},
+       "eleven_flash_v2": {"usd_per_1000_characters": 0.04, "credits_per_character": 0.5},
+       "eleven_flash_v2_5": {"usd_per_1000_characters": 0.04, "credits_per_character": 0.5}}},
      "checked": "2026-10-15", "source": "https://elevenlabs.io/pricing/api", "spending": "plan",
      "limit": "The free plan is never charged: when its credit runs out, transcription stops until next month. Paid plans are monthly subscriptions that renew whatever you use; leave extra usage (usage-based billing) turned off so nothing is charged beyond the plan.",
      "signup": "https://elevenlabs.io",
      "steps": [
        "Go to elevenlabs.io and sign up. Start on the free plan; you can move up later.",
        "Leave extra usage (usage-based billing) off, so you can't be charged past your plan.",
-       "Find your key: your profile, then API keys, then Create. If it asks which permissions to give, allow speech to text. Copy the key."
+       "Find your key: your profile, then API keys, then Create. If it asks which permissions to give, allow speech to text (add text to speech and music only if you want those made). Copy the key."
      ],
      "remove": "In ElevenLabs: your profile, then API keys. Delete the key."},
 
-    {"id": "openai", "short": "a separate developer account; roughly 1 to 20 cents per picture", "name": "OpenAI (AI-made pictures)", "keys": ["OPENAI_API_KEY"],
+    {"id": "openai", "short": "a separate developer account; roughly 2 to 5 cents per picture", "name": "OpenAI (AI-made pictures)", "keys": ["OPENAI_API_KEY"],
      "for": "AI-made pictures, only when you ask for one. Carousels and cards don't need it",
      "needed_for": "AI-made pictures",
-     "cost": "An estimate of roughly 1 to 20 cents a picture, by size and quality, shown before each one. It's a separate OpenAI developer account with its own billing, not a ChatGPT subscription.",
-     "picture_cents": [1, 20],
-     "checked": "2026-10-09", "source": "https://developers.openai.com/api/docs/models/gpt-image-1.5", "spending": "credit",
+     "cost": "An estimate of roughly 2 to 5 cents a picture, by size and quality, shown before each one. A picture made from your own photo costs a few cents more. It's a separate OpenAI developer account with its own billing, not a ChatGPT subscription.",
+     "picture_cents": [2, 5],
+     "checked": "2026-12-23", "source": "https://developers.openai.com/api/docs/guides/image-generation", "spending": "credit",
      "limit": "Add prepaid credit (for example $5) with automatic top-up turned off. When it runs out, pictures stop, though OpenAI may let it run slightly over first. A project budget and email alert only warn you; they don't stop spending.",
      "signup": "https://platform.openai.com",
      "key_note": "There's no free way to check this key, so “check my setup” shows it as unverified. That's expected.",
@@ -90,6 +139,22 @@
        "In Billing, add a small prepaid credit and turn automatic top-up off.",
        "Find your key: API keys, then Create new secret key. Copy it straight away; it's only shown once."
      ],
-     "remove": "In the OpenAI platform: API keys. Revoke the key."}
+     "remove": "In the OpenAI platform: API keys. Revoke the key."},
+
+    {"id": "instagram-edits", "short": "a free app, only on a Mac", "name": "Instagram Edits (Mac app)", "keys": ["INSTAGRAM_EDITS_ADDRESS", "INSTAGRAM_EDITS_KEY"],
+     "for": "an optional extra: turning one filmed take into a finished Reel inside Instagram's own Edits app on your Mac",
+     "needed_for": "editing Reels in Instagram's Edits app. The same video can be finished without it",
+     "cost": "Free. It needs a Mac with Apple silicon (M1 or later) and macOS 15.1 or later.",
+     "checked": "2026-12-23", "source": "https://edits.instagram.com/desktop/", "spending": "free",
+     "limit": "Nothing to limit: the app is free and there is no card.",
+     "signup": "https://edits.instagram.com/desktop/",
+     "key_note": "It is checked by using it: say “check the Edits app”. Until then “check my setup” shows it as unverified.",
+     "steps": [
+       "Install Edits from edits.instagram.com/desktop and sign in with your Instagram account.",
+       "In Edits, open Settings, then Automation, and turn on the automation server. Instagram does not document this part, so the words on your screen may differ.",
+       "Find your key: the same screen offers a line to copy for an AI app. That line holds both the address (it starts with http://127.0.0.1:) and the access token (the long code after the word Bearer). Treat the whole line like a password: paste it into a blank note, not the chat, and take the two pieces from there."
+     ],
+     "key_words": {"INSTAGRAM_EDITS_ADDRESS": "the address", "INSTAGRAM_EDITS_KEY": "the access token"},
+     "remove": "In Edits: Settings, then Automation. Turn the automation server off, and nothing can use the key."}
   ]
 }

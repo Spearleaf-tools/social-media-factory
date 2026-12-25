@@ -5,7 +5,8 @@
     find-clips       flag compliance problems, list stretches worth reading, start a cut list
     check-cut-list   prove the cut list against the transcript, without cutting anything
     rough-cut        cut list -> stitched rough cuts (--dry-run shows the plan only)
-    fine-cut         rough cuts -> fine cuts (fillers and dead air out)
+    fine-cut         rough cuts -> fine cuts (fillers and dead air out; --retakes also lists wrong takes, and cuts
+                     them only with --confirm)
     validate-cuts    listen to the finished clips and check they hold what they should
 
 Each returns 0 when it did its job and 1 when it could not, with a plain sentence saying why.
@@ -187,9 +188,24 @@ def cli_fine_cut(args):
     ap.add_argument("--only", action="append")
     ap.add_argument("--dry-run", action="store_true", help="show what would be removed; make nothing")
     ap.add_argument("--gap-max", type=float, help="only pauses longer than this many seconds are tightened")
+    ap.add_argument("--retakes", action="store_true",
+                    help="also find mistakes the speaker called out and lines they began again; lists them, makes nothing")
+    ap.add_argument("--confirm", action="store_true", help="with --retakes: the person said yes to the list, so cut it")
+    ap.add_argument("--leave-in", action="append", type=int, default=[], metavar="NUMBER",
+                    help="with --retakes --confirm: do not cut this number from the list; repeat for more")
     a = ap.parse_args(args)
     settings = {"gap_max": a.gap_max} if a.gap_max else None
-    report = F.fine_cut(brands.load(a.brand), a.recording, only=a.only, dry_run=a.dry_run, settings=settings, say=print)
+    report = F.fine_cut(brands.load(a.brand), a.recording, only=a.only, dry_run=a.dry_run, settings=settings, say=print,
+                        retakes=a.retakes, confirm=a.confirm, leave_in=a.leave_in)
+    if a.retakes and report["dry_run"]:
+        from smf.video import retakes as R
+        cuts = report["retakes"]["cuts"]
+        print("\n%s" % ("Wrong takes that could be cut:" if cuts else "No wrong takes were found that are certain enough to cut."))
+        for line in R.describe(report["retakes"]):
+            print(line)
+        print("\nNothing was cut. Show the person this list. On their yes, run it again with --confirm%s."
+              % (" (and --leave-in with the number of any they want to keep)" if cuts else ""))
+        return 0
     rough = sum(c["rough_duration"] for c in report["clips"])
     fine = sum(c["fine_duration"] for c in report["clips"])
     print("\n%d clip(s): %s -> %s (%.0f seconds taken out)." % (len(report["clips"]), _clock(rough), _clock(fine), rough - fine))
@@ -197,7 +213,8 @@ def cli_fine_cut(args):
     if flagged:
         print("Look at these before trusting them: %s." % ", ".join(flagged))
     if not a.dry_run:
-        print("Next: validate-cuts. Then a person watches the fine cuts and says yes before anything else is made "
+        print("These are trimmed, not edited: no title, pictures, captions, music or sound yet.\n"
+              "Next: validate-cuts. Then a person watches the fine cuts and says yes before anything else is made "
               "from them.")
     return 0
 

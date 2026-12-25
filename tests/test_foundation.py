@@ -113,10 +113,10 @@ class TestKeys(unittest.TestCase):
         read = set()
         for path in (ROOT / "smf").rglob("*.py"):
             read.update(pattern.findall(path.read_text(encoding="utf-8")))
-        template = (ROOT / "keys.env.example").read_text(encoding="utf-8")
+        template = (ROOT / "smf" / "keys.env.example").read_text(encoding="utf-8")
         listed = set(re.findall(r"^([A-Z][A-Z0-9_]*)=", template, re.M))
         self.assertTrue(read)
-        self.assertEqual(sorted(read - listed), [], "keys the code reads but keys.env.example leaves out")
+        self.assertEqual(sorted(read - listed), [], "keys the code reads but smf/keys.env.example leaves out")
         self.assertEqual(sorted(read - set(keys.KNOWN_KEYS)), [], "keys the code reads but keys.KNOWN_KEYS leaves out")
         self.assertEqual(sorted(set(keys.KNOWN_KEYS) - set(keys.SPOKEN)), [], "known keys without a spoken name")
 
@@ -211,14 +211,14 @@ class TestBootstrap(unittest.TestCase):
 
     def test_requirements_are_locked_and_cover_windows(self):
         for tier in bootstrap.TIERS:
-            lock = (ROOT / "requirements" / (tier + ".txt")).read_text(encoding="utf-8")
+            lock = (ROOT / "smf" / "requirements" / (tier + ".txt")).read_text(encoding="utf-8")
             pins = [ln for ln in lock.splitlines() if ln and not ln.startswith(("#", " ", "-"))]
             self.assertTrue(pins, tier)
             for ln in pins:
                 self.assertIn("==", ln, "unpinned in %s: %s" % (tier, ln))
-        core = (ROOT / "requirements" / "core.txt").read_text(encoding="utf-8")
+        core = (ROOT / "smf" / "requirements" / "core.txt").read_text(encoding="utf-8")
         self.assertIn("tzdata==", core)       # Windows has no timezone database of its own
-        video = (ROOT / "requirements" / "video.txt").read_text(encoding="utf-8")
+        video = (ROOT / "smf" / "requirements" / "video.txt").read_text(encoding="utf-8")
         self.assertIn("sys_platform == 'win32'", video)   # the lock was resolved for Windows too, not just this Mac
 
 

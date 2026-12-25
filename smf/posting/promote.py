@@ -50,13 +50,15 @@ import time
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from smf import brands
+from smf import brands, services
+from smf.posting import past_posts as PAST
 from smf.posting import results as R
 from smf.posting import send as SEND
 from smf.posting import shorts as SH
 from smf.posting import state as S
 from smf.posting.ledger import Ledger
 from smf.studio import posts as P
+from smf.studio.links import tag_post, untagged
 
 TEST_PLATFORM = "tiktok"
 STATE_FILE = "promote.json"
@@ -82,7 +84,9 @@ def is_on(brand):
 def _off(brand):
     return {"enabled": False, "brand": brand.id, "posts": [], "batch": None, "saved": False,
             "message": "Test-and-promote is off for %s, so nothing was planned, read or sent. To use it, set "
-                       "\"test_and_promote\": true under \"video\" in the brand's settings." % brand.name}
+                       "\"test_and_promote\": true under \"video\" in the brand's settings. It posts the same clip several "
+                       "times on purpose, and needs Metricool with a TikTok account linked, which costs money. %s"
+                       % (brand.name, services.cost_line(services.by_id("metricool")))}
 
 
 def _need_brand(brand):
@@ -214,9 +218,9 @@ def plan_test_wave(brand, identity=None, days=7, start=None, save=False, today=N
             entries = {}
             for i, (f, (local, iso)) in enumerate(zip(clip["files"], _wave_times(brand, day_text, len(words), index))):
                 post_id = "test-%s-%s-%s-%s" % (cid, _version_hash(f["rel"]), identity, TEST_PLATFORM)
-                posts.append(P.Post(id=post_id, brand=brand.id, identity=identity, platform=TEST_PLATFORM,
-                                    text=words[i], media_paths=[media[i]], topic_id=clip["key"],
-                                    shape="short-video", scheduled_time_local=local, scheduled_time_iso=iso))
+                posts.append(P.new_post(brand, id=post_id, identity=identity, platform=TEST_PLATFORM,
+                                        text=words[i], media_paths=[media[i]], topic_id=clip["key"],
+                                        shape="short-video", scheduled_time_local=local, scheduled_time_iso=iso))
                 entries[post_id] = {"file": f["rel"], "version": f["version"] or os.path.basename(f["rel"]),
                                     "media": media[i], "when_iso": iso}
                 wave["posts"].append({"id": post_id, "time": local[-5:], "video": os.path.basename(f["rel"])})
@@ -224,6 +228,8 @@ def plan_test_wave(brand, identity=None, days=7, start=None, save=False, today=N
                                     "test": {"identity": identity, "day": day_text, "posts": entries}}
             result["waves"].append(wave)
             day += timedelta(days=1)
+        for p in posts:
+            tag_post(brand, p)
         if posts:
             P.check_batch(posts, brand)
         result["posts"] = posts
@@ -371,8 +377,8 @@ def plan_promotion(brand, clip_key=None, provider=None, days=30, save=False, tod
         return _off(brand)
     today = today or datetime.now(ZoneInfo(brand.timezone)).date()
     begin = (today + timedelta(days=1)).strftime("%Y-%m-%d")
-    accounts = [(i, p) for i, p in SH.video_accounts(brand)[0] if p != TEST_PLATFORM]
-    caps = SH.per_day_counts(brand)
+    caps, week_caps = SH.per_day_counts(brand), SH.per_week_caps(brand)
+    accounts = [(i, p) for i, p in SH.video_accounts(brand)[0] if p != TEST_PLATFORM and week_caps.get(p) != 0]
     result = {"enabled": True, "brand": brand.id, "warning": WARNING, "saved": False, "batch": None, "posts": [],
               "needs_description": [], "needs_a_look": [], "notes": []}
     if not accounts:
@@ -397,7 +403,7 @@ def plan_promotion(brand, clip_key=None, provider=None, days=30, save=False, tod
                 words, _name = SH.description_for(source, clip.get("clip_stem") or "", platform)
                 wanted.append((key, clip, rel, source, identity, platform, words))
                 if words:
-                    words_index.setdefault((platform, SEND.text_sha(words)), ("short", clip["clip"]))
+                    words_index.setdefault((platform, SEND.text_sha(untagged(words))), ("short", clip["clip"]))
         book, _dropped, notes = SH.existing_bookings(brand, shorts_data, provider, words_index, today)
         result["notes"].extend(notes)
         posts, promotions, bookings = [], {}, {}
@@ -405,12 +411,15 @@ def plan_promotion(brand, clip_key=None, provider=None, days=30, save=False, tod
             cid = clip["clip"]
             if (cid, identity, platform) in book.done:
                 continue                                 # each winner goes to each account once
+            if platform in PAST.one_account_platforms(brand) and book.on_another_account(cid, identity, platform):
+                continue
             if not words:
                 result["needs_description"].append({"clip": key, "platform": platform})
                 continue
             resume = max(begin, book.last_day.get((identity, platform, "short"), begin))
             until = (datetime.strptime(resume, "%Y-%m-%d").date() + timedelta(days=days - 1)).strftime("%Y-%m-%d")
-            day = book.first_free(cid, identity, platform, "short", caps[platform], resume, until)
+            day = book.first_free(cid, identity, platform, "short", caps[platform], resume, until,
+                                  week_caps.get(platform))
             if day is None:
                 result["notes"].append("'%s' did not fit on %s in the next %d days." % (key, platform, days))
                 continue
@@ -423,14 +432,16 @@ def plan_promotion(brand, clip_key=None, provider=None, days=30, save=False, tod
             local, iso = SH._slot(brand, day, all_accounts.index((identity, platform)), nth)
             post_id = "promo-%s-%s-%s" % (cid, identity, platform)
             book.add(cid, identity, platform, "short", day, post_id=post_id)
-            posts.append(P.Post(id=post_id, brand=brand.id, identity=identity, platform=platform, text=words,
-                                media_paths=[media], topic_id=key, shape="short-video",
-                                media_type=SH.MEDIA_TYPE["short"].get(platform, ""),
-                                scheduled_time_local=local, scheduled_time_iso=iso))
+            posts.append(P.new_post(brand, id=post_id, identity=identity, platform=platform, text=words,
+                                    media_paths=[media], topic_id=key, shape="short-video",
+                                    media_type=SH.MEDIA_TYPE["short"].get(platform, ""),
+                                    scheduled_time_local=local, scheduled_time_iso=iso))
             bookings[post_id] = {"clip": cid, "clip_key": key, "identity": identity, "platform": platform,
                                  "lane": "short", "day": day, "file": rel}
             promotions.setdefault(key, {})[post_id] = {"identity": identity, "platform": platform, "day": day}
         posts.sort(key=lambda p: (p.scheduled_time_iso, p.identity, p.platform))
+        for p in posts:
+            tag_post(brand, p)
         if posts:
             P.check_batch(posts, brand)
             P.assert_drip(posts)

@@ -51,7 +51,7 @@ Treat those figures as direction.
 account. (The older "85 percent" figure comes from a different platform and era. Ignore it.)
 Design for silence either way: if the opening makes no sense muted, it is not finished. For a
 brand that teaches, your own voice is the right audio. Trending sounds help entertainment formats
-far more than they help you.
+far more than they help you. The clip versions the Factory makes are levelled to one loudness for you.
 
 **Spoken patterns** (templates and visual patterns are in `hooks.md`):
 
@@ -142,6 +142,7 @@ Contrast is understood in a second, which makes this the easiest format to open 
 
 Rough yardsticks: under 15 seconds should hold 60 to 70 percent average retention. 30 to 60
 seconds should hold 40 to 50 percent, and above 55 is strong. Default for a brand that teaches: 30 to 45 seconds.
+A subject that needs longer gets it, up to three minutes: see section 4 of `short-form-scripts.md`.
 
 **Links.** None of these formats carries a live link in the caption. The route is profile, then
 link, or comments and messages. Keep the hard pitch out of the video and put the business ask in

@@ -227,5 +227,5 @@ def main(args):
             print("  [%s] %-16s %s" % ("ok" if r["ok"] else "PROBLEM", r["check"], r["detail"]))
         bad = [r for r in results if not r["ok"]]
         print("\n%s" % ("Everything that is installed works." if not bad else
-                        "%d problem(s). Show this output to Claude and ask it to fix them." % len(bad)))
+                        "%d problem(s). Ask your AI assistant to read this and fix them." % len(bad)))
     return 0 if all(r["ok"] for r in results) else 1

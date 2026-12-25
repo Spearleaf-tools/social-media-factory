@@ -82,7 +82,8 @@ def main(args):
                 print("There are no keys to check yet. Writing, visuals, review and the ready-to-post folder "
                       "need none.\n")
             for r in results:
-                print("%s: %s" % (r["service"], "working (%s)" % r["reason"] if r["ok"] else "NOT working. " + r["reason"]))
+                print("%s: %s" % (r["service"], "working (%s)" % r["reason"] if r["ok"] else
+                                  ("NOT working. " if r["checked"] else "not checked. ") + r["reason"]))
             if results:
                 print("")
     data = load_features()

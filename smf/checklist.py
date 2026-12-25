@@ -39,8 +39,6 @@ def _services():
     from smf import services
     out = []
     for s in services.load()["services"]:
-        if not s["keys"]:
-            continue                                # Claude itself: no key in the keys file
         out.append({"name": s["name"], "keys": s["keys"], "for": s["for"], "cost": services.cost_line(s),
                     "signup": s["signup"], "where": s["steps"][-1], "limit": s["limit"]})
     return out
@@ -66,7 +64,7 @@ def build(brand):
     services = needed_services(wants, data["features"])
     keys.load()
     lines = ["# %s: accounts checklist" % brand.name, "",
-             "Made %s from what you said you want to make. Ask Claude to \"update my checklist\" after you "
+             "Made %s from what you said you want to make. Say \"update my checklist\" in the chat after you "
              "change your mind about anything." % time.strftime("%Y-%m-%d"), ""]
     if not wants:
         lines += ["You have not said what you want to make yet, so nothing is needed.",
@@ -87,10 +85,10 @@ def build(brand):
                       "- **What it is for:** %s." % s["for"],
                       "- **What it costs:** %s" % s["cost"],
                       "- **Limiting what you spend:** %s" % s["limit"],
-                      "- **Sign up:** %s (step by step: SERVICES.md, or ask Claude to \"walk me through %s\")" % (
+                      "- **Sign up:** %s (step by step: SERVICES.md, or say \"walk me through %s\" in the chat)" % (
                           s["signup"], s["name"].split(" (")[0]),
                       "- **Where the key is:** %s" % s["where"],
-                      "- **Then:** ask Claude to \"open my keys file\", paste the value after the equals sign, save, "
+                      "- **Then:** say \"open my keys file\" in the chat, paste the value after the equals sign, save, "
                       "and say \"done\". Never paste a key into the chat.", ""]
             missing = [k for k in s["keys"] if k not in have]
             if have and missing:

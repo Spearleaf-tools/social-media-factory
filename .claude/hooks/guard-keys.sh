@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# guard-keys.sh - stops a shell command that would show a key, before it runs.
+# guard-keys.sh - stops a shell command, or a file read, that would show a key, before it runs.
 #
-# Claude runs this before every shell command (the Bash and PowerShell tools; see
-# .claude/settings.json). It reads the request on stdin and exits 2 to block it.
+# The person's AI tool runs this through run-guard.sh (which lists the tools and how each is wired).
+# It reads the tool's request on stdin and exits 2 to block it.
 #
 # Why it exists: settings.json already stops Claude's own file tools from opening keys.env,
 # but a shell command (cat keys.env, a Python one-liner, printing the environment) went
-# around that, and only the written rule in CLAUDE.md stood in the way.
+# around that, and only the written rule in AGENTS.md stood in the way. Other tools may not obey
+# that part of settings.json, so the file a reading tool names is checked here too.
 #
 # Honest limits: this is a word check, so it stops accidents and plain attempts, not a
 # determined trick. The Social Media Factory still has to read keys.env to work, and nothing here
@@ -16,48 +17,133 @@
 # ways this check does not recognise. guard-output.sh is the second line: it notices a key that
 # shows up in a command's output anyway.
 #
-# ChatGPT (Codex) runs this same file before its shell commands (see .codex/config.toml).
-#
 # Plain bash with no outside programs: it runs before every command, and on Windows each
 # extra program costs about half a second. Works with the bash 3.2 that ships on a Mac.
 # .gitattributes keeps this file's line endings plain, because a hook that cannot run lets
 # the command through.
 
-IFS= read -r -d '' input
+# Bash cannot hold a null character: read stops at one, and says so by succeeding.
+IFS= read -r -d '' input && null=1 || null=""
 shopt -s nocasematch
 set -f      # never expand a * from the command against real files here
 
-# The command itself, still JSON-escaped. Fall back to the whole request if it can't be found.
-re_cmd='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'
-if [[ $input =~ $re_cmd ]]; then cmd=${BASH_REMATCH[1]}; else cmd=$input; fi
+block() {   # $1 = why; $2 = a last line, if there is one
+    echo "Blocked to keep keys private: $1. Never read, print or search keys.env, .env files or" \
+         "the environment. To see which keys are set, run factory.py status. To add a key, open" \
+         "keys.env in the person's editor (Mac: open -t keys.env, Windows: notepad keys.env) and" \
+         "let them paste it." >&2
+    [[ -n $2 ]] && echo "$2" >&2
+    exit 2
+}
+
+# ${text//PATTERN/WITH} in the Mac's bash 3.2 gets slower with about the cube of the length (minutes
+# on 8,000 characters), so text of any length is changed a short piece at a time. Sets $out.
+# $1 = text, $2 = pattern, $3 = with, $4 = how many characters the pattern matches (always the same).
+swap() {
+    local rest=$1 piece cut
+    out=""
+    while [[ ${#rest} -gt 100 ]]; do
+        cut=100     # moved along when a match lies across it, so no match is ever cut in two
+        while [[ $4 -gt 1 && ${rest:cut-$4+1:2*$4-2} == *$2* ]]; do cut=$((cut + 1)); done
+        piece=${rest:0:cut}
+        rest=${rest:cut}
+        out=$out${piece//$2/"$3"}
+    done
+    out=$out${rest//$2/"$3"}
+}
+bare() {   # $1 = a word; sets $out to it without its quotes
+    swap "$1" '\\"' "" 2
+    swap "$out" "[\"']" "" 1
+}
+
+# What the tool is about to do, still JSON-escaped: a shell command ("command", or "CommandLine" in
+# Antigravity), or else the file or file pattern a reading tool names. Fall back to the whole
+# request if neither can be found.
+re_cmd='"(command|CommandLine)"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'
+re_path='"(path|file_path|filePath|target_file|AbsolutePath|glob|include)"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'
+paths=()
+if [[ $input =~ $re_cmd ]]; then
+    cmd=${BASH_REMATCH[2]}
+else
+    rest=$input
+    while [[ $rest =~ $re_path ]]; do
+        paths+=("${BASH_REMATCH[2]}")
+        rest=${rest#*"${BASH_REMATCH[0]}"}
+    done
+    if [[ ${#paths[@]} -gt 0 ]]; then cmd="${paths[*]}"; else cmd=$input; fi
+fi
+# The check slows down as a command grows, and a tool gives up on it after 30 seconds. At this length
+# it takes about 3 seconds on a busy Mac, and about 11 on the worst text we could make.
+if [[ ${#paths[@]} -eq 0 && ${#cmd} -gt 16000 ]]; then
+    block "this command is too long to check" "Put the script in a file and run the file."
+fi
+# What follows a null character may be hidden from this check, or from the shell. In JSON it is
+# \u0000; an even number of backslashes before the u is only text about one.
+re='(^|[^\\])(\\\\)*\\u0000'
+[[ -n $null || $cmd =~ $re ]] && block "there is a null character in this, which can hide what comes after it. Send it again without that character"
+# Some tools write & < > ' in JSON as \u0026 and so on. Read them as what they are.
+swap "$cmd" '\\u0026' "&" 6
+swap "$out" '\\u003c' "<" 6
+swap "$out" '\\u003e' ">" 6
+swap "$out" '\\u0027' "'" 6
+cmd=$out
 
 # The one thing people need: opening keys.env in their own editor to paste a key in, exactly
 # as the setup workflow says (on a Mac `open -t keys.env`, on Windows `notepad keys.env`).
 # Nothing else may ride along, so no ; & | < > $ or backticks.
 re_editor='^[[:space:]]*(open -t|notepad(\.exe)?)[[:space:]]+(\\")?[^";&|<>$`]*keys\.env(\\")?[[:space:]]*$'
-[[ $cmd =~ $re_editor ]] && exit 0
+[[ ${#paths[@]} -eq 0 && $cmd =~ $re_editor ]] && exit 0
 
 # The example files hold no keys, so mentioning them is fine.
-check=${cmd//keys.env.example/}
-check=${check//.env.example/}
-
-block() {
-    echo "Blocked to keep keys private: $1. Never read, print or search keys.env, .env files or" \
-         "the environment. To see which keys are set, run factory.py status. To add a key, open" \
-         "keys.env in the person's editor (Mac: open -t keys.env, Windows: notepad keys.env) and" \
-         "let them paste it." >&2
-    exit 2
-}
+swap "$cmd" keys.env.example "" 16
+swap "$out" .env.example "" 12
+check=$out
 
 re='keys\.env';                                         [[ $check =~ $re ]] && block "this command names keys.env"
 re='(^|[^[:alnum:]_])\.env([^[:alnum:]_]|$)';           [[ $check =~ $re ]] && block "this command names a .env file"
+
+# The keys files a pattern must not be able to pick: the usual names, plus every .env.* file
+# that really is in the folder (so .env.staging counts too).
+keyfiles="keys.env .env .env.local .env.production .env.development .env.staging .env.test"
+set +f
+for file in "${CLAUDE_PROJECT_DIR:-$PWD}"/.env.*; do
+    [[ -f $file && $file != *.example ]] && keyfiles="$keyfiles ${file##*/}"
+done
+set -f
+
+# --- A reading tool: its file was checked by name above. Now a pattern (*.env, *.{env,txt}).
+pick() {   # $1 = a file pattern; blocks when it fits a keys file. {a,b} is tried one choice at a time.
+    local base before choices after name choice re_choice='^([^{}]*)\{([^{}]*)\}(.*)$'
+    if [[ $1 =~ $re_choice ]]; then
+        before=${BASH_REMATCH[1]}
+        choices=${BASH_REMATCH[2]},
+        after=${BASH_REMATCH[3]}
+        while [[ -n $choices ]]; do
+            choice=${choices%%,*}
+            choices=${choices#*,}
+            pick "$before$choice$after"
+        done
+        return
+    fi
+    base=${1//\\//}
+    base=${base##*/}
+    for name in $keyfiles; do
+        # shellcheck disable=SC2053  # the right-hand side is a pattern on purpose
+        [[ $name == $base ]] && block "this file pattern could pick out a keys file ($1)"
+    done
+}
+if [[ ${#paths[@]} -gt 0 ]]; then
+    for word in "${paths[@]}"; do pick "$word"; done
+    exit 0
+fi
+
 re='printenv|/proc/[^[:space:]]*/environ';              [[ $check =~ $re ]] && block "this command prints the environment"
 re='(^|[;&|(`[:space:]])(env|set|export -p|declare -[a-z]*[px][a-z]*)[[:space:]]*($|[;&|)`])'
                                                         [[ $check =~ $re ]] && block "this command prints the environment"
 re='(get-childitem|gci|ls|dir|get-item)[[:space:]]+env:'; [[ $check =~ $re ]] && block "this command lists the environment"
 re='getenvironmentvariable|os\.environ|os\.getenv|process\.env'
                                                         [[ $check =~ $re ]] && block "this command reads the environment"
-re='(\$|%|env:)\{?(METRICOOL_USER_TOKEN|METRICOOL_USER_ID|ELEVENLABS_API_KEY|APIFY_API_TOKEN)'
+re='(\$|%|env:)\{?(METRICOOL_USER_TOKEN|METRICOOL_USER_ID|ELEVENLABS_API_KEY|APIFY_API_TOKEN|OPENAI_API_KEY|INSTAGRAM_EDITS_ADDRESS|INSTAGRAM_EDITS_KEY)'
                                                         [[ $check =~ $re ]] && block "this command reads a key"
 re='doppler[[:space:]]+(secrets|run|download)';         [[ $check =~ $re ]] && block "this command reads keys from Doppler"
 
@@ -70,14 +156,6 @@ re='smf\.keys|from[[:space:]]+smf[[:space:]]+import[^;|&]*keys|parse_env_file|KE
 # --- Wildcards and brace patterns that could pick a keys file without spelling its name
 # (cat keys.e*, type .\k*.env, cat ke{ys,x}.e{nv,xt}). A {a,b} group is treated as "anything",
 # so nothing is ever expanded here. A word with no wildcard is left to the checks above.
-# The keys files a pattern must not be able to pick: the usual names, plus every .env.* file
-# that really is in the folder (so .env.staging counts too).
-keyfiles="keys.env .env .env.local .env.production .env.development .env.staging .env.test"
-set +f
-for file in "${CLAUDE_PROJECT_DIR:-$PWD}"/.env.*; do
-    [[ -f $file && $file != *.example ]] && keyfiles="$keyfiles ${file##*/}"
-done
-set -f
 # Quoted text is never turned into file names by bash, and it is often program text or a search
 # pattern (python -c "print(2 * 3)", rg '.*' smf), so it is set aside, except in a command that
 # expands wildcards even in quotes (PowerShell's Get-Content and kin). Decided per command, so in
@@ -114,36 +192,57 @@ done
 re_ps_files='^[[:space:]]*(get-content|gc|type|cat|copy-item|cp|move-item|mv|select-string|sls|get-item|gi|import-csv|more)([[:space:]]|$)'
 pat=""
 start=0
-i=0
-while [[ $i -le $n ]]; do
-    c=${unq:i:1}
-    if [[ $i -eq $n || $c == ";" || $c == "|" || $c == "&" ]]; then
-        len=$((i - start))
-        part=${unq:start:len}
-        # The command's name is read with its quotes taken off (PowerShell: & 'Get-Content' ...).
-        raw=${check:start:len}
-        raw=${raw//[\'\"\\]/}
-        [[ $raw =~ $re_ps_files ]] && part=${check:start:len}
-        pat="$pat $part"
-        start=$((i + 1))
-    fi
-    i=$((i + 1))
+parts="$unq;"       # the ; ends the last part, so every part ends in one
+IFS=';|&'
+for part in $parts; do
+    len=${#part}
+    # The command's name is read with its quotes taken off (PowerShell: & 'Get-Content' ...).
+    swap "${check:start:len}" "[\"'\\\\]" "" 1
+    [[ $out =~ $re_ps_files ]] && part=${check:start:len}
+    pat="$pat $part"
+    start=$((start + len + 1))
 done
 # A pattern that only leaves files OUT of a search (--exclude=*env*) is not picking one.
 re_exclude='--exclude(-dir)?=[^[:space:]]*'
-while [[ $pat =~ $re_exclude ]]; do pat=${pat/"${BASH_REMATCH[0]}"/ }; done
-re_brace='\{[^{}]*\}'
-while [[ $pat =~ $re_brace ]]; do pat=${pat/"${BASH_REMATCH[0]}"/*}; done
-pat=${pat//\\\"/ }
-pat=${pat//[\"\'\`;|&<>()=,]/ }
-for word in $pat; do
+rest=$pat
+pat=""
+while [[ $rest =~ $re_exclude ]]; do
+    before=${rest%%"${BASH_REMATCH[0]}"*}
+    pat="$pat$before "
+    rest=${rest:${#before}+${#BASH_REMATCH[0]}}
+done
+# Each } closes the nearest { before it, and that group becomes a *. A } with no { stays.
+parts="$pat$rest}"
+pat=""
+first=1
+IFS='}'
+for part in $parts; do
+    if [[ -z $first ]]; then
+        case $pat in *\{*) pat="${pat%\{*}*" ;; *) pat="$pat}" ;; esac
+    fi
+    first=""
+    pat="$pat$part"
+done
+IFS=$' \t\n'
+swap "$pat" '\\"' " " 2
+swap "$out" "[\"'\`;|&<=,]" " " 1
+# > ( and ) end a word too: (cat keys.e*) hands bash keys.e*. Each word is also judged whole, because
+# splitting k[e(]ys.env would hide it.
+whole=$out
+swap "$out" "[>()]" " " 1
+for word in $whole $out; do
     case $word in *\**|*\?*|*\[*) ;; *) continue ;; esac
-    base=${word//\\//}
-    base=${base##*/}
+    swap "$word" '\\' / 1
+    base=${out##*/}
     [[ -n $base ]] || continue
     for name in $keyfiles; do
         # shellcheck disable=SC2053  # the right-hand side is a pattern on purpose
-        [[ $name == $base ]] && block "a wildcard in this command could pick out a keys file ($word)"
+        [[ $name == $base ]] || continue
+        # Only for "anything at all" beside brackets, as in inline code; never for keys.e* and the like.
+        note=""
+        [[ $base != *[!*.?]* && $check == *[{}\(\)]* ]] &&
+            note="If this is a script that does not touch a keys file, put the script in a file and run the file."
+        block "a wildcard in this command could pick out a keys file ($word)" "$note"
     done
 done
 
@@ -152,7 +251,9 @@ done
 # keys files by itself (they are git-ignored) unless told not to; git grep only reads tracked
 # files unless told otherwise.
 broad() {   # $1 = a search target; true when it means "this whole folder" or more
-    local t=${1//\\//}
+    local t
+    swap "$1" '\\' / 1
+    t=$out
     while [[ $t == *//* ]]; do t=${t//\/\///}; done
     while [[ $t == ?*/ ]]; do t=${t%/}; done
     case $t in
@@ -163,7 +264,7 @@ broad() {   # $1 = a search target; true when it means "this whole folder" or mo
 excluded() {   # the command itself leaves keys files out of the search
     local x
     for x in $seg; do
-        x=${x//\\\"/}; x=${x//[\"\']/}
+        bare "$x"; x=$out
         case $x in --exclude=*) ;; *) continue ;; esac
         x=${x#*=}
         [[ keys.env == $x && .env == $x ]] && return 0
@@ -173,7 +274,8 @@ excluded() {   # the command itself leaves keys files out of the search
 search_block() {
     block "this searches the whole folder, keys files included. Name the folders to search instead, for example: rg <word> smf tests"
 }
-segs=${check//[;&|]/$'\n'}
+swap "$check" "[;&|]" $'\n' 1
+segs=$out
 recursive_listing=""
 re_list='(^|[[:space:]])(get-childitem|gci|dir|ls)[[:space:]]'
 re_rec='(^|[[:space:]])-(r|recurse|s)([[:space:]]|$)'
@@ -185,7 +287,7 @@ if [[ $check =~ $re_sls ]]; then
             targets=()
             skip=""
             for w in $seg; do
-                w=${w//\\\"/}; w=${w//[\"\']/}
+                bare "$w"; w=$out
                 if [[ -n $skip ]]; then skip=""; [[ $prev == -path || $prev == -literalpath ]] && targets+=("$w"); continue; fi
                 case $w in
                     get-childitem|gci|dir|ls) ;;
@@ -201,7 +303,7 @@ if [[ $check =~ $re_sls ]]; then
 fi
 while IFS= read -r seg; do
     words=()
-    for w in $seg; do w=${w//\\\"/}; w=${w//[\"\']/}; words+=("$w"); done
+    for w in $seg; do bare "$w"; words+=("$out"); done
     [[ ${#words[@]} -gt 0 ]] || continue
     # Words that only start another command (command grep, sudo grep, xargs grep, NAME=value grep).
     while [[ ${#words[@]} -gt 1 ]]; do

@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # guard-output.sh - notices a key that shows up in a command's output anyway.
 #
-# Claude runs this after every shell command and file search (PostToolUse; see
-# .claude/settings.json), and ChatGPT (Codex) after every shell command (.codex/config.toml).
+# The person's AI tool runs this through run-guard.sh (which lists the tools and how each is wired).
 # guard-keys.sh tries to stop a command that would show a key BEFORE it runs; this is the second
 # line, for the ways around that check.
 #
 # It reads the key values itself (this is a program, not the AI) from keys.env, .env and .env.*
-# in the project, plus the Social Media Factory's four known keys if they are set in its own environment, and
+# in the project, plus the Social Media Factory's known keys if they are set in its own environment, and
 # looks for each one in what the command returned. If one is there it exits 2 with a message
 # that names the key's line, never its value: the AI is told not to repeat or use it, and to
 # tell the person which key to replace.
@@ -15,8 +14,8 @@
 # Honest limits, written down on purpose:
 # - It only sees the output it is given. Claude can cut very long output short before a hook
 #   sees it, so a key past that point can be missed.
-# - Claude has already seen the output when this runs; the message can only warn. Codex
-#   replaces the result with this message instead, so there the key never reaches ChatGPT.
+# - Claude and Grok have already seen the output when this runs; the message can only warn. Codex,
+#   Antigravity and Copilot replace the result with this message, so there the AI never sees it.
 # - An encoded (base64, hex), split or partial copy of a key is not recognised.
 # - Codex: text typed into a command that is still running (write_stdin) is not checked.
 # - Keys that live only in Doppler are fetched inside the Social Media Factory's own process and are not known
@@ -38,6 +37,8 @@ about() {   # plain words for a key's line
         METRICOOL_USER_TOKEN|METRICOOL_USER_ID) echo "Metricool (posting and scheduling)" ;;
         ELEVENLABS_API_KEY) echo "ElevenLabs (transcribing recordings)" ;;
         APIFY_API_TOKEN) echo "Apify (research)" ;;
+        OPENAI_API_KEY) echo "OpenAI (AI-made pictures)" ;;
+        INSTAGRAM_EDITS_ADDRESS|INSTAGRAM_EDITS_KEY) echo "Instagram's Edits app (editing Reels on this Mac)" ;;
         *) echo "the $1 line" ;;
     esac
 }
@@ -50,8 +51,13 @@ look_for() {   # $1 = the key's name, $2 = its value
     local bs='\'                # quoted replacements behave the same in every bash version
     escaped=${value//"$bs"/"$bs$bs"}
     escaped=${escaped//\"/"$bs\""}
+    # Some tools write & < > in JSON as \u0026 and so on.
+    local u="${bs}u00" amp='&' coded
+    coded=${escaped//"$amp"/"${u}26"}
+    coded=${coded//"<"/"${u}3c"}
+    coded=${coded//">"/"${u}3e"}
     case $input in
-        *"$value"*|*"$escaped"*|*"${escaped//\//"$bs/"}"*)
+        *"$value"*|*"$escaped"*|*"$coded"*|*"${escaped//\//"$bs/"}"*)
             found=1; case " $names " in *" $1 "*) ;; *) names="$names $1" ;; esac ;;
     esac
 }
@@ -84,7 +90,8 @@ done
 shopt -u nullglob
 set -f
 
-for name in METRICOOL_USER_TOKEN METRICOOL_USER_ID ELEVENLABS_API_KEY APIFY_API_TOKEN; do
+for name in METRICOOL_USER_TOKEN METRICOOL_USER_ID ELEVENLABS_API_KEY APIFY_API_TOKEN OPENAI_API_KEY \
+            INSTAGRAM_EDITS_ADDRESS INSTAGRAM_EDITS_KEY; do
     look_for "$name" "${!name}"
 done
 

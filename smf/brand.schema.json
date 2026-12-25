@@ -122,7 +122,7 @@
                   "drafted",
                   "mixed"
                 ],
-                "about": "('drafted': suggested by a starter pack or Claude and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
+                "about": "('drafted': suggested by a starter pack or the AI assistant and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
               }
             }
           }
@@ -438,6 +438,10 @@
           "type": "boolean",
           "about": "false keeps the disclaimer off held videos; the words under them must then start with it"
         },
+        "doses_with_disclaimer": {
+          "type": "boolean",
+          "about": "true lets an exact dose go out with the disclaimer and a named sign-off (health brands). Left out, an exact dose never goes out."
+        },
         "sign_off_by": {
           "type": "string"
         }
@@ -543,6 +547,10 @@
         "avatar": {
           "type": "string"
         },
+        "picture_style": {
+          "type": "string",
+          "about": "how this brand's pictures should look, in the person's own words"
+        },
         "likes": {
           "type": "array",
           "items": {
@@ -567,8 +575,55 @@
             "metricool"
           ]
         },
+        "tag_website_links": {
+          "type": "boolean",
+          "about": "false stops links to the brand's own website from saying which post they were in (utm tags). On when it is not set."
+        },
         "timezone": {
           "type": "string"
+        },
+        "timezone_from": {
+          "type": "string",
+          "enum": [
+            "computer",
+            "unknown"
+          ],
+          "about": "where a new brand's time zone came from: this computer, or unknown when the computer did not say. Gone once the person gives theirs; a brand made before this has none."
+        },
+        "first_comments": {
+          "type": "object",
+          "about": "one first comment per platform, added to every new post made for it. Set it with `factory.py first-comment`, which checks the words. Empty means none.",
+          "properties": {
+            "facebook": {
+              "type": "string"
+            },
+            "instagram": {
+              "type": "string"
+            },
+            "linkedin": {
+              "type": "string"
+            },
+            "tiktok": {
+              "type": "string"
+            },
+            "youtube": {
+              "type": "string"
+            }
+          }
+        },
+        "one_account_per_clip": {
+          "type": "array",
+          "about": "platforms where one clip goes to only one of this brand's accounts, for example [\"instagram\"]. Empty or left out: every account can carry it, on different days.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "facebook",
+              "instagram",
+              "linkedin",
+              "tiktok",
+              "youtube"
+            ]
+          }
         },
         "posting_windows": {
           "type": "array",
@@ -630,9 +685,52 @@
           "type": "string",
           "about": "a folder of music you have the right to use, played quietly under some versions of a clip; leave empty for none"
         },
+        "starter_music": {
+          "type": "array",
+          "items": {"type": "string", "enum": ["calm", "hopeful", "serious", "forward", "uplifting", "light-drive"]},
+          "about": "which of the Factory's starter beds may play quietly under some versions of a clip while the brand has no music of its own. Left out until the person has been asked; an empty list means they said no."
+        },
         "allow_mirror": {
           "type": "boolean",
           "about": "allow some versions of a clip to be flipped left to right. Off by default, because a flipped picture reverses any writing in it (a sign, a logo, a shirt)."
+        },
+        "edit": {
+          "type": "object",
+          "about": "how this brand's talking clips are edited (smf/video/edit_rules.py). Left out, a clip may carry a few graphics and nothing else changes.",
+          "properties": {
+            "style": {"type": "string", "enum": ["light", "full"], "about": "full: every clip is edited from its first frame to its last before it can be used"},
+            "rulebook": {"type": "string", "about": "the brand's own page about how its videos look and move, relative to the brand folder"},
+            "colors": {
+              "type": "object",
+              "required": ["ground", "ink", "accent"],
+              "about": "the colours of its videos, when they are not the brand's usual ones",
+              "properties": {
+                "ground": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"},
+                "surface": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"},
+                "ink": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"},
+                "text": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"},
+                "muted": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"},
+                "rule": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"},
+                "accent": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"},
+                "accent2": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"}
+              }
+            },
+            "fonts": {
+              "type": "object",
+              "about": "the fonts of its videos, when they are not the brand's usual ones",
+              "properties": {"display": {"type": "string"}, "body": {"type": "string"}, "mono": {"type": "string"}, "poster": {"type": "string"}}
+            },
+            "pauses": {"type": "string", "enum": ["natural", "tight"], "about": "tight: every pause, um and stutter is taken down to a breath"},
+            "voice": {"type": "string", "enum": ["may vary", "as recorded"], "about": "as recorded: no version changes the pitch or the tone of the voice"},
+            "face_share": {"type": "array", "about": "the least and the most of a clip that is only the speaker, as shares from 0 to 1"},
+            "close_seconds": {"type": "array", "about": "the least and the most seconds of the speaker alone at the end"},
+            "picture_share": {"about": "the least share of a clip, from 0 to 1, where the picture leads"},
+            "picture_most": {"about": "the most seconds one picture may stay"},
+            "change_every": {"about": "the most seconds with nothing new on screen"},
+            "still_most": {"about": "the most seconds the finished video may stand still"},
+            "effects": {"type": "array", "about": "the least and the most sound effects in a clip"},
+            "music": {"about": "how loud the music is under a full edit, from 0 to 0.18"}
+          }
         },
         "host_names": {
           "type": "array",
@@ -658,18 +756,51 @@
             "say_as": {"type": "object", "about": "how the brand's own words are said: a respelling, or on v4 IPA between slashes"}
           }
         },
+        "one_caption_per_clip": {
+          "type": "boolean",
+          "about": "use the same short caption under every version of a clip, except on YouTube. Off by default, and ignored while test_and_promote is on."
+        },
         "test_and_promote": {
           "type": "boolean",
           "about": "advanced: post every variant of a clip to TikTok first and promote the winner. Off by default."
+        },
+        "reels": {
+          "type": "object",
+          "about": "how Reels made in Instagram's Edits app look (an optional extra, Mac only). Anything left out keeps the app's standard look.",
+          "properties": {
+            "caption_style": {"type": "string", "about": "one of the app's caption styles, by its name there"},
+            "title_style": {"type": "string", "about": "one of the app's title styles, by its name there"},
+            "title_colour": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "about": "the title's colour, for example #2B1D14"},
+            "title_box": {"type": "boolean", "about": "a box behind the title, so it reads on any picture. On unless you say no."},
+            "title_height": {"type": "integer", "minimum": 5, "maximum": 80, "about": "how far down the title sits, in percent of the picture's height; 22 by default"}
+          }
         },
         "shorts_per_day": {
           "type": "object",
           "about": "how many shorts a day per platform, for example {\"tiktok\": 3}. Whole numbers 1 to 10; 1 everywhere by default."
         },
+        "shorts_per_week": {
+          "type": "object",
+          "about": "the most shorts a week per platform, Monday to Sunday, for example {\"linkedin\": 2}. Whole numbers 0 to 70, where 0 keeps shorts off that network; no weekly limit by default."
+        },
         "promote_min_views": {
           "type": "integer",
           "minimum": 0,
           "about": "the fewest views a test version needs before it can be called a winner. A starting point to tune; default 100."
+        }
+      }
+    },
+    "scripts": {
+      "type": "object",
+      "about": "short-form video scripts",
+      "properties": {
+        "usual_mix": {
+          "type": "string",
+          "about": "how many scripts of each kind a batch usually holds, for example \"talk + one point=3, side by side=2\". The names are the styles, shapes, jobs and ready-made types `scripts menu` lists; leave it out for none. The two ask-only styles, point and characters, cannot be in it."
+        },
+        "hook_sheet": {
+          "type": "boolean",
+          "about": "a trial: true shows the writer a small sheet of example first lines to borrow a shape from. Off by default."
         }
       }
     },
@@ -692,7 +823,7 @@
     },
     "positioning": {
       "type": "object",
-      "about": "what the brand stands for (card F8, Caleb Ralston's method). Every part optional; never invented",
+      "about": "what the brand stands for (card F8). Every part optional; never invented",
       "properties": {
         "known_for": {
           "type": "object",
@@ -714,7 +845,7 @@
                 "drafted",
                 "mixed"
               ],
-              "about": "how the words got here: the person's own, or drafted from their website (then confirmed) ('drafted': suggested by a starter pack or Claude and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
+              "about": "how the words got here: the person's own, or drafted from their website (then confirmed) ('drafted': suggested by a starter pack or the AI assistant and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
             }
           },
           "about": "when someone hears the name, what they should think of first"
@@ -739,7 +870,7 @@
                 "drafted",
                 "mixed"
               ],
-              "about": "how the words got here: the person's own, or drafted from their website (then confirmed) ('drafted': suggested by a starter pack or Claude and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
+              "about": "how the words got here: the person's own, or drafted from their website (then confirmed) ('drafted': suggested by a starter pack or the AI assistant and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
             },
             "experience": {
               "type": "string",
@@ -770,7 +901,7 @@
                   "drafted",
                   "mixed"
                 ],
-                "about": "how the words got here: the person's own, or drafted from their website (then confirmed) ('drafted': suggested by a starter pack or Claude and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
+                "about": "how the words got here: the person's own, or drafted from their website (then confirmed) ('drafted': suggested by a starter pack or the AI assistant and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
               },
               "experience": {
                 "type": "string",
@@ -802,7 +933,7 @@
                   "drafted",
                   "mixed"
                 ],
-                "about": "how the words got here: the person's own, or drafted from their website (then confirmed) ('drafted': suggested by a starter pack or Claude and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
+                "about": "how the words got here: the person's own, or drafted from their website (then confirmed) ('drafted': suggested by a starter pack or the AI assistant and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
               },
               "experience": {
                 "type": "string",
@@ -834,7 +965,7 @@
                   "drafted",
                   "mixed"
                 ],
-                "about": "how the words got here: the person's own, or drafted from their website (then confirmed) ('drafted': suggested by a starter pack or Claude and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
+                "about": "how the words got here: the person's own, or drafted from their website (then confirmed) ('drafted': suggested by a starter pack or the AI assistant and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
               },
               "experience": {
                 "type": "string",
@@ -870,7 +1001,7 @@
                   "drafted",
                   "mixed"
                 ],
-                "about": "how the words got here: the person's own, or drafted from their website (then confirmed) ('drafted': suggested by a starter pack or Claude and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
+                "about": "how the words got here: the person's own, or drafted from their website (then confirmed) ('drafted': suggested by a starter pack or the AI assistant and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
               }
             }
           }
@@ -897,7 +1028,7 @@
                   "drafted",
                   "mixed"
                 ],
-                "about": "how the words got here: the person's own, or drafted from their website (then confirmed) ('drafted': suggested by a starter pack or Claude and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
+                "about": "how the words got here: the person's own, or drafted from their website (then confirmed) ('drafted': suggested by a starter pack or the AI assistant and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
               }
             },
             "about": "what every piece of content must show, no matter what"
@@ -927,7 +1058,7 @@
                     "drafted",
                     "mixed"
                   ],
-                  "about": "how the words got here: the person's own, or drafted from their website (then confirmed) ('drafted': suggested by a starter pack or Claude and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
+                  "about": "how the words got here: the person's own, or drafted from their website (then confirmed) ('drafted': suggested by a starter pack or the AI assistant and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
                 }
               },
               "about": "what they saw that others didn't"
@@ -952,7 +1083,7 @@
                     "drafted",
                     "mixed"
                   ],
-                  "about": "how the words got here: the person's own, or drafted from their website (then confirmed) ('drafted': suggested by a starter pack or Claude and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
+                  "about": "how the words got here: the person's own, or drafted from their website (then confirmed) ('drafted': suggested by a starter pack or the AI assistant and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
                 }
               },
               "about": "what they believe"
@@ -979,7 +1110,7 @@
                       "drafted",
                       "mixed"
                     ],
-                    "about": "how the words got here: the person's own, or drafted from their website (then confirmed) ('drafted': suggested by a starter pack or Claude and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
+                    "about": "how the words got here: the person's own, or drafted from their website (then confirmed) ('drafted': suggested by a starter pack or the AI assistant and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
                   }
                 },
                 "about": "how they've proved it, again and again"
@@ -1153,7 +1284,7 @@
                   "drafted",
                   "mixed"
                 ],
-                "about": "how the words got here: the person's own, or drafted from their website (then confirmed) ('drafted': suggested by a starter pack or Claude and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
+                "about": "how the words got here: the person's own, or drafted from their website (then confirmed) ('drafted': suggested by a starter pack or the AI assistant and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
               }
             }
           }
@@ -1182,7 +1313,7 @@
               "drafted",
               "mixed"
             ],
-            "about": "how the words got here: the person's own, or drafted from their website (then confirmed) ('drafted': suggested by a starter pack or Claude and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
+            "about": "how the words got here: the person's own, or drafted from their website (then confirmed) ('drafted': suggested by a starter pack or the AI assistant and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
           }
         },
         "about": "myths the audience believes (F4)"
@@ -1210,7 +1341,7 @@
               "drafted",
               "mixed"
             ],
-            "about": "how the words got here: the person's own, or drafted from their website (then confirmed) ('drafted': suggested by a starter pack or Claude and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
+            "about": "how the words got here: the person's own, or drafted from their website (then confirmed) ('drafted': suggested by a starter pack or the AI assistant and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
           }
         },
         "about": "mistakes the audience makes (F4)"
@@ -1238,7 +1369,7 @@
               "drafted",
               "mixed"
             ],
-            "about": "how the words got here: the person's own, or drafted from their website (then confirmed) ('drafted': suggested by a starter pack or Claude and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
+            "about": "how the words got here: the person's own, or drafted from their website (then confirmed) ('drafted': suggested by a starter pack or the AI assistant and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
           }
         },
         "about": "steps to the result the brand helps them get (F4)"
@@ -1275,7 +1406,7 @@
               "drafted",
               "mixed"
             ],
-            "about": "how the words got here: the person's own, or drafted from their website (then confirmed) ('drafted': suggested by a starter pack or Claude and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
+            "about": "how the words got here: the person's own, or drafted from their website (then confirmed) ('drafted': suggested by a starter pack or the AI assistant and kept by the person; 'mixed': the person combined a suggestion with their own words; spec rev 12)"
           }
         },
         "about": "the brand's own words for its ideas, to be used exactly"

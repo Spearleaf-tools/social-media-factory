@@ -1,12 +1,12 @@
 # Something not working?
 
-**Tell Codex (or Claude):** "Something isn't working. Please use HELP.md to troubleshoot it with me."
+**Tell your AI assistant:** "Something isn't working. Please use HELP.md to troubleshoot it with me."
 
 You don't need to work out the problem yourself. It will check the Social Media Factory, explain what it finds
 in plain words, and ask you one question at a time if it needs you.
 
-**If Codex itself won't open, or can't find your Social Media Factory folder:** start a normal ChatGPT chat,
-attach this file (it's in your `social-media-factory` folder), and say what you see. A screenshot
+**If your AI won't open, or can't find your Social Media Factory folder:** start an ordinary chat with
+any AI in your browser, attach this file (it's in your `social-media-factory` folder), and say what you see. A screenshot
 helps: on a Mac press ⌃⇧⌘4 and drag a box around it; on Windows press the Windows key + Shift + S
 and drag a box. Then paste it into the chat (⌘V on a Mac, Ctrl+V on Windows).
 
@@ -19,7 +19,7 @@ your computer until you choose to send one, and they never contain keys or passw
 
 ## For the assistant: how to troubleshoot
 
-You are helping a non-technical person. Follow `AGENTS.md` (or `CLAUDE.md`) the whole time. Its
+You are helping a non-technical person. Follow `AGENTS.md` the whole time. Its
 rules still apply, especially: never read, print, search or inspect `keys.env` or any `.env` file,
 never print environment-variable values, and never ask for a key.
 
@@ -61,7 +61,7 @@ If the Social Media Factory's Python doesn't exist yet, the computer isn't set u
 
 | What they see | What it means and what to do |
 |---|---|
-| Codex asks permission to use the internet, or to reach outside the folder | Expected: setup downloads, research, transcripts and scheduling need it. Approve only the specific step, and say why in one sentence. Never switch to full access or turn off the sandbox |
+| The AI tool asks permission to use the internet, or to reach outside the folder | Expected: setup downloads, research, transcripts and scheduling need it. Approve only the specific step, and say why in one sentence. Never switch to full access or turn off the sandbox |
 | The drawing tool or review page fails inside the sandbox | Ask to run that one command outside the sandbox, explaining why. Don't change the project's settings |
 | No Python on the computer | Setup handles it: run the first-run installer as the setup workflow describes. Nothing to install by hand |
 | Apple offers "command line developer tools" | Tell them to click Cancel. The Social Media Factory doesn't need it |
@@ -86,11 +86,12 @@ If the Social Media Factory's Python doesn't exist yet, the computer isn't set u
 ### If you are a help chat without access to their Social Media Factory folder
 
 You can't run the checks, so work from what they describe and their screenshots. Use the table
-above. Give them the exact sentence to type to Codex for each step (for example: "check my setup",
-"try the setup again", "the review page didn't open, what's the address?"). If Codex won't start
-at all, suggest updating the ChatGPT app and checking that Codex has opened the
-`social-media-factory` folder on their computer. If that still doesn't work, use Plan B: the Claude
-desktop app's Code tab, with the same folder.
+above. Give them the exact sentence to type to their AI for each step (for example: "check my setup",
+"try the setup again", "the review page didn't open, what's the address?"). If their AI won't start
+at all, suggest updating its app and checking that it has opened the `social-media-factory` folder on
+their computer. An ordinary chat website can't open the folder, so ask which app they are using. If it
+still doesn't work, use Plan B: another AI from "Choosing your AI" in `SERVICES.md`, with the same
+folder, after checking its key protection (below).
 Never suggest Terminal commands, deleting anything, or turning off security settings, and never accept a
 key or password in the chat.
 
@@ -99,17 +100,18 @@ key or password in the chat.
 ## Keys
 
 ### How keys are kept private
-- **The rules** in `AGENTS.md` and `CLAUDE.md`: never read, print, search or copy `keys.env`.
+- **The rules** in `AGENTS.md`, which every AI is told to follow: never read, print, search or copy `keys.env`.
 - **A check before every command** (`.claude/hooks/guard-keys.sh`) stops commands that would show
   a key: naming the keys file, a wildcard that could pick it out, searching the whole folder,
   printing the environment, or using the Social Media Factory's key reader from a one-liner.
 - **A check after every command** (`.claude/hooks/guard-output.sh`) notices a key that shows up in
   the output anyway and tells the assistant to stop and tell you which key to replace.
-- **ChatGPT (Codex) runs the same two checks**, but only after you trust them once: type `/hooks`
-  in Codex and trust both. Claude runs them once you have trusted the Social Media Factory folder. When the
-  second check finds a key, Codex hides that output, so the key never reaches ChatGPT; Claude has
-  already seen it, so there the check can only warn.
-- **Keep Claude up to date.** From Claude Code 2.1.295, a check that can't start (for example a
+- **Whether those checks run depends on your AI.** Some run them once you trust the folder, some only
+  after you approve them, and some can't run them at all. "Choosing your AI" in
+  [SERVICES.md](SERVICES.md#choosing-your-ai) says which is which. The rules hold for all of them.
+- **When the second check finds a key,** Codex hides that output, so the key never reaches ChatGPT.
+  Claude has already seen it, so there the check can only warn.
+- **If you use Claude, keep it up to date.** From Claude Code 2.1.295, a check that can't start (for example a
   missing file) stops the command instead of letting it run. Older versions let it run.
 
 **What these checks can't do** (written down on purpose): they stop accidents and plain attempts,
@@ -118,6 +120,40 @@ file that reads the keys and is then run, copying or zipping the folder, an enco
 very long output that is cut short, text typed into a command that is still running (Codex), keys
 kept only in Doppler, and a check that can't start (in Codex, or in Claude before 2.1.295) can all
 get past them. That is why a leaked key must be quick to replace, below.
+
+### Check your key protection
+Do this before you add your first key, and again whenever you **change to another AI**, **copy your keys
+file into a new version**, or **move the folder**. An approval belongs to one AI and one folder, so an old
+one doesn't carry over.
+
+1. **Before you open a folder that already has keys in it,** find your AI in
+   [Choosing your AI](SERVICES.md#choosing-your-ai).
+2. **If it says None,** don't open the folder yet. Take the keys out first (next section).
+3. **If it says On, or On once you approve it,** open the folder, say yes when it asks whether you trust
+   it, and approve the Social Media Factory's checks if it asks.
+4. **Ask: "is my key protection on?"** Your AI tests it without opening your keys. Until it has seen the
+   check stop a command, treat it as not confirmed: use it without keys, or keep them out of the folder.
+
+### Keep your keys out of the folder
+**The surest way is no keys at all.** Writing, pictures, review and the ready-to-post folder work without
+any. The other way is Doppler, a separate service that stores keys. In the AI you have used until now,
+say *move my keys to Doppler*, and it walks you through this:
+
+1. Make a Doppler account and a project, and put each key there yourself, under the same name it has in
+   your keys file (for example `APIFY_API_TOKEN`). Check today's plans on Doppler's own pricing page.
+2. Install the Doppler program, sign in, and link it to this folder. Your AI runs the commands; you sign
+   in yourself, in your browser.
+3. Open your keys file in your own editor. Add the line `FACTORY_USE_DOPPLER=1` and **delete every key in
+   it**. Turning Doppler on doesn't remove them, and a key still in the file is used before Doppler's.
+4. Say *check my setup*. It says where each key comes from, never the key itself. Each one should say
+   Doppler. If one still says keys.env, it's still in the file. After an update, link the new folder to
+   Doppler too (step 2).
+5. Delete old copies too: older versions of the folder, their ZIP files and any backup of the keys file.
+6. If an AI with no key protection has already worked in a folder with keys in it, replace those keys
+   (below) after you move them.
+
+Doppler takes the keys out of the folder, which stops an AI coming across them. It isn't a wall: while
+you're signed in to Doppler, a program running as you could still ask it for a key.
 
 ### Replace a key
 If a key was shown, pasted into a chat or sent anywhere it shouldn't be, replace it now. Make the
@@ -132,6 +168,11 @@ new one first, put it in `keys.env` (open it in your own editor: Mac `open -t ke
 - **Metricool** (posting): **Settings**, the **API** tab, **REST API Accesstoken**, the ⋮ menu,
   **Regenerate token**. The old one stops working at once. Whether a Metricool token can be
   limited is not known, so treat a leaked one as able to post until it is replaced: do this first.
+- **OpenAI** (AI-made pictures): platform.openai.com, **API keys**. Revoke the old key and create a new
+  one, which is shown only once.
+- **Instagram's Edits app** (editing Reels on a Mac): in Edits, **Settings**, **Automation**, turn the
+  automation server off. Nothing can use the key while it is off.
+  Instagram does not say how to make a new one; look on that screen before you turn it back on.
 - **Someone else's key** (for example the project owner's): tell them straight away; only they
   can replace it.
 

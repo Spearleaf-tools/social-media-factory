@@ -39,7 +39,7 @@ def _source(item):
         return "quoted"
     if item.get("source") in ("draft", "draft-edited") and item.get("origin") == "website":
         return "drafted-from-website"
-    # Rev 12: words a starter pack or Claude suggested, which the person kept (and maybe edited).
+    # Rev 12: words a starter pack or the assistant suggested, which the person kept (and maybe edited).
     if item.get("source") in ("draft", "draft-edited") and item.get("origin") in S.GENERATED_ORIGINS:
         return "drafted"
     return None
@@ -193,14 +193,18 @@ def build(intake, current=None):
     rules = _confirmed(a.get("rules"))
     if rules:
         industry = rules.get("industry") or "none"
-        answers.setdefault("business", {})["regulated"] = industry if industry in (
-            "none", "health", "finance", "legal", "other") else "other"
-        comp = {"pack": "health" if industry == "health" else "generic"}
+        comp = {}
+        # An update that doesn't name the industry leaves it: a new hated word never drops a health brand's rules.
+        if rules.get("industry") or not current:
+            answers.setdefault("business", {})["regulated"] = industry if industry in (
+                "none", "health", "finance", "legal", "other") else "other"
+            comp["pack"] = "health" if industry == "health" else "generic"
         # A list that is there, even empty, is written: an update merges, so an emptied list must
         # arrive as [] to clear the old one. A list the answer leaves out is left as it was.
         if "never_claim" in rules:
             comp["drop_terms"] = list(rules["never_claim"] or [])
-        answers["compliance"] = comp
+        if comp:
+            answers["compliance"] = comp
         if rules.get("sign_off"):
             notes.append("Sign-off rules to settle in the chat (what needs a disclaimer, and who signs off): "
                          + "; ".join(rules["sign_off"]))
@@ -338,7 +342,7 @@ def _influences(answer, answers):
 
 
 def _kept_from(a, gen):
-    """True when a confirmed answer kept something this pack (or Claude's description) suggested."""
+    """True when a confirmed answer kept something this pack (or the assistant's description) suggested."""
     def mine(x):
         return isinstance(x, dict) and str(x.get("generator") or "").startswith(gen)
     teach = _dict(a.get("teach"))
@@ -355,11 +359,9 @@ def _rev12(a, answers, notes, removable):
     """Spec rev 12 ("Next phase", storage table): the first screen, the pack, how people find you, filming,
     fonts, post ideas, and where each question's words came from. Only what the person confirmed."""
     start = _confirmed(a.get("business_start"))
-    if start:
-        if (start.get("where") or "").strip():
-            answers.setdefault("business", {})["location"] = start["where"].strip()
-        if (start.get("website") or "").strip():
-            answers.setdefault("business", {})["website"] = start["website"].strip()
+    for said, setting in (("what", "industry"), ("where", "location"), ("website", "website")) if start else ():
+        if (start.get(said) or "").strip():                 # their own words; session.py reads each back the same way
+            answers.setdefault("business", {})[setting] = start[said].strip()
 
     aud = _confirmed(a.get("audience"))
     if aud:                                         # question 4's quick choices (N6)
@@ -579,8 +581,8 @@ def voice_markdown(intake):
     samples = _confirmed(samples if isinstance(samples, list) else [])
     if not samples or all(s.get("restored") for s in samples):
         return None                                 # nothing new: the brand's own samples file stays as it is
-    where = {"pasted": "pasted on the onboarding page", "typed": "typed on the onboarding page",
-             "spoken": "spoken on the onboarding page"}
+    # True on the page and in the chat. Older brands' files say "on the onboarding page"; both are read back.
+    where = {"pasted": "pasted during onboarding", "typed": "typed during onboarding", "spoken": "spoken during onboarding"}
     kept = intake.get("brand_samples_file")
     if kept and re.search(r"^## Sample \d+\b", kept, re.M):
         # The brand has samples: its file word for word, then only the new ones, numbered after the highest.
@@ -606,7 +608,7 @@ def brand_id_for(name):
 PROOF_LINES = (("context", "Context"), ("problem", "Problem"), ("insight", "Insight"),
                ("approach", "What they did"), ("outcome", "What happened"), ("lesson", "Lesson"))
 KNOWN_FROM = {"own_account": "the person's own account", "document": "a document or screenshot they provided",
-              "public_source_checked": "a public source Claude checked"}
+              "public_source_checked": "a public source the AI assistant checked"}
 
 
 def _known_from(p, intake):

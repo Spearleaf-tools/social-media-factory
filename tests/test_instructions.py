@@ -2,7 +2,7 @@
 
     python -m unittest discover -s tests -t . -v
 
-Claude runs what the skills tell it to run. A skill that names an action or an option the program
+The person's AI runs what the skills tell it to run. A skill that names an action or an option the program
 does not have strands a person who cannot read a usage message, so this reads every
 `factory.py ...` command out of the skills, the agents, CLAUDE.md, AGENTS.md and the README, and asks the
 real program whether it knows each piece.
@@ -48,7 +48,7 @@ class TestEveryWrittenCommandIsReal(unittest.TestCase):
         for path in instruction_files():
             for m in COMMAND.finditer(Path(path).read_text(encoding="utf-8")):
                 self.assertIn(m.group(1), set(cli.VERBS) | set(BEFORE_SETUP),
-                              "%s tells Claude to run `factory.py %s`, which does not exist" % (os.path.relpath(path, ROOT), m.group(1)))
+                              "%s tells the AI to run `factory.py %s`, which does not exist" % (os.path.relpath(path, ROOT), m.group(1)))
 
     @unittest.skipUnless(_has_packages(), "needs the Social Media Factory's own packages (python factory.py setup)")
     def test_every_action_and_option_in_the_instructions_exists(self):
@@ -86,8 +86,8 @@ class TestEveryWrittenCommandIsReal(unittest.TestCase):
 
 
 class TestAgentsFileKeepsUpWithTheSkills(unittest.TestCase):
-    """Agents other than Claude (ChatGPT's Codex) do not load skills by themselves. AGENTS.md
-    points them at each one, so a new skill that is missing from it is invisible to them."""
+    """Not every AI tool loads skills by itself. AGENTS.md points at each one, so a new skill
+    that is missing from it is invisible there."""
 
     def test_every_skill_is_listed_in_agents_md(self):
         text = (ROOT / "AGENTS.md").read_text(encoding="utf-8")

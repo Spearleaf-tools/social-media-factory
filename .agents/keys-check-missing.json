@@ -1,0 +1,1 @@
+{"decision": "deny", "reason": "The keys check could not start, so this was stopped to be safe. Do not try to get around it. Tell the person in plain words: on Windows it needs Git for Windows (git-scm.com/downloads/win), then close and reopen this app. If Git is already there, a file of the keys check is missing (HELP.md, Keys)."}

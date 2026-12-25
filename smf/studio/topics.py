@@ -4,7 +4,7 @@ Code never invents a topic. It does three things:
 
   1. GATHERS the planning inputs from the brand itself: its pillars, the problems and questions
      its audience has, its offers, what is written under Brand/, and the question files under
-     Inputs/Questions. Claude proposes topics FROM that, and says where each one came from.
+     Inputs/Questions. The assistant proposes topics FROM that, and says where each one came from.
   2. STORES the decisions. Each topic is proposed, then approved, cut, or sent back for revision.
   3. CHECKS that every approved topic says where in the brand's material it comes from
      (`source_ref`). A topic with no source cannot be approved, and only approved topics get written.
@@ -32,9 +32,11 @@ point at the owner's own view, in their own words, in their journal.
 """
 from __future__ import annotations
 
+import calendar
 import os
 import re
 import unicodedata
+from datetime import date, timedelta
 
 from smf.studio import grounding
 from smf.studio import journal
@@ -63,7 +65,7 @@ class TopicError(StudioError):
 
 # ----------------------------------------------------------------------------- planning inputs
 def planning_inputs(brand):
-    """Everything Claude should read before proposing topics, taken ONLY from the brand.
+    """Everything the assistant should read before proposing topics, taken ONLY from the brand.
 
     Returns a dict with the brand's own answers (pillars, audience, offers), its written material
     (`material`: files under Brand/ and Inputs/Questions with the blank-template lines removed),
@@ -76,8 +78,10 @@ def planning_inputs(brand):
     offers = [o for o in (data.get("offers") or []) if isinstance(o, dict)]
 
     material, used = [], 0
-    for folder in (brand.path("Brand"), brand.path("Inputs", "Questions")):
-        for path in text_files(folder):
+    written = text_files(brand.path("Brand"))
+    deeper = [p for p in written if os.path.dirname(p) != brand.path("Brand")]     # kit and design notes: last, if there is room
+    for files in ([p for p in written if p not in deeper], text_files(brand.path("Inputs", "Questions")), deeper):
+        for path in files:
             if journal.is_journal(brand, path):
                 continue                                  # read below, entry by entry, so private ones stay out
             rel = relative(brand, path)
@@ -142,7 +146,7 @@ def planning_inputs(brand):
 
 
 def planning_brief(brand):
-    """The same inputs as a page Claude (or a person) can read top to bottom."""
+    """The same inputs as a page the assistant (or a person) can read top to bottom."""
     p = planning_inputs(brand)
     out = ["# Planning inputs for %s" % p["name"], "", p["rule"], ""]
     business = p["business"]
@@ -173,12 +177,12 @@ def planning_brief(brand):
     if j["entries"] or j["older"] or j["private_left_out"]:
         out += ["## Their thinking journal",
                 "Their own thinking, word for word. Cite an entry as journal:<id>. Only \"their words\" are theirs: "
-                "a note from Claude is context, never their voice and never a quote.", ""]
+                "a note from your AI is context, never their voice and never a quote.", ""]
         for e in j["entries"]:
-            who = "their words" if e["kind"] == "owner" else "note from Claude, not their words"
+            who = "their words" if e["kind"] == "owner" else "note from your AI, not their words"
             out.append("- journal:%s  (%s, %s)" % (e["id"], e["date"], who))
             if e["asked"]:
-                out.append("  Claude asked: %s" % e["asked"])
+                out.append("  Your AI asked: %s" % e["asked"])
             out += ["  " + line for line in e["text"].splitlines()]
         if j["older"]:
             out += ["", "Older notes (written before entries were labelled; cite as Brand/journal.md. They may mix "
@@ -291,13 +295,14 @@ def resolve_source_ref(brand, ref):
         facts, _notes = grounding.load_facts(brand)
         hit = [f for f in facts if f["id"] == ref[5:].strip()]
         return {"kind": "fact", "ok": bool(hit), "detail": hit[0]["claim"] if hit else "the facts file has no such fact"}
-    head = re.split(r"[#:]", ref, 1)[0].strip()
+    head = re.split(r"#|(?<!^[A-Za-z]):", ref, maxsplit=1)[0].strip()  # the colon in C:\\ is part of the path
     looks_like_path = "/" in head or "\\" in head or head.lower().endswith((".md", ".txt", ".csv", ".json", ".srt"))
     if looks_like_path:
         path = inside(brand, head)
         if path is None:
             return {"kind": "file", "ok": False, "detail": "that path is outside the brand's folder"}
-        ok = os.path.isfile(path)
+        # A finished research run is a folder with a record in it, and that folder is the pointer it hands out.
+        ok = os.path.isfile(path) or os.path.isfile(os.path.join(path, "run.json"))
         return {"kind": "file", "ok": ok, "detail": relative(brand, path) if ok else "there is no such file in the brand's folder"}
     return {"kind": "note", "ok": True, "detail": ref}
 
@@ -352,7 +357,7 @@ def _load(brand, path, what):
         return []
     data = read_json(path, what)
     if not isinstance(data, dict) or not isinstance(data.get("topics", []), list):
-        raise TopicError("%s is not in the expected shape. Ask Claude to repair it." % what)
+        raise TopicError("%s is not in the expected shape. Ask your AI assistant to repair it." % what)
     if data.get("brand") not in (None, brand.id):
         raise TopicError("These topics belong to %s, not to %s. Nothing was loaded." % (data.get("brand"), brand.id))
     return [t for t in data.get("topics", []) if isinstance(t, dict)]
@@ -389,6 +394,22 @@ def run_path(brand, run):
         raise TopicError("A run name is short and simple, like 'week-of-june-9': letters, numbers, spaces, dots "
                          "and dashes, starting with a letter or number.")
     return brand.path(*(RUNS_DIR + (run, "topics.json")))
+
+
+WEEK = re.compile(r"(\d{4})-(0[1-9]|1[0-2])-week([1-5])")
+
+
+def week_of(run, today):
+    """{"title", "over", "soon"} for a run named as a week, else None. Soon: some of it is in the next 30 days."""
+    m = WEEK.fullmatch(run)
+    if not m or m.group(1) == "0000":
+        return None
+    year, month, week = (int(x) for x in m.groups())
+    end = calendar.monthrange(year, month)[1]              # the week is named after the day it starts on
+    first, last = (date(year, month, min(day, end)) for day in (week * 7 - 6, week * 7))
+    over = last + timedelta(days=6) < today
+    return {"title": "%s %d, week %d" % (calendar.month_name[month], year, week), "over": over,
+            "soon": not over and first <= today + timedelta(days=30)}
 
 
 def list_runs(brand):

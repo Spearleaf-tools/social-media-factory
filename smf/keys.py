@@ -5,7 +5,7 @@ Order of precedence (first one that has a value wins):
     2. keys.env in this folder         the default; a plain file, never committed
     3. Doppler                         only when FACTORY_USE_DOPPLER=1 and the doppler program exists
 
-Honest note about safety: this project's settings ask Claude not to open keys.env. That stops
+Honest note about safety: this project's rules tell every AI not to open keys.env. That stops
 accidental reads. It is NOT a wall, because the tools themselves must read the file to work.
 So the rule in this codebase is stronger than the setting: nothing here ever prints, logs or
 returns a key value. Diagnostics say WHICH key, WHERE it came from, and WHAT is wrong with it.
@@ -34,9 +34,12 @@ KNOWN_KEYS = {
     "ELEVENLABS_API_KEY": "transcribing recordings for clips (ElevenLabs)",
     "APIFY_API_TOKEN": "research (Apify)",
     "OPENAI_API_KEY": "AI-made pictures (OpenAI)",
+    "INSTAGRAM_EDITS_ADDRESS": "editing Reels in Instagram's Edits app on this Mac",
+    "INSTAGRAM_EDITS_KEY": "editing Reels in Instagram's Edits app on this Mac",
 }
 
 _sources = {}       # name -> "environment" | "keys.env" | "doppler"
+_put = {}           # name -> the value load() itself put in the environment, so a forced load can take it back out
 _loaded = False
 _problems = []      # plain-language notes about the keys file itself
 
@@ -49,6 +52,8 @@ def parse_env_file(path):
             lines = f.read().splitlines()
     except OSError:
         return out, problems
+    except UnicodeDecodeError:                          # its own words would quote a piece of the file
+        return out, ["keys.env is not saved as plain text (UTF-8)"]
     for n, raw in enumerate(lines, 1):
         line = raw.strip()
         if not line or line.startswith("#"):
@@ -93,26 +98,32 @@ def _from_doppler():
 
 
 def load(force=False):
-    """Fill os.environ from keys.env (and Doppler when enabled). Returns {name: source}."""
+    """Fill os.environ from keys.env (and Doppler when enabled). Returns {name: source}. `force` reads again from the
+    start, so a program that keeps running sees a key that was replaced in the file or taken out of it."""
     global _loaded
     if _loaded and not force:
         return dict(_sources)
-    _sources.clear()
     del _problems[:]
-    for name in list(os.environ):
-        if name in KNOWN_KEYS and os.environ.get(name):
-            _sources[name] = "environment"
+    # Worked out first and swapped in at the end: another part of a running program may be using a key right now.
+    theirs = {n for n, v in list(os.environ.items()) if v and v != _put.get(n)}
+    found, sources = {}, {n: "environment" for n in KNOWN_KEYS if n in theirs}
     file_values, problems = parse_env_file(KEYS_FILE)
     _problems.extend(problems)
     for name, value in file_values.items():
-        if not os.environ.get(name):
-            os.environ[name] = value
-            _sources[name] = "keys.env"
-    if os.environ.get("FACTORY_USE_DOPPLER", "").strip() in ("1", "true", "yes"):
+        if name not in theirs:
+            found[name], sources[name] = value, "keys.env"
+    switch = "FACTORY_USE_DOPPLER"
+    if (os.environ[switch] if switch in theirs else found.get(switch, "")).strip() in ("1", "true", "yes"):
         for name, value in _from_doppler().items():
-            if name in KNOWN_KEYS and not os.environ.get(name):
-                os.environ[name] = value
-                _sources[name] = "doppler"
+            if name in KNOWN_KEYS and name not in theirs and name not in found:
+                found[name], sources[name] = value, "doppler"
+    for name in set(_put) - set(found) - theirs:
+        os.environ.pop(name, None)
+    os.environ.update(found)
+    for record, now in ((_put, found), (_sources, sources)):
+        record.update(now)
+        for name in set(record) - set(now):
+            del record[name]
     _loaded = True
     return dict(_sources)
 
@@ -171,6 +182,8 @@ SPOKEN = {
     "ELEVENLABS_API_KEY": "ElevenLabs key",
     "APIFY_API_TOKEN": "Apify key",
     "OPENAI_API_KEY": "OpenAI key",
+    "INSTAGRAM_EDITS_ADDRESS": "Instagram Edits address",
+    "INSTAGRAM_EDITS_KEY": "Instagram Edits access token",
 }
 
 

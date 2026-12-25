@@ -2,19 +2,38 @@
  "version": 1,
  "about": "What the Social Media Factory can make, from the Full Content Reference (Oct 17), using the full name \"Social Media Factory\" throughout. Each option lists the features it relies on (smf/features.json) in `implements`; an empty list carries a `limit`. `also` lists optional extras an option can use (they don't change whether it's ready). `or` lists another way the option works: it's ready when either way is. The menu page groups options by `kinds` (what you want to make) and filters them by `platforms`; an option with an empty `platforms` list is for every platform. `stages` keeps the order of the work.",
  "internal": [
+  "comment-targets",
+  "save-brand",
   "setup",
-  "status"
+  "bring-in",
+  "riverside",
+  "status",
+  "live-tests",
+  "grow-x",
+  "where-am-i",
+  "deliver-to-drive",
+  "compliance-check",
+  "claims-check",
+  "script-feedback",
+  "answer-video",
+  "board",
+  "all-brands-board",
+  "channel-check",
+  "edit-reel",
+  "older-posts"
  ],
  "flow": [
   "Your first request",
   "Setup",
   "Enough material?",
-  "Pick a topic",
-  "Make it: a post, an image, a script to film, or clips from a recording",
-  "Review and approve",
-  "Post it yourself or schedule it",
-  "Check the results",
-  "Your next idea"
+  "Research: what people are asking (you can skip it)",
+  "Writing: pick a topic, then a post or a script",
+  "Editing the words",
+  "Recording, or making the pictures",
+  "Editing the video, or finishing the pictures",
+  "The compliance check, and your approval",
+  "Publishing: post it yourself or schedule it",
+  "Results, which feed your next round of research"
  ],
  "stages": [
   [
@@ -314,19 +333,22 @@
    "name": "Alternate clip versions",
    "when": "Try different treatments of the same spoken idea.",
    "needs": "Finished clips and the brand’s video settings.",
-   "gives": "Versions with different framing, caption treatment, pace, colour or approved music.",
+   "gives": "Versions with different framing, caption treatment, pace, colour or quiet background music.",
    "kind": "Finished media",
    "route": "Clips",
    "note": "These are variations of one clip, not new stories. Mirror treatment has additional checks; posting repeated versions is a separate choice.",
    "prompt": "For [brand], make alternate treatments of these clips while keeping their meaning. Show me the differences.",
    "label": "Make alternate clip edits",
    "input": "A clip already made here and the changes you want to compare.",
-   "work": "Creates versions with different framing, captions, pace, colour or approved music.",
+   "work": "Creates versions with different framing, captions, pace, colour or quiet background music.",
    "format": "MP4 variations",
    "output": "Separate MP4 files of the same spoken idea. Choosing a version does not automatically publish the others.",
    "implements": [
     "make-clips",
     "clip-versions"
+   ],
+   "also": [
+    "sounds"
    ],
    "platforms": [
     "instagram",
@@ -489,7 +511,8 @@
     "narrated-film"
    ],
    "also": [
-    "motion-titles"
+    "motion-titles",
+    "sounds"
    ],
    "platforms": [
     "instagram",
@@ -618,6 +641,9 @@
    "implements": [
     "write-scripts",
     "youtube-video"
+   ],
+   "also": [
+    "film-day"
    ],
    "platforms": [
     "instagram",
@@ -1254,6 +1280,9 @@
    "implements": [
     "research"
    ],
+   "also": [
+    "study-creator"
+   ],
    "platforms": []
   },
   {
@@ -1420,7 +1449,7 @@
    "input": "The Social Media Factory has already made your drafts and images or videos. You only need to read, watch and decide.",
    "work": "Opens a local review page showing each post’s exact words, media and proposed publishing details.",
    "format": "Local browser page",
-   "output": "A page running on your computer while the review server is open. Approve, edit, request a remake or reject each post. It is not a saved standalone HTML file or a Claude artifact.",
+   "output": "A page running on your computer while the review server is open. Approve, edit, request a remake or reject each post. It is not a saved page you can send to someone.",
    "implements": [
     "review"
    ],
@@ -1462,9 +1491,13 @@
    "input": "Your approved posts, chosen accounts and times, and a connected Metricool account.",
    "work": "Shows an exact preview without sending; after your explicit yes, sends the posts to Metricool.",
    "format": "Metricool schedule",
-   "output": "Posts scheduled in the external Metricool service plus local sending records. This is not a new HTML calendar or a Claude artifact. Plan access and cost must be checked before sign-up.",
+   "output": "Posts scheduled in the external Metricool service plus local sending records. This is not a new HTML calendar. Plan access and cost must be checked before sign-up.",
    "implements": [
     "schedule-posts"
+   ],
+   "also": [
+    "change-post",
+    "first-comment"
    ],
    "platforms": []
   },
@@ -1538,6 +1571,9 @@
    "platforms": [],
    "or": [
     "results-by-hand"
+   ],
+   "also": [
+    "lead-links"
    ]
   },
   {
@@ -1546,18 +1582,19 @@
    "name": "Comment-to-DM message flow",
    "when": "Deliver a real resource and route interested people to real offers.",
    "needs": "An Instagram account, an existing giveaway, real links and ManyChat or GoHighLevel.",
-   "gives": "Approved message copy and a guided build/test in the outside service.",
+   "gives": "Approved message copy, a step-by-step build sheet, a test script and a routine for each new post.",
    "kind": "External workflow",
    "route": "DM funnel",
-   "note": "A documented guided workflow, not a native Social Media Factory DM engine. Activation and live changes need separate approval; outside service costs apply.",
+   "note": "The Social Media Factory sends no messages itself and never signs in to these services. You build the flow there, step by step from the sheet, or your AI does it in your own signed-in browser. Every live change needs its own yes, and one named person has to answer replies.",
    "prompt": "For [brand], draft a comment-to-DM flow for our real giveaway and offers. Show every message before building or activating anything.",
    "label": "Plan an Instagram comment-to-DM flow",
    "input": "An Instagram account, a real giveaway, actual links and ManyChat or GoHighLevel access.",
-   "work": "Drafts the messages for approval and guides setup and testing in the outside service.",
+   "work": "Plans the giveaways, the words and every message, refuses what breaks the platforms' limits, records your yes to the exact words, then writes the build sheet and the test script.",
    "format": "Message copy + external setup",
-   "output": "Approved message text and setup notes; the live automation lives in ManyChat or GoHighLevel. Separate approval is needed before activation. Outside service costs apply.",
-   "implements": [],
-   "limit": "Not available yet: the comment-to-DM flow is planned, not built.",
+   "output": "Approved messages, a build sheet and a test script. It needs an outside paid tool, GoHighLevel or ManyChat: you build and switch on the automation there, with step-by-step guidance.",
+   "implements": [
+    "dm-funnel"
+   ],
    "platforms": [
     "instagram"
    ]

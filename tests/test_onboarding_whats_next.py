@@ -77,7 +77,7 @@ class TestThePages(unittest.TestCase):
     def test_the_summary_has_whats_next_and_add_more(self):
         page = open(summary.build(self.brand, ready=READY), encoding="utf-8").read()
         self.assertIn("What's next", page)
-        self.assertIn("Not sure where to start?", page)
+        self.assertIn("<h3>Write my first post</h3>", page)
         for title, _, _ in whats_next.STARTS:
             self.assertIn(title, page)
         self.assertIn("Help me get started with maple-and-main.", page)
@@ -86,6 +86,40 @@ class TestThePages(unittest.TestCase):
         self.assertIn("as checked at", page)
         self.assertNotIn("http", re.sub(r'content="[^"]*"', "", page.split("<main>")[1]))   # loads nothing
 
+    def save_posts(self, *statuses):
+        from smf.studio import posts as P
+        P.save_batch([P.Post(id="p%d" % n, brand=self.brand.id, identity="person", platform="instagram", text="Rye at seven.",
+                             status=s) for n, s in enumerate(statuses)], self.brand.path("Output", "batches", "week-1.json"))
+
+    def test_one_finished_thing_comes_first_and_planning_second(self):
+        def tops():
+            return re.findall(r'<div class="card (first|second)"><h3>([^<]+)</h3><div class="ask"><p class="line">([^<]+)',
+                              whats_next.cards_html(self.brand, READY))
+        month = ("second", "Plan my next 30 days", whats_next.MONTH_REQUEST.format(brand="maple-and-main"))
+        self.assertEqual(tops(), [("first", "Write my first post", whats_next.FIRST_REQUEST.format(brand="maple-and-main")), month])
+        self.save_posts("lint_pass")
+        self.assertEqual(tops(), [("first", "Look over your first post", "For maple-and-main, let me review my posts."), month])
+
+    def test_the_next_steps_box_says_the_same_as_the_card(self):
+        def box():
+            return re.search(r"<h2>Next steps</h2><ul><li>Say in the chat: <b>\u201c([^\u201d]+)", summary.page(self.brand, ready=READY))[1]
+        self.assertEqual(box(), "Write my first post.")
+        self.save_posts("lint_pass", "lint_pass")
+        self.assertEqual(box(), "Let me review my posts.")
+
+    def test_only_a_post_that_really_waits_is_offered(self):
+        demo = self.brand.path("Output", "visuals", "demo", "card.png")         # what set-up's own demo leaves behind
+        os.makedirs(os.path.dirname(demo))
+        open(demo, "wb").close()
+        self.assertEqual(whats_next.to_look_over(self.brand), "")
+        for statuses, words in ((["approved", "posted"], ""), (["draft"], "Look over your first post"),
+                                (["posted", "lint_pass"], "Look over your posts")):
+            self.save_posts(*statuses)
+            self.assertEqual(whats_next.to_look_over(self.brand), words, statuses)
+        with open(self.brand.path("Output", "batches", "week-1.json"), "w", encoding="utf-8") as f:
+            f.write("not a batch")
+        self.assertEqual(whats_next.to_look_over(self.brand), "")
+
     def test_the_menu_is_written_beside_it_with_the_brand_filled_in(self):
         summary.build(self.brand, ready=READY)
         menu = open(self.brand.path(whats_next.MENU_NAME), encoding="utf-8").read()
@@ -93,11 +127,12 @@ class TestThePages(unittest.TestCase):
         self.assertIn("For maple-and-main,", menu)
         self.assertNotIn("[brand]", menu)
         self.assertIn("How it works", menu)
-        self.assertIn("Not available yet", menu)                 # the DM flow says its limit
-        self.assertIn("font-family:Plex;src:url(data:font/ttf;base64,", menu)   # the guide's font, embedded
+        self.assertIn("It needs an outside paid tool, GoHighLevel or ManyChat: you build and switch on", menu)   # the DM flow says its limit
+        self.assertIn('font-family:"Instrument Sans";src:url(data:font/woff2;base64,', menu)   # Mission Control's font, embedded
+        self.assertNotIn("url(instrument", menu)
         self.assertIn("font-src data:", menu)
         self.assertIn("Pick a platform, or pick a kind of post.", menu)
-        self.assertIn("For maple-and-main, plan a week of content across my platforms.", menu)
+        self.assertIn("For maple-and-main, plan my next 30 days of content across my platforms.", menu)
 
     def test_the_brands_own_platforms_come_first(self):
         self.brand.data["intended_platforms"] = {"by_speaker": {"owner": ["tiktok", "linkedin"]}}
@@ -107,12 +142,6 @@ class TestThePages(unittest.TestCase):
         self.assertEqual(chips[0][1], "TikTok and YouTube Shorts · yours")
         self.assertNotIn("yours", chips[2][1])
         self.assertEqual(len(chips), 6)
-
-    def test_the_font_ships_with_its_licence(self):
-        self.assertTrue(os.path.getsize(whats_next.FONT) > 100000)
-        lic = open(os.path.join(os.path.dirname(whats_next.FONT), "OFL.txt"), encoding="utf-8").read()
-        self.assertIn("SIL OPEN FONT LICENSE Version 1.1", lic)
-        self.assertIn("Copyright 2019 IBM Corp.", lic)
 
     def test_readiness_names_the_least_ready_feature(self):
         ready = dict(READY, **{"make-clips": ("needs setup", "")})

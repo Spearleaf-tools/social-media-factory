@@ -46,6 +46,7 @@ from pathlib import Path
 
 from smf import brands
 from smf.studio.files import StudioError, as_brand
+from smf.studio.links import untagged
 
 SHINGLE_WORDS = 5
 SIMILARITY_LIMIT = 0.6          # strictly above this is a near-duplicate
@@ -80,7 +81,7 @@ class DedupResult:
 
 # ----------------------------------------------------------------------------- similarity
 def _normalise(text):
-    text = re.sub(r"[^\w\s']", " ", (text or "").lower())
+    text = re.sub(r"[^\w\s']", " ", untagged(text).lower())
     return re.sub(r"\s+", " ", text).strip()
 
 

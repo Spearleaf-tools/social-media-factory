@@ -4,7 +4,7 @@ Everything about this brand lives in this folder. It stays on your computer.
 
 | Folder | What goes in it |
 |---|---|
-| `brand-master.json` | The brand's settings: who it is, who it talks to, how it sounds, its colours, its accounts. Onboarding writes this. Ask Claude to change it rather than editing by hand. |
+| `brand-master.json` | The brand's settings: who it is, who it talks to, how it sounds, its colours, its accounts. Onboarding writes this. Ask your AI assistant to change it rather than editing by hand. |
 | `Brand/` | The long-form version: the business, the voice, real samples of how you talk, your audience's questions, your offers. Plus `brand-kit/` for logos, photos and fonts. |
 | `Inputs/` | Raw material you bring: recordings, research, questions people ask, proof (results, testimonials, screenshots), finished videos. `Inputs/Footage` is the one place for footage and pictures a film may cut from. |
 | `Studio/` | Working files the tools keep: topic bank, calls to action, your proof library, files derived from the settings. |

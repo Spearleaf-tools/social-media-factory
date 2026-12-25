@@ -11,8 +11,9 @@ approval_policy = "on-request"
 # person each time, so nothing leaves the computer without them knowing.
 network_access = false
 
-# The same keys guards Claude uses (.claude/hooks), run before and after every shell command.
+# The Factory's keys guards (.claude/hooks), run before and after every shell command.
 # Codex only runs these after the person trusts them: type /hooks in Codex and trust both.
+# If a guard cannot start at all (no Bash on a Windows computer), Codex may run the command anyway.
 # They are a second line behind the rules in AGENTS.md, not a wall; see HELP.md, "Keys".
 [[hooks.PreToolUse]]
 matcher = "^Bash$"

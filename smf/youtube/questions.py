@@ -62,6 +62,7 @@ import time
 import unicodedata
 
 from smf.studio.files import read_json, relative, write_json
+from smf.studio.lint import claim_words
 from smf.youtube import YouTubeError, as_brand, slugify, write_text
 from smf.youtube import titles as T
 
@@ -353,6 +354,10 @@ _PROTECTIVE = re.compile(r"\b(?:spot|detect|identify|recogni[sz]e|report|avoid|p
 _WEBSITE = re.compile(r"\b[a-z0-9-]+\.(?:com|net|org|io|co|uk|us|ca|au|de|fr|biz|info|app)\b")
 
 
+def _claims(compliance, which):
+    return [claim_words(plain(term)) for term in compliance.get(which) or []]
+
+
 def triage(keyword, brand, settings=None):
     """(flags, notes) for one phrase. Flags are reasons not to make the video; notes are not."""
     settings = settings or {}
@@ -366,9 +371,9 @@ def triage(keyword, brand, settings=None):
     if any(re.search(r"(?<![a-z0-9])%s(?![a-z0-9])" % re.escape(n), text) for n in names) or _WEBSITE.search(str(keyword).lower()):
         flags.append("names_someone_else")
     compliance = brand.data.get("compliance") or {}
-    if any(plain(term) and plain(term) in text for term in compliance.get("drop_terms") or []):
+    if any(term and term in text for term in _claims(compliance, "drop_terms")):
         flags.append("never_publish")
-    if any(plain(term) and plain(term) in text for term in compliance.get("hold_terms") or []):
+    if any(term and term in text for term in _claims(compliance, "hold_terms")):
         notes.append("needs_sign_off")
     if any(re.search(p, text) for p in _HARM) and not _PROTECTIVE.search(text):
         flags.append("harmful")
@@ -572,7 +577,7 @@ def load_settings(brand):
         return {}
     data = read_json(path, "%s's question settings" % brand.name)
     if not isinstance(data, dict):
-        raise YouTubeError("%s's question settings are not in the expected shape. Ask Claude to repair the file." % brand.name)
+        raise YouTubeError("%s's question settings are not in the expected shape. Ask your AI assistant to repair the file." % brand.name)
     return data
 
 
@@ -580,7 +585,7 @@ def load(brand):
     brand = as_brand(brand)
     path = os.path.join(folder(brand), CORPUS_NAME)
     if not os.path.isfile(path):
-        raise YouTubeError("%s has no question slate yet. Give Claude a keyword export to start one." % brand.name)
+        raise YouTubeError("%s has no question slate yet. Give your AI assistant a keyword export to start one." % brand.name)
     data = read_json(path, "%s's question slate" % brand.name)
     if not isinstance(data, dict) or data.get("brand") != brand.id:
         raise YouTubeError("That question slate belongs to '%s', not to %s. It was not opened."
@@ -976,7 +981,7 @@ def review_html(brand, corpus):
             "<button id=\"save\" class=\"main\">Save decisions to a file</button><button id=\"clear\">Clear</button></div>"
             "<div class=\"counts\" id=\"counts\"></div></header><main><div id=\"list\"></div></main>"
             "<footer><kbd>j</kbd> <kbd>k</kbd> move &nbsp; <kbd>a</kbd> approve &nbsp; <kbd>e</kbd> needs an edit &nbsp; "
-            "<kbd>x</kbd> park. When you are done, save the file and give it to Claude.</footer>"
+            "<kbd>x</kbd> park. When you are done, save the file and give it to your AI assistant.</footer>"
             "<script>const DATA = %s;</script><script>%s</script></body></html>\n"
             % (_html(title), _SHEET_CSS, _html(title), s["keywords"], s["groups"], blob, _SHEET_JS))
 

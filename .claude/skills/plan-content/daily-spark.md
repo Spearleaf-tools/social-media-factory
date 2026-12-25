@@ -13,7 +13,7 @@ paid service (an Apify search, for instance), say what it costs and wait for a y
 Name the brand. If there's more than one and you aren't sure which, ask.
 
 Read `factory.py topics inputs --brand <id>`. Take the pillars in turn, a different one each day.
-To see which came last, look at the newest notes from Claude in the journal
+To see which came last, look at the newest notes of yours (from the AI, not the owner) in the journal
 (`factory.py journal list --brand <id>`). Favour a pillar the journal has said little about lately.
 
 ## 2. Find one fresh thing
@@ -63,14 +63,14 @@ If they skip a day, that's fine. Don't pile up questions or remind them about mi
 ## Every day, on a schedule
 
 If they want it to arrive by itself every morning, offer to set it up as a scheduled task in
-their own Claude app, if this app can do that: a daily task, at a time they choose, whose
+the AI app they use, if it can do that: a daily task, at a time they choose, whose
 instruction is "Use the plan-content skill's daily spark for the brand <id>." Tell them first:
 
-- it runs on their own computer, through their own Claude plan, and uses some of that plan's
+- it runs on their own computer, through their own AI plan, and uses some of that plan's
   usage each day. There's no other cost
 - they can pause or delete it at any time
 
-A scheduled run only does steps 1 to 3: it researches, saves the spark as Claude's note, and asks.
+A scheduled run only does steps 1 to 3: it researches, saves the spark as your note, and asks.
 It never answers for them. Their words go into the journal only when they reply themselves. If
 this app can't schedule tasks, say so and suggest they just say "daily spark" each morning.
 

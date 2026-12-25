@@ -1,0 +1,242 @@
+{
+  "binaries": {
+    "smf/studio/render/fonts/inter/Inter-Variable.ttf": {
+      "sha256": "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031",
+      "shows": "font file: Inter variable (weight 100-900, optical size 14-32), upright",
+      "source": "https://raw.githubusercontent.com/google/fonts/e44c4b011a820c2cbe2fd2cfa8052037d7edb571/ofl/inter/Inter%5Bopsz%2Cwght%5D.ttf",
+      "licence": "SIL OFL 1.1 (text in smf/studio/render/fonts/inter/OFL.txt)",
+      "approved_by": "automated: official upstream font release; licence bundled; pending owner read-through"
+    },
+    "smf/studio/render/fonts/geist-mono/GeistMono-Variable.ttf": {
+      "sha256": "d00e590b8eb3a59acc329b2d044fd143ae935090b7da33199ebee27cc7de8196",
+      "shows": "font file: Geist Mono variable (weight 100-900), upright",
+      "source": "https://raw.githubusercontent.com/google/fonts/e44c4b011a820c2cbe2fd2cfa8052037d7edb571/ofl/geistmono/GeistMono%5Bwght%5D.ttf",
+      "licence": "SIL OFL 1.1 (text in smf/studio/render/fonts/geist-mono/OFL.txt)",
+      "approved_by": "automated: official upstream font release; licence bundled; pending owner read-through"
+    },
+    "smf/studio/render/fonts/anton/Anton-Regular.ttf": {
+      "sha256": "a4ba3a92350ebb031da0cb47630ac49eb265082ca1bc0450442f4a83ab947cab",
+      "shows": "font file: Anton Regular",
+      "source": "https://raw.githubusercontent.com/google/fonts/e44c4b011a820c2cbe2fd2cfa8052037d7edb571/ofl/anton/Anton-Regular.ttf",
+      "licence": "SIL OFL 1.1 (text in smf/studio/render/fonts/anton/OFL.txt)",
+      "approved_by": "automated: official upstream font release; licence bundled; pending owner read-through"
+    },
+    "smf/board_all/web/instrument-sans.woff2": {
+      "sha256": "2ee17598a98d8a59e4df8152d015bec9ab8e4d5672cc0ab42bef806b568e3971",
+      "shows": "font file: Instrument Sans variable (weight 400-700), upright, Latin letters only",
+      "source": "the web build of https://github.com/Instrument/instrument-sans, version 1.000, as the owner's earlier page used it",
+      "licence": "SIL OFL 1.1 (text in smf/board_all/web/instrument-sans-OFL.txt)",
+      "approved_by": "automated: licence and version read from the file; licence bundled; pending owner read-through"
+    },
+    "smf/video/models/face_detection_yunet_2023mar.onnx": {
+      "sha256": "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
+      "shows": "face-finder model (YuNet, March 2023): finds where a face is in a video frame so a tall crop lands on the speaker. It holds numbers only, no pictures of anyone.",
+      "source": "https://github.com/opencv/opencv_zoo/blob/f12e12798e8314f7c074a6656816c048dcc95b7a/models/face_detection_yunet/face_detection_yunet_2023mar.onnx",
+      "licence": "MIT (text in smf/video/models/LICENSE-yunet.txt)",
+      "approved_by": "automated: official upstream OpenCV Zoo release; licence bundled; tested on real footage; pending owner read-through"
+    },
+    "smf/video/sound_library/music/calm.mp3": {
+      "sha256": "d56690cdaeaaa7b5289a337a5764d37e0b291bc6b33352f62ea756c71c403e52",
+      "shows": "sound: calm music bed, 75 seconds, loops; slow and warm: soft held chords and a few quiet piano notes",
+      "source": "made by smf/video/sound_library/make_sounds.py; no recordings used",
+      "licence": "the Factory's own work",
+      "approved_by": "automated: loudness, peaks and loop join measured; kept by the owner 2026-12-23"
+    },
+    "smf/video/sound_library/music/hopeful.mp3": {
+      "sha256": "69b0f04ba7ae914f70fc20999deb9d6a8fce4c4375fbf704dd06fd3b440287ac",
+      "shows": "sound: hopeful music bed, 77 seconds, loops; gentle rolling piano over warm chords that keep opening upwards",
+      "source": "made by smf/video/sound_library/make_sounds.py; no recordings used",
+      "licence": "the Factory's own work",
+      "approved_by": "automated: loudness, peaks and loop join measured; kept by the owner 2026-12-23"
+    },
+    "smf/video/sound_library/music/serious.mp3": {
+      "sha256": "20310260ee3b219827ca8547446c988d6bd5351001fd22c28611f9af6933ec18",
+      "shows": "sound: serious music bed, 80 seconds, loops; low, thoughtful piano and held strings in a minor key, never gloomy",
+      "source": "made by smf/video/sound_library/make_sounds.py; no recordings used",
+      "licence": "the Factory's own work",
+      "approved_by": "automated: loudness, peaks and loop join measured; kept by the owner 2026-12-23"
+    },
+    "smf/video/sound_library/music/forward.mp3": {
+      "sha256": "a6bbca3914955c513f2d00f7f7b6ed918d53e6c8930bddd6a147f83f1e2c8052",
+      "shows": "sound: forward music bed, 72 seconds, loops; spacious and steady, with a soft repeating pulse that looks ahead",
+      "source": "made by smf/video/sound_library/make_sounds.py; no recordings used",
+      "licence": "the Factory's own work",
+      "approved_by": "automated: loudness, peaks and loop join measured; kept by the owner 2026-12-23"
+    },
+    "smf/video/sound_library/music/uplifting.mp3": {
+      "sha256": "d44e0c4b816459a8096878ef1c5ab1b174c7fd52a313bdb9ef130a512676900a",
+      "shows": "sound: uplifting music bed, 85 seconds, loops; bright picked notes, a light shaker and chords that climb",
+      "source": "made by smf/video/sound_library/make_sounds.py; no recordings used",
+      "licence": "the Factory's own work",
+      "approved_by": "automated: loudness, peaks and loop join measured; kept by the owner 2026-12-23"
+    },
+    "smf/video/sound_library/music/light-drive.mp3": {
+      "sha256": "d0423ba9f87eec4b60825dbd1f99a4546a1b713c1ac09523eed1163566132018",
+      "shows": "sound: light-drive music bed, 77 seconds, loops; a soft beat and muted picking that keep things moving without shouting",
+      "source": "made by smf/video/sound_library/make_sounds.py; no recordings used",
+      "licence": "the Factory's own work",
+      "approved_by": "automated: loudness, peaks and loop join measured; kept by the owner 2026-12-23"
+    },
+    "smf/video/sound_library/effects/whoosh-soft-01.wav": {
+      "sha256": "405f627a9bc177bf0c6a61da58e88382d599235caecc7c16981cf57d00d65784",
+      "shows": "sound: whoosh effect, 0.60 seconds",
+      "source": "made by smf/video/sound_library/make_sounds.py; no recordings used",
+      "licence": "the Factory's own work",
+      "approved_by": "automated: loudness, peaks and length measured; kept by the owner 2026-12-23"
+    },
+    "smf/video/sound_library/effects/whoosh-soft-02.wav": {
+      "sha256": "f6fc5d40f0f9fb68a6c1619d9b7ef82a8833fabfa871a68513353c939d983628",
+      "shows": "sound: whoosh effect, 0.74 seconds",
+      "source": "made by smf/video/sound_library/make_sounds.py; no recordings used",
+      "licence": "the Factory's own work",
+      "approved_by": "automated: loudness, peaks and length measured; kept by the owner 2026-12-23"
+    },
+    "smf/video/sound_library/effects/whoosh-fast-01.wav": {
+      "sha256": "e645dc4da26741ef45c3465d7c6f6efb8f1a57dc240b383a5bfc20646942ab38",
+      "shows": "sound: whoosh effect, 0.26 seconds",
+      "source": "made by smf/video/sound_library/make_sounds.py; no recordings used",
+      "licence": "the Factory's own work",
+      "approved_by": "automated: loudness, peaks and length measured; kept by the owner 2026-12-23"
+    },
+    "smf/video/sound_library/effects/whoosh-fast-02.wav": {
+      "sha256": "08ff38a2fc168d5b667b2ba8544fa666e5381ff9646df5117810ea8343d75651",
+      "shows": "sound: whoosh effect, 0.20 seconds",
+      "source": "made by smf/video/sound_library/make_sounds.py; no recordings used",
+      "licence": "the Factory's own work",
+      "approved_by": "automated: loudness, peaks and length measured; kept by the owner 2026-12-23"
+    },
+    "smf/video/sound_library/effects/swipe-slide-01.wav": {
+      "sha256": "f04a2a53058fe61bf135ce3f5e354676917dde6609207db1de7906290ae2ee3f",
+      "shows": "sound: swipe effect, 0.29 seconds",
+      "source": "made by smf/video/sound_library/make_sounds.py; no recordings used",
+      "licence": "the Factory's own work",
+      "approved_by": "automated: loudness, peaks and length measured; kept by the owner 2026-12-23"
+    },
+    "smf/video/sound_library/effects/swipe-slide-02.wav": {
+      "sha256": "0e0f633fcd902b4da594f5c6507ce236dc2a5bed741d98f9605c9d4fbcb180b7",
+      "shows": "sound: swipe effect, 0.19 seconds",
+      "source": "made by smf/video/sound_library/make_sounds.py; no recordings used",
+      "licence": "the Factory's own work",
+      "approved_by": "automated: loudness, peaks and length measured; kept by the owner 2026-12-23"
+    },
+    "smf/video/sound_library/effects/shimmer-sparkle-01.wav": {
+      "sha256": "0cf7fd1a3e2c8bc2832e68d3a312cb0f370a345a89f1184e0de7eb9257dfb41a",
+      "shows": "sound: shimmer effect, 1.60 seconds",
+      "source": "made by smf/video/sound_library/make_sounds.py; no recordings used",
+      "licence": "the Factory's own work",
+      "approved_by": "automated: loudness, peaks and length measured; kept by the owner 2026-12-23"
+    },
+    "smf/video/sound_library/effects/shimmer-sparkle-02.wav": {
+      "sha256": "4a241274c856e3d47f572b6740ec459d949c24f973a4c9550a0b0f8d59f7ea04",
+      "shows": "sound: shimmer effect, 1.10 seconds",
+      "source": "made by smf/video/sound_library/make_sounds.py; no recordings used",
+      "licence": "the Factory's own work",
+      "approved_by": "automated: loudness, peaks and length measured; kept by the owner 2026-12-23"
+    },
+    "smf/video/sound_library/effects/riser-short-01.wav": {
+      "sha256": "c9f1879afe97d0e2e977d49920fc4056953faa4fa3db22529c1ddde2d4cf90d0",
+      "shows": "sound: riser effect, 0.72 seconds",
+      "source": "made by smf/video/sound_library/make_sounds.py; no recordings used",
+      "licence": "the Factory's own work",
+      "approved_by": "automated: loudness, peaks and length measured; kept by the owner 2026-12-23"
+    },
+    "smf/video/sound_library/effects/riser-short-02.wav": {
+      "sha256": "81c0f5f8db1f284e9fc4b083082404cd5bbcb9b7a6b614efc47ddca124095023",
+      "shows": "sound: riser effect, 0.49 seconds",
+      "source": "made by smf/video/sound_library/make_sounds.py; no recordings used",
+      "licence": "the Factory's own work",
+      "approved_by": "automated: loudness, peaks and length measured; kept by the owner 2026-12-23"
+    },
+    "smf/video/sound_library/effects/grit-soil-01.wav": {
+      "sha256": "680e54fe48ff0c0b27deb76ba3315bd6cfe5f3036377558bf22cfc9a1e3f4519",
+      "shows": "sound: grit effect, 0.53 seconds",
+      "source": "made by smf/video/sound_library/make_sounds.py; no recordings used",
+      "licence": "the Factory's own work",
+      "approved_by": "automated: loudness, peaks and length measured; kept by the owner 2026-12-23"
+    },
+    "smf/video/sound_library/effects/grit-soil-02.wav": {
+      "sha256": "a0ffe21440eec17f6a18f7a4353c34c2dbe9c9d266f7549ea479c0910b95c96e",
+      "shows": "sound: grit effect, 0.36 seconds",
+      "source": "made by smf/video/sound_library/make_sounds.py; no recordings used",
+      "licence": "the Factory's own work",
+      "approved_by": "automated: loudness, peaks and length measured; kept by the owner 2026-12-23"
+    },
+    "smf/video/sound_library/effects/flash-whoosh-white-01.wav": {
+      "sha256": "f26773e62ace707292d147cdb8b27e7cbd3b82266558125c68dc7016d66f0141",
+      "shows": "sound: flash effect, 0.42 seconds",
+      "source": "made by smf/video/sound_library/make_sounds.py; no recordings used",
+      "licence": "the Factory's own work",
+      "approved_by": "automated: loudness, peaks and length measured; kept by the owner 2026-12-23"
+    },
+    "smf/video/sound_library/effects/thud-soft-01.wav": {
+      "sha256": "69763a81bb12e7db294faac765273de16f8adf81fb05b28551a7375c95be0f4a",
+      "shows": "sound: thud effect, 0.50 seconds",
+      "source": "made by smf/video/sound_library/make_sounds.py; no recordings used",
+      "licence": "the Factory's own work",
+      "approved_by": "automated: loudness, peaks and length measured; kept by the owner 2026-12-23"
+    },
+    "smf/video/sound_library/effects/thud-soft-02.wav": {
+      "sha256": "6bed0686701b1774fb4d0721b3cba3a914986587e2c002fdb01e322d036ab7e6",
+      "shows": "sound: thud effect, 0.26 seconds",
+      "source": "made by smf/video/sound_library/make_sounds.py; no recordings used",
+      "licence": "the Factory's own work",
+      "approved_by": "automated: loudness, peaks and length measured; kept by the owner 2026-12-23"
+    },
+    "smf/video/sound_library/effects/paper-page-01.wav": {
+      "sha256": "c8ad3f728a44d8639e863016c40f5f6e92287572d31a0db594b467ceb7ffb7b0",
+      "shows": "sound: paper effect, 0.60 seconds",
+      "source": "made by smf/video/sound_library/make_sounds.py; no recordings used",
+      "licence": "the Factory's own work",
+      "approved_by": "automated: loudness, peaks and length measured; kept by the owner 2026-12-23"
+    },
+    "smf/video/sound_library/effects/paper-page-02.wav": {
+      "sha256": "615e8e746328414b3064eb0c16da02280d5bec706554ee890123c37f5a8afeba",
+      "shows": "sound: paper effect, 0.27 seconds",
+      "source": "made by smf/video/sound_library/make_sounds.py; no recordings used",
+      "licence": "the Factory's own work",
+      "approved_by": "automated: loudness, peaks and length measured; kept by the owner 2026-12-23"
+    },
+    "smf/video/sound_library/effects/pop-soft-01.wav": {
+      "sha256": "a414712db93a23d2edc802cb548b6cd8a691366c649b383db9be01f4bcce3dde",
+      "shows": "sound: pop effect, 0.11 seconds",
+      "source": "Kenney, Interface Sounds 1.0 (drop_001), trimmed and levelled: https://kenney.nl/assets/interface-sounds",
+      "licence": "CC0 1.0, public domain (http://creativecommons.org/publicdomain/zero/1.0/)",
+      "approved_by": "automated: licence read in the pack's own licence file; loudness, peaks and length measured; kept by the owner 2026-12-23"
+    },
+    "smf/video/sound_library/effects/pop-soft-02.wav": {
+      "sha256": "511e8a6ba4303029c59418e05be261580f9d8e5e3b6729200327bbe91d416adc",
+      "shows": "sound: pop effect, 0.19 seconds",
+      "source": "Kenney, Interface Sounds 1.0 (drop_002), trimmed and levelled: https://kenney.nl/assets/interface-sounds",
+      "licence": "CC0 1.0, public domain (http://creativecommons.org/publicdomain/zero/1.0/)",
+      "approved_by": "automated: licence read in the pack's own licence file; loudness, peaks and length measured; kept by the owner 2026-12-23"
+    },
+    "smf/video/sound_library/effects/pop-soft-03.wav": {
+      "sha256": "4a034bf5917c8ad4bb550ee89467b40705a790913ef056cd32e659f764d5dc54",
+      "shows": "sound: pop effect, 0.19 seconds",
+      "source": "Kenney, Interface Sounds 1.0 (drop_003), trimmed and levelled: https://kenney.nl/assets/interface-sounds",
+      "licence": "CC0 1.0, public domain (http://creativecommons.org/publicdomain/zero/1.0/)",
+      "approved_by": "automated: licence read in the pack's own licence file; loudness, peaks and length measured; kept by the owner 2026-12-23"
+    },
+    "smf/video/sound_library/effects/click-tick-01.wav": {
+      "sha256": "b0205f561cdbed9d559ff1b8eabbbef8a3f65290b5b132410b45d9b5a77aab79",
+      "shows": "sound: click effect, 0.01 seconds",
+      "source": "Kenney, Interface Sounds 1.0 (click_002), trimmed and levelled: https://kenney.nl/assets/interface-sounds",
+      "licence": "CC0 1.0, public domain (http://creativecommons.org/publicdomain/zero/1.0/)",
+      "approved_by": "automated: licence read in the pack's own licence file; loudness, peaks and length measured; kept by the owner 2026-12-23"
+    },
+    "smf/video/sound_library/effects/click-tick-02.wav": {
+      "sha256": "a6a8e1176a57f4dc381595331544843dfcf51beb9a692fd421899353985c17e3",
+      "shows": "sound: click effect, 0.01 seconds",
+      "source": "Kenney, Interface Sounds 1.0 (click_004), trimmed and levelled: https://kenney.nl/assets/interface-sounds",
+      "licence": "CC0 1.0, public domain (http://creativecommons.org/publicdomain/zero/1.0/)",
+      "approved_by": "automated: licence read in the pack's own licence file; loudness, peaks and length measured; kept by the owner 2026-12-23"
+    },
+    "smf/video/sound_library/effects/click-tick-03.wav": {
+      "sha256": "5e6b652058b08ffd34f808117c62d9f0c949dea14cf70862757b995572b9e80f",
+      "shows": "sound: click effect, 0.02 seconds",
+      "source": "Kenney, Interface Sounds 1.0 (tick_002), trimmed and levelled: https://kenney.nl/assets/interface-sounds",
+      "licence": "CC0 1.0, public domain (http://creativecommons.org/publicdomain/zero/1.0/)",
+      "approved_by": "automated: licence read in the pack's own licence file; loudness, peaks and length measured; kept by the owner 2026-12-23"
+    }
+  }
+}

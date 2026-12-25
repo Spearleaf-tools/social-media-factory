@@ -38,7 +38,7 @@ def main(argv):
 
     if sys.version_info < (3, 8):
         print("This computer's Python is too old to start the Social Media Factory (needs 3.8 or newer just to "
-              "begin; the Social Media Factory then installs its own). Ask Claude to run the setup skill.")
+              "begin; the Social Media Factory then installs its own). Ask your AI assistant to run the setup skill.")
         return 2
 
     env_python = bootstrap.env_python()

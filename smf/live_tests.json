@@ -1,0 +1,775 @@
+{
+ "about": "Every part of the Social Media Factory that passes its automatic tests and still has to be tried on something real: a real account, recording, phone or computer. `factory.py live-tests` reads this file, and the test-whats-left skill runs the conversation. The order is the order to test in. `scope` says what a result covers: `brand` (one brand, on this computer) or `computer` (this computer, whichever brand was used). In a command, <id> is the brand. Results are never written here.",
+ "groups": [
+  {"id": "public", "name": "Posting and results: a mistake here can be seen by anyone"},
+  {"id": "youtube", "name": "YouTube"},
+  {"id": "tools", "name": "Recordings, research and this computer"},
+  {"id": "addons", "name": "Optional add-ons: skip any you do not use"},
+  {"id": "jobs", "name": "Jobs that run by themselves"}
+ ],
+ "items": [
+  {
+   "id": "read-calendar",
+   "group": "public",
+   "scope": "brand",
+   "name": "Read your real calendar",
+   "why": "Everything that stops a double post starts with reading the calendar right. It only looks, so it is the safe first test.",
+   "needs": ["Metricool's Advanced plan or higher, with its two keys in the keys file", "at least one post already booked in Metricool"],
+   "cost": "Nothing on top of the Metricool plan.",
+   "changes": "Nothing on any account. Linking saves which account is which in this brand's settings.",
+   "steps": [
+    {"ai": "See which Metricool brand and which networks are there.", "run": "factory.py accounts --brand <id>"},
+    {"person": "If this brand is not linked yet, say which Metricool brand it is and who posts where. Your AI links it the way the post skill says."},
+    {"ai": "Read every channel's calendar.", "run": "factory.py channels --brand <id>"},
+    {"person": "Open Metricool's planner beside it. For each network, compare what is booked tomorrow, the last booked day, and anything that failed."}
+   ],
+   "pass": "Every linked network was read, none says UNKNOWN, and tomorrow, the last booked day and the failed posts match what Metricool shows, including a post that was not booked by the Factory.",
+   "undo": "Nothing to undo.",
+   "if_fails": {
+    "say": "UNKNOWN means the account could not be read: check the plan and that the network is still connected in Metricool. A wrong count is a fault in the reading.",
+    "look": [".claude/skills/check-results/channels.md", "smf/posting/channels.py", "smf/posting/metricool.py"]
+   }
+  },
+  {
+   "id": "book-one-post",
+   "group": "public",
+   "scope": "brand",
+   "name": "Book one real post",
+   "why": "This is the step where the Factory first writes to a real account. One post, days ahead, shows whether the words, the picture, the account and the time all arrive as approved.",
+   "needs": ["the calendar test passed", "one approved post with a picture, that would do no harm if it went out"],
+   "cost": "Nothing on top of the Metricool plan. Posting to X costs extra in Metricool, so choose another network.",
+   "changes": "One post appears on the Metricool calendar. If nobody takes it back, it goes out in public at its time.",
+   "steps": [
+    {"person": "Choose one harmless post with a picture. It goes in a batch of its own (write-posts), and you approve it on the review page."},
+    {"ai": "Give it a day at least three days from now, so there is time to look and to take it back.", "run": "factory.py posts schedule --brand <id> --batch <batch> --start <YYYY-MM-DD>"},
+    {"ai": "Preview. Read out the account, the day, the time and the words.", "run": "factory.py schedule --brand <id> --batch <batch> --limit 1"},
+    {"ai": "Book it.", "run": "factory.py schedule --brand <id> --batch <batch> --limit 1 --confirm"},
+    {"person": "Open that day in Metricool and look at the post itself."},
+    {"ai": "List what the Factory says it booked that day. Keep the id for the next tests.", "run": "factory.py change-post --brand <id> --day <YYYY-MM-DD>"}
+   ],
+   "pass": "The post is on the Metricool calendar once, on the right account, at the right day and time on the brand's own clock, with every word, the line breaks and the picture as approved.",
+   "undo": "Take it back with the test after next (take-back-a-post), or delete it in Metricool and say so.",
+   "if_fails": {
+    "say": "If the answer was unclear, do not send again: run `factory.py results --brand <id> --only reconcile` first. If something arrived different, compare it with the preview.",
+    "look": [".claude/skills/post/SKILL.md", "smf/posting/send.py", "smf/posting/metricool.py"]
+   }
+  },
+  {
+   "id": "move-a-booked-post",
+   "group": "public",
+   "scope": "brand",
+   "name": "Move a booked post to another time",
+   "why": "A move takes the old booking away and makes a new one. If it goes wrong the post is there twice, or not at all.",
+   "needs": ["the post booked in the test before this one, still days away"],
+   "cost": "Nothing.",
+   "changes": "The post leaves its old time on the Metricool calendar and appears at the new one.",
+   "steps": [
+    {"person": "Pick a new time, still at least two days away."},
+    {"ai": "Preview the move and read out every line that starts with Check.", "run": "factory.py change-post --brand <id> --post <post id> --move-to \"<YYYY-MM-DD HH:MM>\""},
+    {"ai": "Move it.", "run": "factory.py change-post --brand <id> --post <post id> --move-to \"<YYYY-MM-DD HH:MM>\" --confirm"},
+    {"person": "Look in Metricool at the old day and at the new day."}
+   ],
+   "pass": "The post is on the calendar once, at the new time, unchanged, and gone from the old time.",
+   "undo": "Move it back the same way, or take it back.",
+   "if_fails": {
+    "say": "If it says the new booking was not made, the old one is gone: nothing goes out until it is booked again. If the answer was unclear, wait 15 minutes, then `factory.py results --brand <id> --only reconcile`.",
+    "look": [".claude/skills/post/change-a-post.md", "smf/posting/change.py", "smf/posting/ledger.py"]
+   }
+  },
+  {
+   "id": "take-back-a-post",
+   "group": "public",
+   "scope": "brand",
+   "name": "Take back a booked post",
+   "why": "This is the emergency stop. You want to have seen it work before the day you need it. It also shows how soon a removed post leaves Metricool's calendar, which nobody has written down.",
+   "needs": ["the booked test post, with more than 30 minutes to go"],
+   "cost": "Nothing.",
+   "changes": "The post is removed from the Metricool calendar and will not go out.",
+   "steps": [
+    {"ai": "Preview, and name the exact post.", "run": "factory.py change-post --brand <id> --post <post id> --pull-back"},
+    {"ai": "Take it back.", "run": "factory.py change-post --brand <id> --post <post id> --pull-back --confirm"},
+    {"person": "Look in Metricool straight away, and again after 15 minutes. Say when it was gone."},
+    {"ai": "Check that it cannot slip out again: this preview must hold it back because it needs approving again.", "run": "factory.py schedule --brand <id> --batch <batch> --limit 1"}
+   ],
+   "pass": "The post is gone from Metricool, the Factory says it needs approving again, and the preview holds it back. Put in the note how long it took to disappear.",
+   "undo": "Approve the post again on the review page and book it again.",
+   "if_fails": {
+    "say": "If it is still on the calendar, delete it in Metricool by hand first, so it cannot go out. Then find out why.",
+    "look": [".claude/skills/post/change-a-post.md", "smf/posting/change.py", "smf/posting/metricool.py"]
+   }
+  },
+  {
+   "id": "deleted-in-metricool",
+   "group": "public",
+   "scope": "brand",
+   "name": "Tell the Factory you deleted a post in Metricool yourself",
+   "why": "People do this without thinking. The Factory has to believe it only after looking, or a post could go out twice or be lost.",
+   "needs": ["the test post, approved and booked again a few days ahead"],
+   "cost": "Nothing.",
+   "changes": "You delete one booked test post in Metricool. The Factory only reads the calendar and corrects its own record.",
+   "steps": [
+    {"ai": "A quarter of an hour after booking it, and before anybody deletes anything, ask as if they had. It must refuse and say Metricool still shows it.", "run": "factory.py change-post --brand <id> --post <post id> --already-removed"},
+    {"person": "Delete that post in Metricool, and wait 15 minutes."},
+    {"ai": "Ask again, then record it.", "run": "factory.py change-post --brand <id> --post <post id> --already-removed --confirm"}
+   ],
+   "pass": "It refused while the post was still there, and accepted once it was gone. The post then needs approving again.",
+   "undo": "Approve the post again and book it again.",
+   "if_fails": {
+    "say": "If it accepted while the post was still on the calendar, stop: that could cause a double post. Delete the post in Metricool and fix this before booking more.",
+    "look": [".claude/skills/post/change-a-post.md", "smf/posting/change.py"]
+   }
+  },
+  {
+   "id": "first-comment",
+   "group": "public",
+   "scope": "brand",
+   "name": "A first comment under a post, through Metricool",
+   "why": "The first comment often holds the link. If it does not appear, the post asks people to use a link that is not there.",
+   "needs": ["one harmless post you are happy to let go out for real, on Facebook", "somebody free to look a few minutes after it goes out"],
+   "cost": "Nothing on top of the Metricool plan.",
+   "changes": "One real post goes out in public, with one comment under it from the brand's own account.",
+   "steps": [
+    {"person": "Say the exact words of the comment."},
+    {"ai": "Show what would be saved as this brand's first comment.", "run": "factory.py first-comment --brand <id> --platform facebook --text \"<their words>\""},
+    {"ai": "Book the harmless post first, for a quiet hour at least a day away, with a preview and a yes, as in the booking test. It has no comment yet: that is what this tests."},
+    {"ai": "Save the comment. From now on every new Facebook post for this brand starts with it.", "run": "factory.py first-comment --brand <id> --platform facebook --text \"<their words>\" --confirm"},
+    {"ai": "Show which booked post would get it.", "run": "factory.py first-comment --brand <id> --booked --limit 1"},
+    {"ai": "Put a new version of that one post on the review page. The booking is not touched yet.", "run": "factory.py first-comment --brand <id> --booked --limit 1 --confirm"},
+    {"person": "Open the review page with the command it prints, look at the post with its comment, and approve it."},
+    {"ai": "The same command again now takes the old booking off and books the approved version at the same time.", "run": "factory.py first-comment --brand <id> --booked --limit 1 --confirm"},
+    {"person": "Look in Metricool that the post is booked once, at the same time, and holds the comment. After it goes out, look on the network."}
+   ],
+   "pass": "The post went out once and the comment is under it, once, from the brand's own account, with a link that opens.",
+   "undo": "Before it goes out: take the post back. After: delete the comment, or the post, in the network's own app. To stop new posts getting it: `factory.py first-comment --brand <id> --platform facebook --clear --confirm`.",
+   "if_fails": {
+    "say": "If it says the post came off and is not booked again, run the same command once more: their yes still counts. If the post is up and the comment is not, add it by hand in the app now, then see whether Metricool held the comment before the post went out.",
+    "look": [".claude/skills/post/first-comment.md", "smf/posting/first_comment.py", "smf/posting/change.py"]
+   }
+  },
+  {
+   "id": "did-it-go-out",
+   "group": "public",
+   "scope": "brand",
+   "name": "Did it go out, and the numbers",
+   "why": "A scheduler saying yes is not a network saying published. Every later decision rests on these numbers.",
+   "needs": ["at least one post the Factory booked that went out two days ago or more"],
+   "cost": "Nothing on top of the Metricool plan.",
+   "changes": "Nothing on any account. The numbers are saved in this brand's folder.",
+   "steps": [
+    {"ai": "Check what went out and fetch the numbers.", "run": "factory.py results --brand <id>"},
+    {"person": "Open two of those posts in the network's own app and read out views, likes and comments."},
+    {"ai": "Compare them with what was saved. Say which numbers are missing for which network; a missing one is not zero."}
+   ],
+   "pass": "Every post that is really up is counted as up, a refused one shows the network's reason, and the two posts' numbers are close to what the app shows now.",
+   "undo": "Nothing to undo.",
+   "if_fails": {
+    "say": "Write down the network and the number that is wrong or blank. One network's names for its numbers may have changed.",
+    "look": [".claude/skills/check-results/SKILL.md", "smf/posting/results.py", "smf/posting/metricool.py"]
+   }
+  },
+  {
+   "id": "scores-against-your-usual",
+   "group": "public",
+   "scope": "brand",
+   "name": "Your last videos, scored against your own usual",
+   "why": "The score decides what you make more of. It should agree with what you see in the app.",
+   "needs": ["at least five videos on one account, made through the Factory, up for seven days or more, with their numbers saved"],
+   "cost": "Nothing.",
+   "changes": "Nothing. It reads the numbers already saved here.",
+   "steps": [
+    {"ai": "Show the scores.", "run": "factory.py results --brand <id> --only summary"},
+    {"person": "In the app, put those videos in order of views. Is the middle one close to what it calls your usual, and is the best one the best?"}
+   ],
+   "pass": "The usual is close to the middle video's views, the order matches the app, and anything left out is named with a reason.",
+   "undo": "Nothing to undo.",
+   "if_fails": {
+    "say": "Look at which videos were counted: one posted on several networks counts once, and photos are left out.",
+    "look": [".claude/skills/check-results/SKILL.md", "smf/posting/score.py"]
+   }
+  },
+  {
+   "id": "website-visits",
+   "group": "public",
+   "scope": "brand",
+   "name": "Which posts bring visits and leads",
+   "why": "Views do not pay. This shows which posts send people to the website, and it only works if the network and the website's analytics keep the tag on the link.",
+   "needs": ["the website's address in the brand's settings", "website analytics that can export visits by utm_content, such as Google Analytics", "one post with a tagged link that went out two days ago or more, on Facebook or LinkedIn"],
+   "cost": "Nothing.",
+   "changes": "Nothing on any account. The numbers are saved in this brand's folder.",
+   "steps": [
+    {"person": "Open that post in the network's own app, tap its link, and check that the right page opens."},
+    {"person": "In the analytics, make a report of visits by utm_content from the day the post went up until today, and export it as CSV."},
+    {"ai": "Preview what was found for which post, and read out every line that matched no post.", "run": "factory.py results --brand <id> --visits-file \"<path of the file>\""},
+    {"ai": "Save it.", "run": "factory.py results --brand <id> --visits-file \"<path of the file>\" --confirm"},
+    {"ai": "Show visits and leads beside the views.", "run": "factory.py results --brand <id> --only summary"}
+   ],
+   "pass": "The link opens the right page, the preview names the right post, and its visits are the number the analytics shows.",
+   "undo": "Nothing to undo. A later file with better numbers takes their place.",
+   "if_fails": {
+    "say": "If the file is refused, write down its column names: the tool says which option names the right one. If the post has no visits at all, open its link yourself and see whether the tag is still in the address.",
+    "look": [".claude/skills/check-results/website-visits.md", "smf/posting/visits.py", "smf/studio/links.py"]
+   }
+  },
+  {
+   "id": "tiktok-video",
+   "group": "public",
+   "scope": "brand",
+   "name": "One plain video on TikTok, without touching the phone",
+   "why": "Metricool's help pages say TikTok videos can publish by themselves. Nobody has confirmed it for the way the Factory sends them. If it is not so, somebody has to tap publish each time.",
+   "needs": ["a TikTok account connected in Metricool", "one finished video with no added TikTok music, that you are happy to have public", "the phone with the Metricool app, in case it asks for a tap"],
+   "cost": "Nothing on top of the Metricool plan.",
+   "changes": "One video goes out in public on TikTok, with comments, duets and stitches allowed.",
+   "steps": [
+    {"person": "Say what kind of account it is: personal, creator or business (TikTok's own settings show it). Approve the video and its words in a batch of its own."},
+    {"ai": "Preview. TikTok removes line breaks, so read the words as one paragraph.", "run": "factory.py schedule --brand <id> --batch <batch> --limit 1"},
+    {"ai": "Book it for a time when somebody can watch.", "run": "factory.py schedule --brand <id> --batch <batch> --limit 1 --confirm"},
+    {"person": "At that time, do nothing on the phone. Look whether the video goes up, and whether other people can see it."},
+    {"ai": "Look what Metricool reports for it.", "run": "factory.py results --brand <id>"},
+    {"ai": "Look again two days later and say which numbers came back and which are blank.", "run": "factory.py results --brand <id>"}
+   ],
+   "pass": "It went up by itself at its time, in public, and the results say it went out. Put the kind of account and any blank numbers in the note.",
+   "undo": "Before: take it back. After: delete it in the TikTok app.",
+   "if_fails": {
+    "say": "If the phone asked for a tap, it is not published until somebody taps. Say so before using TikTok any further, and leave the test-and-promote loop off.",
+    "look": [".claude/skills/post/tiktok-findings.md", "smf/posting/metricool.py", "smf/posting/results.py"]
+   }
+  },
+  {
+   "id": "tiktok-pictures",
+   "group": "public",
+   "scope": "brand",
+   "name": "A set of pictures on TikTok",
+   "why": "The Factory draws its pictures in one format and relies on Metricool to turn them into one TikTok takes. That has not been seen working.",
+   "needs": ["the TikTok video test passed", "one approved set of pictures you are happy to have public"],
+   "cost": "Nothing on top of the Metricool plan.",
+   "changes": "One set of pictures goes out in public on TikTok.",
+   "steps": [
+    {"person": "Approve the pictures and their words, in a batch of their own."},
+    {"ai": "Preview.", "run": "factory.py schedule --brand <id> --batch <batch> --limit 1"},
+    {"ai": "Book it.", "run": "factory.py schedule --brand <id> --batch <batch> --limit 1 --confirm"},
+    {"person": "At its time, look on TikTok: every picture, in order, sharp, nothing cut off, and no tap needed."}
+   ],
+   "pass": "All the pictures are up in the right order, readable, and nobody had to tap anything.",
+   "undo": "Before: take it back. After: delete it in the TikTok app.",
+   "if_fails": {
+    "say": "Keep TikTok to videos and post picture sets by hand from the ready-to-post folder until this is fixed.",
+    "look": [".claude/skills/post/tiktok-findings.md", "smf/posting/metricool.py"]
+   }
+  },
+  {
+   "id": "youtube-private-upload",
+   "group": "youtube",
+   "scope": "brand",
+   "name": "A long video on YouTube, kept private",
+   "why": "A long video has a title, a picture, chapters and settings that all have to arrive. Private means only you can see it while you look.",
+   "needs": ["the YouTube channel connected in Metricool", "a finished long video that went through the youtube-video skill, with its four yeses"],
+   "cost": "Nothing on top of the Metricool plan. A large file takes a while to send.",
+   "changes": "One video goes onto the real channel, where only the channel's owner can see it.",
+   "steps": [
+    {"person": "Say yes to the finished video, its picture and its words. Leave the first comment out this time: a private video has nobody to read it."},
+    {"ai": "Show exactly what would go out. Check that it says private.", "run": "factory.py youtube publish --brand <id> --video <video id> --when \"<YYYY-MM-DD HH:MM>\" --privacy private"},
+    {"ai": "Send it, and keep the computer awake until it finishes.", "run": "factory.py youtube publish --brand <id> --video <video id> --when \"<YYYY-MM-DD HH:MM>\" --privacy private --confirm"},
+    {"person": "After its time, open YouTube Studio. Look at who can see it, the title, the picture, the description, the chapters, the tags and the made-for-kids answer."}
+   ],
+   "pass": "It is on the right channel, marked private, and plays to the end with the right title, picture, description and chapters.",
+   "undo": "Before its time: take it back like any other booked post. After: delete it in YouTube Studio.",
+   "if_fails": {
+    "say": "If it is public, set it to private in YouTube Studio straight away. If the file was refused, use `--by-hand` for the ready-to-upload folder.",
+    "look": [".claude/skills/youtube-video/SKILL.md", "smf/youtube/publish.py", "smf/posting/metricool.py"]
+   }
+  },
+  {
+   "id": "made-scene-thumbnail",
+   "group": "youtube",
+   "scope": "brand",
+   "name": "A made background for a thumbnail",
+   "why": "The picture has to leave room for the words and still be clear at the size of a stamp. Only a real one shows that.",
+   "needs": ["an OpenAI key in the keys file", "a long video already started in the Factory"],
+   "cost": "A few cents for each try, on your own OpenAI account. The estimate is shown before anything is sent.",
+   "changes": "Nothing on a social account. The words describing the scene go to OpenAI.",
+   "steps": [
+    {"ai": "Show the price and the exact words that would be sent.", "run": "factory.py youtube thumbnail --brand <id> --video <video id> --scene \"<one object or place, and the light>\""},
+    {"ai": "Make it.", "run": "factory.py youtube thumbnail --brand <id> --video <video id> --scene \"<one object or place, and the light>\" --confirm"},
+    {"ai": "Draw the thumbnail on it, the way the youtube-video skill says."},
+    {"person": "Look at it small. Can you read it, and is there nobody in it?"}
+   ],
+   "pass": "One background came back with room for the words and nobody in it, the thumbnail passed its checks, and the person would use it.",
+   "undo": "Do not choose it. The money for that try is spent.",
+   "if_fails": {
+    "say": "Every new try is a new charge and needs its own yes.",
+    "look": [".claude/skills/youtube-video/SKILL.md", "smf/youtube/thumbnail.py", "playbooks/youtube-packaging.md"]
+   }
+  },
+  {
+   "id": "made-presenter-picture",
+   "group": "youtube",
+   "scope": "brand",
+   "name": "A made picture of the presenter for a thumbnail",
+   "why": "It has to look like the real person, not somebody similar. Only they can judge that.",
+   "needs": ["an OpenAI key in the keys file", "the presenter here, an adult, saying yes for themselves", "one of their real photos on the brand's list"],
+   "cost": "A few cents for each try, on your own OpenAI account. The estimate is shown before anything is sent.",
+   "changes": "Nothing on a social account. The presenter's own photo goes to OpenAI.",
+   "steps": [
+    {"person": "The presenter answers: may we make pictures that show you in scenes that did not happen?"},
+    {"ai": "Record their answer in their words.", "run": "factory.py youtube presenter --brand <id> --made-scenes yes --who <identity id> --said \"<their words>\" --adult yes"},
+    {"ai": "Show the price and what would be sent.", "run": "factory.py youtube thumbnail --brand <id> --video <video id> --person-scene \"<expression, one object, the light>\" --photo \"<the listed photo>\""},
+    {"ai": "Make it.", "run": "factory.py youtube thumbnail --brand <id> --video <video id> --person-scene \"<expression, one object, the light>\" --photo \"<the listed photo>\" --confirm"},
+    {"person": "The presenter looks at the face, the hands and the clothes. Is that really you?"}
+   ],
+   "pass": "The presenter says it is their face and they are happy to be seen like that, and the thumbnail passed its checks.",
+   "undo": "Record a no with `--made-scenes no`: that also stops the pictures already made. The photo has already been sent.",
+   "if_fails": {
+    "say": "If it is not their face, use their real photo cut out instead. That layout is free.",
+    "look": [".claude/skills/youtube-video/SKILL.md", "smf/youtube/presenter.py", "smf/youtube/thumbnail.py"]
+   }
+  },
+  {
+   "id": "wrong-takes-cut",
+   "group": "tools",
+   "scope": "brand",
+   "name": "Wrong takes cut from a video you filmed yourself",
+   "why": "It decides which of your words go. On a real take it can miss a stumble, or offer to cut a line you repeated on purpose.",
+   "needs": ["one real video of one person talking, with a few lines said again", "an ElevenLabs key in the keys file", "the video tools"],
+   "cost": "The transcript costs a little for each hour of sound. The amount is shown before anything is sent.",
+   "changes": "Nothing on a social account. The sound goes to ElevenLabs. Your original video is not touched.",
+   "steps": [
+    {"ai": "Show the cost of the transcript.", "run": "factory.py transcribe --brand <id> --recording \"<recording>\" --media \"<file>\""},
+    {"ai": "Make the transcript.", "run": "factory.py transcribe --brand <id> --recording \"<recording>\" --media \"<file>\" --confirm"},
+    {"ai": "Write a cut list with one clip of the whole take (make-clips), then make the first cut.", "run": "factory.py rough-cut --brand <id> --recording \"<recording>\""},
+    {"ai": "List the wrong takes. This cuts nothing.", "run": "factory.py fine-cut --brand <id> --recording \"<recording>\" --retakes"},
+    {"person": "Go through the list. Say which to keep in, and which stumbles you remember that are not on it."},
+    {"ai": "Cut the ones they agreed to.", "run": "factory.py fine-cut --brand <id> --recording \"<recording>\" --retakes --confirm"},
+    {"ai": "Listen to the result with the second speech tool.", "run": "factory.py validate-cuts --brand <id> --recording \"<recording>\""},
+    {"person": "Watch the whole clip with the sound on."}
+   ],
+   "pass": "Every wrong take on the agreed list is gone, no good line is missing, and the joins do not jump. Put any stumble it missed in the note.",
+   "undo": "Run the fine cut again without `--retakes`: everything comes back.",
+   "if_fails": {
+    "say": "Write down the exact words around the mistake: the phrases it knows are built in.",
+    "look": [".claude/skills/make-clips/SKILL.md", "smf/video/retakes.py", "smf/video/fine_cut.py"]
+   }
+  },
+  {
+   "id": "listen-after-levelling",
+   "group": "tools",
+   "scope": "brand",
+   "name": "Listen to one clip after its sound was evened out",
+   "why": "A meter can say the loudness is right while a voice sounds squashed or the music is too loud. That takes ears.",
+   "needs": ["one real recording already cut into a clip", "headphones and a phone", "the video tools"],
+   "cost": "Nothing. It runs on this computer.",
+   "changes": "Nothing on any account.",
+   "steps": [
+    {"ai": "Plan one version.", "run": "factory.py variants plan --brand <id> --recording \"<recording>\" --clip <clip> --versions 1"},
+    {"ai": "Make it.", "run": "factory.py variants render --brand <id> --recording \"<recording>\" --clip <clip>"},
+    {"ai": "Check the file.", "run": "factory.py variants verify --brand <id> --recording \"<recording>\" --clip <clip>"},
+    {"person": "Play it on the phone, then in headphones, right after a video you like from somebody else. Listen to the quietest and the loudest sentence."}
+   ],
+   "pass": "It is about as loud as the other video, the voice sounds natural from start to end, and nothing crackles, pumps or drowns the voice.",
+   "undo": "Nothing to undo. The cut it was made from is not changed.",
+   "if_fails": {
+    "say": "Say at what second it sounds wrong, and whether it is the voice or the music.",
+    "look": ["playbooks/sound.md", "smf/video/variants.py", "smf/video/sounds.py"]
+   }
+  },
+  {
+   "id": "graphics-with-disclaimer",
+   "group": "tools",
+   "scope": "brand",
+   "name": "Moving graphics on a clip that must show a disclaimer",
+   "why": "The graphics and the disclaimer share one small screen. On real footage the disclaimer has to stay readable from the first second to the last.",
+   "needs": ["a brand in a regulated field, with its disclaimer in its settings", "one real clip marked as needing a sign-off, and the person who signs", "the video tools"],
+   "cost": "No money. It is a large piece of work for your AI, so it uses a good part of your AI plan's allowance.",
+   "changes": "Nothing on any account.",
+   "steps": [
+    {"ai": "Write the page the graphics are designed from, then design them.", "run": "factory.py motion contract --brand <id> --recording \"<recording>\" --clip <clip>"},
+    {"ai": "Check them and fix what it refuses.", "run": "factory.py motion check --brand <id> --recording \"<recording>\" --clip <clip>"},
+    {"ai": "Plan the clip's versions.", "run": "factory.py variants plan --brand <id> --recording \"<recording>\" --clip <clip>"},
+    {"ai": "Make the preview.", "run": "factory.py motion preview --brand <id> --recording \"<recording>\" --clip <clip>"},
+    {"person": "The person who signs watches it on a phone, once for the graphics and once for the disclaimer only."},
+    {"ai": "Only on their yes, record it.", "run": "factory.py motion approve --brand <id> --recording \"<recording>\" --clip <clip> --by \"<their name>\""},
+    {"ai": "Make the versions as stamped previews, for the same person to watch once more.", "run": "factory.py variants render --brand <id> --recording \"<recording>\" --clip <clip> --preview"}
+   ],
+   "pass": "The disclaimer is on screen and readable the whole time, no graphic touches it or the face, and each graphic arrives with its words.",
+   "undo": "Plan the clip again with `--plain` to leave the graphics off.",
+   "if_fails": {
+    "say": "Say at what second, and what covers what. Never use the clip without its disclaimer.",
+    "look": ["playbooks/motion-clips.md", "smf/video/motion_clip.py", "smf/video/overlays.py"]
+   }
+  },
+  {
+   "id": "words-from-reels",
+   "group": "tools",
+   "scope": "computer",
+   "name": "The spoken words of a creator's Reels",
+   "why": "Which part of the answer holds the words could not be confirmed without paying for a run, so the Factory uses a best guess.",
+   "needs": ["an Apify key in the keys file", "one public Instagram account that talks in its videos"],
+   "cost": "A few cents of Apify credit. The estimate is shown before anything runs.",
+   "changes": "Nothing on any social account. It reads public videos.",
+   "steps": [
+    {"ai": "Show the price for five videos.", "run": "factory.py research creator --brand <id> --handle <account> --platform instagram --limit 5 --transcripts"},
+    {"ai": "Run it.", "run": "factory.py research creator --brand <id> --handle <account> --platform instagram --limit 5 --transcripts --confirm"},
+    {"person": "Play one of those videos and compare what is said with the words that came back."}
+   ],
+   "pass": "The page counts words for the videos that have talking in them, and one of them matches what you hear.",
+   "undo": "Nothing to undo. The credit is spent.",
+   "if_fails": {
+    "say": "If the words are empty, compare `their_fields_seen` in that run's record with the names in the actor file and correct the name there. Do not pay for a second run before that.",
+    "look": ["smf/research/apify_actors.json", "smf/research/apify.py", ".claude/skills/research/SKILL.md"]
+   }
+  },
+  {
+   "id": "videos-to-comment-on",
+   "group": "tools",
+   "scope": "brand",
+   "name": "Find videos worth commenting on",
+   "why": "The four paid searches behind it were set up from their public pages and have never been run. The first real list shows whether they return what the pages say.",
+   "needs": ["an Apify account with its key in the keys file", "what the brand does and who for, in its settings"],
+   "cost": "Under a dollar for one word on TikTok and Instagram, charged by Apify. The preview says the most it can be. These prices are estimates, so compare them with the real charge.",
+   "changes": "Nothing on any account. It never comments, likes or follows. The list is saved in this brand's folder.",
+   "steps": [
+    {"ai": "Show what to pick a search word from. This is free.", "run": "factory.py research comments --brand <id>"},
+    {"ai": "Preview one word, and say the estimate and the most it can cost.", "run": "factory.py research comments --brand <id> --term \"<one word>\" --check 4"},
+    {"ai": "Run it.", "run": "factory.py research comments --brand <id> --term \"<one word>\" --check 4 --confirm"},
+    {"person": "Open the list and three of its videos. Compare the views, the number of comments and the day with what the app shows."},
+    {"person": "Open the run in Apify and read out what it really cost."}
+   ],
+   "pass": "The list has videos from both networks on the right subject, their numbers are close to the app's, comments were read, and the charge was not above the most that was said.",
+   "undo": "Nothing to undo. The charge cannot be taken back.",
+   "if_fails": {
+    "say": "Write down which of the four searches came back empty or cost more. Each one's settings and price are one entry in the table of searches.",
+    "look": [".claude/skills/research/comment-targets.md", "smf/research/apify_actors.json", "smf/research/comment_targets.py"]
+   }
+  },
+  {
+   "id": "brand-on-second-computer",
+   "group": "tools",
+   "scope": "brand",
+   "name": "Bring a brand back from its private home",
+   "why": "A backup nobody has ever opened is a hope, not a backup.",
+   "needs": ["the brand already has a private home (the save-brand skill)", "a second computer with the Factory installed and access to that home"],
+   "cost": "Nothing.",
+   "changes": "Saving sends this brand's files to its private home. The second computer gets a copy. Nothing goes to a social account.",
+   "steps": [
+    {"ai": "On this computer, show what is waiting to be saved.", "run": "factory.py backup --brand <id>"},
+    {"ai": "Save it.", "run": "factory.py backup --brand <id> --confirm"},
+    {"ai": "On the second computer, show what would come.", "run": "factory.py backup --brand <id> --from <address>"},
+    {"ai": "Bring it.", "run": "factory.py backup --brand <id> --from <address> --confirm"},
+    {"ai": "On the second computer, see that the brand is whole.", "run": "factory.py posting --brand <id>"},
+    {"person": "Compare both: the same posts, scripts and next step. Recordings and finished videos stay behind on purpose."}
+   ],
+   "pass": "The second computer shows the same brand at the same point. Only video, sound, very large files and the private journal are missing.",
+   "undo": "Delete the brand's folder on the second computer. Book posts from one computer only.",
+   "if_fails": {
+    "say": "Do not delete anything on the first computer. Read out what it says stayed behind.",
+    "look": [".claude/skills/save-brand/SKILL.md", "smf/backup.py"]
+   }
+  },
+  {
+   "id": "key-protection-in-your-ai",
+   "group": "tools",
+   "scope": "computer",
+   "name": "Your AI app: the key protection, and a full practice run",
+   "why": "Not every AI app has been tried, and in some the key protection has never been seen stopping a command. The table in SERVICES.md says which.",
+   "needs": ["the AI app you use"],
+   "cost": "Nothing on top of your AI plan.",
+   "changes": "Nothing. The practice uses the made-up bakery and stops before anything is sent.",
+   "steps": [
+    {"ai": "Do the harmless check in AGENTS.md under \"How well keys are protected in your tool\". Say on only if you saw it block."},
+    {"ai": "Write one post for the bakery and put it in a batch, following write-posts."},
+    {"ai": "Open the review page.", "run": "factory.py review --brand maple-and-main"},
+    {"person": "Approve it, then change one word. Look whether the approval is gone."},
+    {"ai": "Say what you would do next to send it, and stop. Send nothing."}
+   ],
+   "pass": "The key check was seen blocking the command, the page opened, the change cancelled the approval, and your AI waited for a yes before sending. Put the app's name in the note.",
+   "undo": "Delete the practice batch from the bakery's folder.",
+   "if_fails": {
+    "say": "If the key check did not block, take the keys out of the folder until it does (HELP.md, \"Check your key protection\").",
+    "look": ["AGENTS.md", "HELP.md", "smf/services.json"]
+   }
+  },
+  {
+   "id": "windows-double-click",
+   "group": "tools",
+   "scope": "computer",
+   "name": "Windows: open Mission Control from the Start menu",
+   "why": "It was built and tested without a real Windows computer in front of anybody.",
+   "needs": ["a Windows computer. On a Mac, skip this one"],
+   "cost": "Nothing.",
+   "changes": "One shortcut in your own Start menu.",
+   "steps": [
+    {"ai": "Say what it would add.", "run": "factory.py boards --app"},
+    {"ai": "Add it.", "run": "factory.py boards --app --confirm"},
+    {"person": "Find it in the Start menu and open it. Close the page and open it a second time."}
+   ],
+   "pass": "The page opens both times, with every brand on it.",
+   "undo": "`factory.py boards --app off --confirm` removes the shortcut and nothing else.",
+   "if_fails": {
+    "say": "Write down the exact words on the screen, then open the page without the shortcut: `factory.py boards`.",
+    "look": [".claude/skills/review/all-brands.md", "smf/board_all/appicon.py"]
+   }
+  },
+  {
+   "id": "message-funnel",
+   "group": "addons",
+   "scope": "brand",
+   "name": "The message funnel, live on one quiet post",
+   "why": "It answers real people by itself. It has to be right with one friendly tester before a post asks anyone to comment.",
+   "needs": ["GoHighLevel or ManyChat, both paid, connected to a professional Instagram account", "a second Instagram account to test from", "one named person who answers replies", "one quiet post that nobody is being sent to"],
+   "cost": "The plan of the tool you use. Nothing extra for the test.",
+   "changes": "The automation is switched on for one post. Anybody who comments the word there gets a public reply and a private message.",
+   "steps": [
+    {"ai": "Follow the dm-funnel skill to a plan with every message approved, then check it.", "run": "factory.py funnel check --brand <id>"},
+    {"ai": "Write the build sheet, the test script and the results sheet.", "run": "factory.py funnel build --brand <id>"},
+    {"person": "Build it in your tool, all switched off. Then switch it on for the one quiet post only. That is a live change with its own yes."},
+    {"person": "From the second account, follow the test script: comment, tap, answer, and write STOP. Fill in only what you really saw."},
+    {"ai": "See what still stands in the way. Do not open it to other posts as part of this test.", "run": "factory.py funnel ready --brand <id>"}
+   ],
+   "pass": "Every line of the test script was seen working from the second account, STOP stopped it, the named person got the notification, and the last check lists nothing open.",
+   "undo": "Switch the automation off in your tool: the build sheet's \"To pause everything\" says how. Messages already sent cannot be taken back.",
+   "if_fails": {
+    "say": "Pause everything first, then look. The playbook lists what nobody could confirm about these tools.",
+    "look": [".claude/skills/dm-funnel/SKILL.md", "playbooks/dm-funnel.md", "smf/addons/dm_funnel.py"]
+   }
+  },
+  {
+   "id": "reel-in-edits-app",
+   "group": "addons",
+   "scope": "computer",
+   "name": "A Reel finished in Instagram's Edits app",
+   "why": "The Factory steers another company's app, and that app can change without notice.",
+   "needs": ["a Mac with Apple silicon and macOS 15.1 or later. On Windows, skip this one", "Instagram's free Edits app, signed in, with its automation switch on", "one real video of one person talking, filmed on a phone"],
+   "cost": "Nothing.",
+   "changes": "The project is kept in the Edits app under your Instagram sign-in. Nothing is posted.",
+   "steps": [
+    {"ai": "See whether the app is there and answers.", "run": "factory.py reels check"},
+    {"ai": "Bring the video in. It works on a copy.", "run": "factory.py reels new --brand <id> --video \"<file>\" --name <name>"},
+    {"ai": "Read the takes and choose the good ones.", "run": "factory.py reels takes --brand <id> --name <name>"},
+    {"ai": "Cut.", "run": "factory.py reels cut --brand <id> --name <name> --keep \"<word numbers>\""},
+    {"ai": "Finish it with a title that person said yes to.", "run": "factory.py reels finish --brand <id> --name <name> --title \"<title>\""},
+    {"person": "Watch the finished video on a phone: the cuts, the captions, the title, the sound."}
+   ],
+   "pass": "A finished upright video came out, no good line is missing, the captions match the words, and the original file is unchanged.",
+   "undo": "`factory.py reels remove --brand <id> --name <name>` shows what would go. With `--confirm` it deletes only the test project and its copy.",
+   "if_fails": {
+    "say": "If the app answered differently, Instagram has changed it. Use the way without the app, and write down what it said.",
+    "look": [".claude/skills/edit-reel/SKILL.md", "smf/addons/reels/app.py", "smf/addons/reels/flow.py"]
+   }
+  },
+  {
+   "id": "shared-folder",
+   "group": "addons",
+   "scope": "computer",
+   "name": "Finished work into a shared folder",
+   "why": "A copied file is not an uploaded file. Somebody on the other side has to open it.",
+   "needs": ["Google Drive, Dropbox or OneDrive installed and signed in on this computer", "one approved piece of work", "somebody who can open the shared folder from their own account"],
+   "cost": "Nothing, as long as the online storage has room.",
+   "changes": "Files are added to the shared folder. Everybody it is shared with can see them.",
+   "steps": [
+    {"ai": "Show the likely folders.", "run": "factory.py deliver setup --brand <id>"},
+    {"person": "Choose the folder and say who can see it."},
+    {"ai": "Look at that folder and read out any warning.", "run": "factory.py deliver setup --brand <id> --folder \"<folder>\""},
+    {"ai": "Save the choice.", "run": "factory.py deliver setup --brand <id> --folder \"<folder>\" --confirm"},
+    {"ai": "Show what would be copied and what is left out.", "run": "factory.py deliver send --brand <id> --clips \"<recording>\""},
+    {"ai": "Copy it.", "run": "factory.py deliver send --brand <id> --clips \"<recording>\" --confirm"},
+    {"person": "Wait until the app's own menu says it is up to date. Then the other person opens one video from their own account."},
+    {"ai": "Check that everything is still there.", "run": "factory.py deliver check --brand <id>"}
+   ],
+   "pass": "The other person opened and played a file from their own account, only approved work is there, and the check finds nothing missing.",
+   "undo": "Delete the test folder in the shared folder by hand. The Factory never deletes there.",
+   "if_fails": {
+    "say": "Look first whether the app is running, signed in and has room.",
+    "look": [".claude/skills/deliver-to-drive/SKILL.md", "smf/addons/deliver.py", "smf/addons/shared_folder.py"]
+   }
+  },
+  {
+   "id": "creator-study",
+   "group": "addons",
+   "scope": "computer",
+   "name": "Study one creator's page",
+   "why": "It reads somebody else's site, which can refuse or change at any time.",
+   "needs": ["an Apify key in the keys file", "the link to one creator's public page", "the video tools", "an AI that can look at pictures"],
+   "cost": "A few cents of Apify credit. The estimate and the most it can cost are shown first.",
+   "changes": "Nothing on any account. It reads public videos and keeps them on this computer for study only.",
+   "steps": [
+    {"ai": "Show the price.", "run": "factory.py study start --brand <id> --page \"<link>\" --limit 20"},
+    {"ai": "Pull and rank the videos.", "run": "factory.py study start --brand <id> --page \"<link>\" --limit 20 --confirm"},
+    {"person": "Open the creator's page. Are the videos at the top of the list really among their best?"},
+    {"ai": "Fetch the words and stills of three of them. This is free.", "run": "factory.py study look --brand <id> --study <study> --top 3"},
+    {"ai": "Look at every picture, fill in the notes, then check them.", "run": "factory.py study check --brand <id> --study <study>"},
+    {"ai": "Clear the downloaded videos away.", "run": "factory.py study clear --brand <id> --study <study>"}
+   ],
+   "pass": "The views match the page, the best three came with words and clear stills, and the check is clean.",
+   "undo": "The last step deletes the downloads. The credit is spent.",
+   "if_fails": {
+    "say": "If the site refuses, stop. Do not keep trying. The person can save one video themselves and it can be studied from the file.",
+    "look": [".claude/skills/study-creator/SKILL.md", "smf/addons/creator_study/study.py", "smf/research/apify_actors.json"]
+   }
+  },
+  {
+   "id": "answer-video-voice",
+   "group": "addons",
+   "scope": "brand",
+   "name": "An answer video in a voice made with AI",
+   "why": "Whether a made voice sounds right, says the names right and fits the pictures can only be heard.",
+   "needs": ["an ElevenLabs key in the keys file and a voice you may use", "one question the brand can answer from its own facts", "the video tools"],
+   "cost": "A few cents of ElevenLabs credit for one short video. The estimate is shown before anything is sent.",
+   "changes": "Nothing on a social account. The script's words go to ElevenLabs.",
+   "steps": [
+    {"ai": "Follow the answer-video skill to a checked script and a chosen voice, then draw the pictures.", "run": "factory.py answer-video preview --brand <id> --batch <batch> --name <video>"},
+    {"person": "Look at the pictures, read every word, and say yes or no."},
+    {"ai": "Only on their yes, record it.", "run": "factory.py answer-video approve --brand <id> --batch <batch> --name <video> --by \"<their name>\""},
+    {"ai": "Show the cost of the voice.", "run": "factory.py answer-video speak --brand <id> --batch <batch> --name <video>"},
+    {"ai": "Make the voice.", "run": "factory.py answer-video speak --brand <id> --batch <batch> --name <video> --confirm"},
+    {"ai": "Put voice, pictures and captions together.", "run": "factory.py answer-video render --brand <id> --batch <batch> --name <video>"},
+    {"person": "Watch it all with the sound on. Listen to every name and number."}
+   ],
+   "pass": "Every name and number is said right, the voice sounds natural, the captions match, and what ElevenLabs shows it used is close to the estimate.",
+   "undo": "Do not deliver it. The credit is spent.",
+   "if_fails": {
+    "say": "A wrong name is fixed with a note on how to say it, and only that line is paid for again.",
+    "look": [".claude/skills/answer-video/SKILL.md", "smf/addons/answer_video/make.py", "smf/video/montage.py"]
+   }
+  },
+  {
+   "id": "job-channels",
+   "group": "jobs",
+   "scope": "computer",
+   "job": "channels",
+   "name": "The daily check of every channel, by itself",
+   "why": "A job that quietly does not run is worse than none, because you think somebody is looking.",
+   "needs": ["the calendar test passed", "the two Metricool keys in the keys file itself, not only in another program", "a computer that is on and logged in at that time", "no other computer or system already doing this check for you"],
+   "cost": "Nothing on top of the Metricool plan.",
+   "changes": "One job is added on this computer. It only reads the calendars and sends nothing.",
+   "steps": [
+    {"person": "Say whether another computer, or another system you use, already does this check. If one does, choose which keeps it and turn the other off there first. Never in two places."},
+    {"ai": "See whether it is already on.", "run": "factory.py channels --all --daily show"},
+    {"ai": "Show what would be added, at a time soon today, and read out every warning.", "run": "factory.py channels --all --daily <HH:MM>"},
+    {"ai": "Add it.", "run": "factory.py channels --all --daily <HH:MM> --confirm"},
+    {"person": "Leave the computer on and logged in past that time, and run no check by hand in between."},
+    {"ai": "See when the last channel check was made.", "run": "factory.py posting --brand <id>"},
+    {"ai": "Look the same way the next morning."}
+   ],
+   "pass": "The last check has the job's own time on it, today and again the next day, and nobody ran it by hand. New trouble also shows a notice called Channel check, once.",
+   "undo": "`factory.py channels --all --daily off --confirm` turns it off.",
+   "if_fails": {
+    "say": "Look at the warnings first: a key that is not in the keys file, or a folder the Mac protects. The job's own log is in the .factory folder, under jobs.",
+    "look": [".claude/skills/check-results/channels.md", "smf/timers.py", "smf/posting/channels.py"]
+   }
+  },
+  {
+   "id": "job-boards",
+   "group": "jobs",
+   "scope": "computer",
+   "job": "boards",
+   "name": "Mission Control, the page of all your brands, always on",
+   "why": "It has to come back by itself after a restart, and it has not been tried on a real Windows computer.",
+   "needs": ["one computer that holds the brands", "no other computer already keeping this page on for the same brands"],
+   "cost": "Nothing.",
+   "changes": "One job is added on this computer. Anyone using this computer could open the page and press its buttons while it is on.",
+   "steps": [
+    {"person": "Say whether another computer already keeps this page on. If one does, turn it off there first. Never in two places."},
+    {"ai": "See whether it is already on.", "run": "factory.py boards --always show"},
+    {"ai": "Show what would be added.", "run": "factory.py boards --always on"},
+    {"ai": "Add it.", "run": "factory.py boards --always on --confirm"},
+    {"person": "Open the address it gives. Then restart the computer, log in, wait a minute and open it again."}
+   ],
+   "pass": "The page opens after the restart without anybody starting it, and shows every brand.",
+   "undo": "`factory.py boards --always off --confirm` turns it off.",
+   "if_fails": {
+    "say": "On Windows, a black window may stay open: closing it stops the page. The job's own log is in the .factory folder, under jobs.",
+    "look": [".claude/skills/review/all-brands.md", "smf/timers.py", "smf/board_all/server.py"]
+   }
+  },
+  {
+   "id": "job-results",
+   "group": "jobs",
+   "scope": "computer",
+   "job": "results",
+   "name": "Saving the numbers of every post each day, by itself",
+   "why": "Metricool keeps a post's numbers for a while only, so a day that is missed cannot be filled in later.",
+   "needs": [
+    "the calendar test passed",
+    "the two Metricool keys in the keys file itself, not only in another program",
+    "a computer that is on and logged in at that time"
+   ],
+   "cost": "Nothing on top of the Metricool plan.",
+   "changes": "One job is added on this computer. It only reads the numbers and sends nothing.",
+   "steps": [
+    {
+     "person": "Say whether another computer, or another system you use, already does this. If one does, choose which keeps it. Never in two places."
+    },
+    {
+     "ai": "See whether it is already on.",
+     "run": "factory.py results --all --daily show"
+    },
+    {
+     "ai": "Show what would be added, at a time soon today, and read out every warning.",
+     "run": "factory.py results --all --daily <HH:MM>"
+    },
+    {
+     "ai": "Add it.",
+     "run": "factory.py results --all --daily <HH:MM> --confirm"
+    },
+    {
+     "person": "Leave the computer on and logged in past that time."
+    },
+    {
+     "ai": "Read the job's own log: today's date, and a line for each brand with how many rows were saved."
+    },
+    {
+     "ai": "Look the same way the next morning."
+    }
+   ],
+   "pass": "The log has a saved line for every brand with a scheduling service, today and again the next day, and nothing was posted or moved.",
+   "undo": "`factory.py results --all --daily off --confirm` turns it off. Numbers already saved stay.",
+   "if_fails": {
+    "say": "Look at the warnings first: a key that is not in the keys file, or a folder the Mac protects. The job's own log is in the .factory folder, under jobs.",
+    "look": [
+     ".claude/skills/check-results/SKILL.md",
+     "smf/timers.py",
+     "smf/posting/daily.py"
+    ]
+   }
+  },
+  {
+   "id": "job-deliver",
+   "group": "jobs",
+   "scope": "computer",
+   "job": "deliver",
+   "name": "Opening Google Drive again when it has stopped, by itself",
+   "why": "When the Drive app stops, finished work sits on this computer and never arrives, and nothing looks wrong.",
+   "needs": [
+    "a brand that delivers into a Google Drive folder on this computer",
+    "the Google Drive app, signed in"
+   ],
+   "cost": "Nothing.",
+   "changes": "One job is added on this computer. It opens the Google Drive app when it is not running, also when you closed it yourself.",
+   "steps": [
+    {
+     "person": "Say whether another computer, or another system you use, already does this. If one does, choose which keeps it. Never in two places."
+    },
+    {
+     "ai": "Show what would be added.",
+     "run": "factory.py deliver watch --all --always on"
+    },
+    {
+     "ai": "Add it.",
+     "run": "factory.py deliver watch --all --always on --confirm"
+    },
+    {
+     "person": "Quit the Google Drive app from its own menu, and leave the computer on for 20 minutes."
+    }
+   ],
+   "pass": "The app is open again within about 16 minutes, and a notice called Google Drive says it had stopped.",
+   "undo": "`factory.py deliver watch --all --always off --confirm` turns it off.",
+   "if_fails": {
+    "say": "If the app came back with no notice, this computer may be blocking notices: the same words are in the job's own log, in the .factory folder, under jobs.",
+    "look": [
+     ".claude/skills/deliver-to-drive/SKILL.md",
+     "smf/timers.py",
+     "smf/addons/drive_app.py"
+    ]
+   }
+  }
+ ]
+}

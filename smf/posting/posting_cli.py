@@ -4,7 +4,8 @@ unless --confirm is given.
     accounts   see what the scheduling service has; link a brand's identities to it by id
     schedule   send one approved batch through the gates and the ledger
     results    did it go out, and how did it do (only ever reads from the service); also records
-               posts put up by hand and the numbers typed in for them, on this computer only
+               posts put up by hand, the numbers typed in for them, and the website visits and
+               leads a person brings in, on this computer only
     shorts     plan one short a day from the brand's video inbox; send a saved shorts batch
     promote    the optional test-and-promote loop (does nothing unless the brand turned it on)
 
@@ -19,11 +20,13 @@ import argparse
 from smf import brands
 from smf.brands import BrandError
 from smf.posting import accounts as A
+from smf.posting import daily
 from smf.posting import hand_posted as H
 from smf.posting import promote as PR
 from smf.posting import results as R
 from smf.posting import send as SEND
 from smf.posting import shorts as SH
+from smf.posting import visits as VI
 from smf.posting.ledger import LedgerError
 from smf.posting.provider import ProviderError
 from smf.posting.state import StateError
@@ -131,7 +134,10 @@ def cli_schedule(args):
 
 # ----------------------------------------------------------------------------- results
 def cli_results(args):
-    ap = _parser("results", "Did it go out, and how did it do. Only ever reads from the scheduling service.")
+    if daily.wanted(args):
+        return daily.cli(args)
+    ap = _parser("results", "Did it go out, and how did it do. Only ever reads from the scheduling service. With --all, or "
+                            "--daily HH:MM, it only saves the numbers: for every brand, or every day by itself.")
     ap.add_argument("--days", type=int, default=30, help="how far back to look (default 30)")
     ap.add_argument("--only", choices=("reconcile", "health", "harvest", "summary"),
                     help="run one part instead of all four")
@@ -147,14 +153,20 @@ def cli_results(args):
     ap.add_argument("--numbers", metavar="POST_ID", help="save numbers for a post put up by hand: name=number ...")
     ap.add_argument("--numbers-sheet", nargs="?", const="", metavar="FILE",
                     help="write a sheet of posts put up by hand to fill in; with a FILE, read the filled sheet")
+    ap.add_argument("--visits-file", metavar="FILE", help="read website visits and leads per post from a CSV export "
+                                                          "with one line per tag (utm_content)")
+    ap.add_argument("--visits", metavar="POST_ID", help="save website numbers for one post: visits=40 leads=3")
+    for what in ("tag", "visits", "leads"):
+        ap.add_argument("--%s-column" % what, metavar="HEADING", help="with --visits-file: the column that holds the %s" % what)
     ap.add_argument("--batch", help="with the options above: the batch file, when two batches share a post id")
-    ap.add_argument("measures", nargs="*", metavar="NAME=NUMBER", help="with --numbers, e.g. views=1200 likes=40")
+    ap.add_argument("measures", nargs="*", metavar="NAME=NUMBER", help="with --numbers, e.g. views=1200 likes=40; "
+                                                                          "with --visits, e.g. visits=40 leads=3")
     ap.add_argument("--confirm", action="store_true",
-                    help="needed for --settle and for saving anything about posts put up by hand")
+                    help="needed for --settle and for saving any numbers or posts put up by hand")
     a = ap.parse_args(args)
 
     def by_hand(brand):
-        # Posts put up by hand: everything stays on this computer, and no scheduling service is needed.
+        # Posts put up by hand, and website numbers: everything stays on this computer, and no scheduling service is needed.
         if a.by_hand:
             if not a.url:
                 print("Give the post's link with --url, copied from the post itself.")
@@ -164,6 +176,11 @@ def cli_results(args):
             out = H.withdraw(brand, a.withdraw, batch=a.batch, confirm=a.confirm)
         elif a.numbers:
             out = H.save_numbers(brand, a.numbers, a.measures, batch=a.batch, confirm=a.confirm)
+        elif a.visits:
+            out = VI.save_typed(brand, a.visits, a.measures, batch=a.batch, confirm=a.confirm)
+        elif a.visits_file:
+            out = VI.from_export(brand, a.visits_file, {"tag": a.tag_column, "visits": a.visits_column,
+                                                        "leads": a.leads_column}, confirm=a.confirm)
         elif a.numbers_sheet:
             out = H.read_sheet(brand, a.numbers_sheet, confirm=a.confirm)
         else:
@@ -173,10 +190,11 @@ def cli_results(args):
 
     def work():
         brand = brands.load(a.brand)
-        if a.measures and not a.numbers:
-            print("Numbers like %s go with --numbers <post id>." % a.measures[0])
+        if a.measures and not (a.numbers or a.visits):
+            print("Numbers like %s go with --numbers <post id>, or --visits <post id> for website visits and leads."
+                  % a.measures[0])
             return 1
-        if a.by_hand or a.withdraw or a.numbers or a.numbers_sheet is not None:
+        if a.by_hand or a.withdraw or a.numbers or a.visits or a.visits_file or a.numbers_sheet is not None:
             return by_hand(brand)
         if A.provider_name(brand) == "none" and a.only in (None, "summary"):
             print("%s posts by hand, with no scheduling service, so this shows what is saved on this computer."
@@ -209,12 +227,27 @@ def cli_results(args):
                       "settle it with --settle." % post_id)
             # Say WHY each one is still open, rather than calling them all "too recent".
             if rep["too_soon"]:
-                print("  %d send(s) are too recent to settle yet. Check again in a quarter of an hour."
+                print("  %d send(s) or pull-back(s) are too recent to settle yet. Check again in a quarter of an hour."
                       % len(rep["too_soon"]))
             for item in rep["could_not_check"]:
                 print("  '%s' could not be checked against the service's calendar this time, so it was left as it "
                       "is: %s" % (item["post_id"], item["why"]))
-            named = set(rep["too_soon"]) | {item["post_id"] for item in rep["could_not_check"]}
+            for post_id in rep["withdrawn"]:
+                print("  '%s' was taken back: it is not booked any more, and needs approving again before it can go out."
+                      % post_id)
+            for post_id in rep["book_again"]:
+                rc = 1
+                print("  '%s' is off the calendar and approved with its new first comment, and NOT booked again yet. To book "
+                      "it: factory.py first-comment --brand %s --booked --confirm" % (post_id, brand.id))
+            for post_id, why in rep["still_booked"]:
+                rc = 1
+                print("  '%s' was NOT taken back: %s." % (post_id, why))
+            for post_id in rep["ask_person"]:
+                rc = 1
+                print("  '%s' is not on the service's calendar, but that does not prove it never went out. Look on the "
+                      "network itself and in the service, then settle it with --settle: --arrived no if it is in "
+                      "neither, --arrived yes if you see it." % post_id)
+            named = set(rep["too_soon"] + rep["ask_person"]) | {item["post_id"] for item in rep["could_not_check"]}
             rest = [p for p in rep["still_waiting"] if p not in named]
             if rest:
                 print("  %d send(s) are still waiting to be settled. Check again in a quarter of an hour."
@@ -316,6 +349,9 @@ def cli_promote(args):
                                         ", ".join("%s %s" % (p["time"], p["video"]) for p in wave["posts"])))
             for d in plan["deferred"] + plan["needs_a_look"]:
                 print("  '%s' was left out: %s." % (d["clip"], d["why"]))
+            if not plan["waves"] and not plan["deferred"] + plan["needs_a_look"]:
+                print("  No new clip has two or more versions. Name a clip's versions like 'seat__a.mp4' and "
+                      "'seat__b.mp4' (two underscores), each with its own description.")
             print("Saved as: %s" % plan["batch"] if plan["saved"] else "Nothing was saved or sent.")
         elif a.step == "results":
             for clip in PR.read_results(brand)["clips"]:

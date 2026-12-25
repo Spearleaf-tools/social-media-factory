@@ -1,16 +1,21 @@
 """scripts_cli.py - `factory.py scripts <step> --brand <id> ...`
 
-    new-batch     start an empty batch of scripts for a brand
+    menu          how a script can be filmed, laid out and used, and the brand's usual mix
+    phrases       what the brand's own person has already said about a subject, word for word
+    hooks         a trial, off by default: example first lines to borrow a shape from, for one idea
+    new-batch     start an empty batch of scripts for a brand, from a chosen mix or the usual one
     pitch         record pitches (one per topic, or one per body of a recording's cut list)
-    approve       a person's yes (or no) to pitches; writes a starter file for each yes
+    approve       a person's yes (or no) to pitches; writes a starter file for each yes. With --words, their
+                  yes to the exact words of a written script
     validate      check written scripts against the brand's rules; a pass also makes the teleprompter
     teleprompter  make, or check, the plain-words file read on camera
     index         rebuild the page a person films from
-    status        where every script has got to; also marks scripts as filmed
+    status        where every script has got to, and any note a person sent one back with; also marks
+                  scripts as filmed, or not filmed after all
     audit         what the published numbers say, and the one thing to test next
 
 Every step needs --brand. There is no default brand and no "latest batch": a step that is not told
-which brand and which batch it is for stops and says so. Nothing here posts, schedules or uploads.
+which brand and which batch it is for stops and says so (`menu`, `phrases` and `hooks` need only a brand). Nothing here posts, schedules or uploads.
 """
 from __future__ import annotations
 
@@ -23,9 +28,13 @@ from smf.scripts import audit as A
 from smf.scripts import brief as B
 from smf.scripts import index as I
 from smf.scripts import manifest as M
+from smf.scripts import menu as MENU
+from smf.scripts import opening_sheet as OS
 from smf.scripts import paths as P
+from smf.scripts import phrases as PH
 from smf.scripts import teleprompter as T
 from smf.scripts import validate as V
+from smf.scripts import words as W
 from smf.scripts import ScriptsError
 from smf.studio import cta as cta_lib
 from smf.studio import topics
@@ -71,13 +80,40 @@ def choose_cta(brand, job, speaker, used):
     return out
 
 
-def _details_from(brief):
-    return {"format": (brief.header.get("format") or "").strip(), "hook_pattern": (brief.header.get("hook pattern") or "").strip(),
-            "cta_kind": brief.cta.kind, "length": brief.length_seconds, "pillar": (brief.header.get("pillar") or "").strip()}
-
-
 # ----------------------------------------------------------------------------- the steps
+def do_menu(brand, a):
+    print(MENU.menu_text(brand))
+    return 0
+
+
+def do_phrases(brand, a):
+    result = PH.find(brand, about=a.about, exact=a.exact)
+    if a.json:
+        print(json.dumps(dict(result, brand=brand.id), indent=2, ensure_ascii=False))
+    else:
+        print(PH.explain(result, brand, about=a.about, exact=a.exact))
+    return 0 if result["passages"] else 1                 # nothing found is never mistaken for done
+
+
+def do_hooks(brand, a):
+    if not a.about.strip():
+        raise ScriptsError("Say what the video is about, in a few words.")
+    if MENU.hook_sheet_on(brand):
+        print(OS.sheet_text(brand, a.about))
+    else:
+        print("The sheet of example first lines is a trial, and it is off for %s. Carry on without it." % brand.name)
+    return 0
+
+
 def do_new_batch(brand, a):
+    if a.mix and a.usual:
+        raise ScriptsError("Give the mix for this batch, or ask for the usual one, not both.")
+    mix = MENU.parse_mix(a.mix) if a.mix else {}
+    if a.usual:
+        mix = MENU.usual_mix(brand)
+        if not mix:
+            raise ScriptsError("%s has no usual mix saved yet. Choose a mix from the menu for this batch. It can "
+                               "then be saved as the usual." % brand.name)
     track = a.track
     source = (a.source or "").strip()
     if track == "recording":
@@ -85,9 +121,13 @@ def do_new_batch(brand, a):
         if not path or not os.path.isfile(path):
             raise ScriptsError("A batch made from a recording needs the cut list the clip tools produced, as a file "
                                "inside %s's folder (--source). '%s' is not one." % (brand.name, source))
-    M.create_batch(brand, a.name, track=track, source=source, note=a.note or "")
+    M.create_batch(brand, a.name, track=track, source=source, note=a.note or "", mix=mix)
     I.write(brand, a.name)
     print("Started the batch '%s' for %s. It is empty: the next step is a pitch sheet." % (a.name, brand.name))
+    if mix:
+        print("The mix: %s. Each pitch names its type, and each script states its hook test, its open loop and "
+              "its last line."
+              % MENU.say_mix(mix))
     return 0
 
 
@@ -134,14 +174,20 @@ def do_pitch(brand, a):
 
 
 def do_approve(brand, a):
+    if getattr(a, "words", None):
+        if a.all or a.scripts or a.cut:
+            raise ScriptsError("A yes to ideas and a yes to finished words are two different things. Record one at a time.")
+        return _approve_words(brand, a)
+    seen = getattr(a, "seen", None)                         # the board says which version it was showing
     data = M.load(brand, a.batch)
     yes = [s["id"] for s in data["scripts"] if s["status"] == "pitched"] if a.all else [M.normalise_id(s) for s in a.scripts or []]
     no = [M.normalise_id(s) for s in a.cut or []]
     if not yes and not no:
-        raise ScriptsError("Say which pitches were approved (--scripts 01 02, or --all) or cut (--cut 03).")
+        raise ScriptsError("Say which pitches were approved (--scripts 01 02, or --all) or cut (--cut 03), or which "
+                           "finished scripts the person said yes to (--words 01).")
     if no:
-        M.set_status(brand, a.batch, no, "cut")
-    approved = M.set_status(brand, a.batch, yes, "approved") if yes else []
+        M.set_status(brand, a.batch, no, "cut", seen=seen)
+    approved = M.set_status(brand, a.batch, yes, "approved", seen=seen) if yes else []
     used, notes = {}, []
     for e in approved:
         path = P.file_in_batch(brand, a.batch, e["script_file"])
@@ -152,16 +198,30 @@ def do_approve(brand, a):
             P.write_text(path, B.starter(e["title"], brand.id, a.batch, e["id"], e["speaker"], e["job"],
                                          pillar=e.get("pillar", ""), comes_from=e.get("source_ref", ""),
                                          hook=e.get("hook", ""), angle=e.get("angle", ""), length=e.get("length") or 45,
-                                         cta=cta))
+                                         cta=cta, script_type=e.get("type", ""),
+                                         opening_picture=e.get("opening_picture", ""), style=e.get("style", "")))
     I.pitch_sheet(brand, a.batch)
     I.write(brand, a.batch)
     print("Approved %d, cut %d. Each approved script now has a starter file with its header and its call to "
           "action already chosen for its job." % (len(approved), len(no)))
     for e in approved:
         print("  %s  %s" % (e["id"], e["title"]))
-    for n in sorted(set(notes)):
+    for n in sorted(set(notes)) + MENU.gaps(M.load(brand, a.batch)):
         print("  note: %s" % n)
     return 0
+
+
+def _approve_words(brand, a):
+    """The person said yes in the chat to the exact words they were shown."""
+    failed = 0
+    for sid in a.words:
+        report = W.approve(brand, a.batch, sid)
+        if report["ok"]:
+            print("Script %s: their yes to these exact words is recorded. Any later change ends it." % M.normalise_id(sid))
+        else:
+            failed += 1
+            print("No yes was recorded.\n" + V.explain(report, "Script %s" % M.normalise_id(sid)))
+    return 1 if failed else 0
 
 
 def _targets(brand, batch, script):
@@ -180,7 +240,7 @@ def _read_brief(brand, batch, entry):
 
 
 def do_validate(brand, a):
-    _data, entries = _targets(brand, a.batch, a.script)
+    data, entries = _targets(brand, a.batch, a.script)
     if not entries:
         print("There is nothing to check yet in '%s': no pitch has been approved." % a.batch)
         return 0
@@ -189,19 +249,13 @@ def do_validate(brand, a):
         if entry["status"] in ("pitched", "cut"):
             raise M.ManifestError("Script %s is %s. A person has to approve the pitch before it is written or "
                                   "checked." % (entry["id"], "only a pitch" if entry["status"] == "pitched" else "cut"))
-        text, brief = _read_brief(brand, a.batch, entry)
-        if brief is None or brief.unwritten:
+        report = W.check(brand, a.batch, entry["id"])
+        if report is None:
             print("Script %s (%s) has not been written yet. Its starter file is waiting to be filled in."
                   % (entry["id"], entry["title"]))
             failed += 1
             continue
-        report = V.check_brief(brief, brand, batch=a.batch, script_id=entry["id"])
-        M.record_check(brand, a.batch, entry["id"], report, B.text_sha(text))
-        if report["ok"]:
-            M.record_details(brand, a.batch, entry["id"], _details_from(brief))
-            M.record_teleprompter(brand, a.batch, entry["id"], T.write_for(brand, a.batch, entry, brief))
-        else:
-            failed += 1
+        failed += not report["ok"]
         results.append({"id": entry["id"], "title": entry["title"], "ok": report["ok"], "sourcing": report["sourcing"],
                         "errors": report["errors"], "warnings": report["warnings"],
                         "needs_sign_off": report["needs_sign_off"], "spoken_words": report["spoken_words"]})
@@ -214,6 +268,10 @@ def do_validate(brand, a):
         passed = len([r for r in results if r["ok"]])
         print("%d of %d script(s) pass. Each one that passes has a fresh teleprompter file beside it."
               % (passed, len(entries)))
+        waiting = [r["entry"]["id"] for r in I.survey(brand, a.batch)[1] if r["where"] == "needs_yes"]
+        if waiting:
+            print("Waiting for the person to read them and say yes to the exact words, on the board or in the chat: %s."
+                  % ", ".join(waiting))
     return 1 if failed else 0
 
 
@@ -254,14 +312,25 @@ def do_index(brand, a):
     return 0
 
 
+def _their_edit(brand, batch, entry):
+    """When the person last changed this script themselves, while the file still holds their change."""
+    sha = M.file_sha(M.script_text(brand, batch, entry))
+    return entry["edited"]["at"] if W.can_undo_edit(brand, batch, entry, sha) else ""
+
+
 def do_status(brand, a):
     if a.recorded:
         if not a.batch:
             raise ScriptsError("Say which batch the filmed scripts belong to (--batch).")
         _data, rows = I.survey(brand, a.batch)                         # an edited script is a draft again first
-        moved = M.set_status(brand, a.batch, [M.normalise_id(s) for s in a.recorded], "recorded")
-        I.write(brand, a.batch)
-        print("Marked as filmed: %s." % ", ".join(e["id"] for e in moved))
+        W.filmed(brand, a.batch, a.recorded)
+        print("Marked as filmed: %s." % ", ".join(M.normalise_id(s) for s in a.recorded))
+        return 0
+    if a.not_recorded:
+        if not a.batch:
+            raise ScriptsError("Say which batch those scripts belong to (--batch).")
+        W.undo_filmed(brand, a.batch, a.not_recorded)
+        print("No longer marked as filmed: %s." % ", ".join(M.normalise_id(s) for s in a.not_recorded))
         return 0
     if not a.batch:
         names = P.list_batches(brand)
@@ -282,18 +351,28 @@ def do_status(brand, a):
     data, rows = I.survey(brand, a.batch)
     if a.json:
         print(json.dumps({"brand": brand.id, "batch": a.batch, "track": data.get("track"), "source": data.get("source"),
+                          "mix": data.get("mix") or {},
                           "scripts": [{"id": r["entry"]["id"], "title": r["entry"].get("title"),
+                                       "type": r["entry"].get("type", ""),
                                        "status": r["entry"]["status"], "job": r["entry"].get("job"),
                                        "speaker": r["entry"].get("speaker"), "sourcing": r["entry"].get("sourcing"),
                                        "script_file": r["entry"].get("script_file"), "written": r["written"],
                                        "teleprompter": r["teleprompter"],
-                                       "needs_sign_off": r["entry"].get("needs_sign_off", False)} for r in rows],
+                                       "needs_sign_off": r["entry"].get("needs_sign_off", False),
+                                       "stands": I._STATUS_WORDS[r["where"]],
+                                       "note_from_the_person": (M.open_note(r["entry"]) or {}).get("text", ""),
+                                       "changed_by_the_person_at": _their_edit(brand, a.batch, r["entry"])} for r in rows],
                           "open": I.open_items(rows)}, indent=2, ensure_ascii=False))
         return 0
     print("%s, batch '%s':" % (brand.name, a.batch))
     for r in rows:
         e = r["entry"]
-        print("  %s  %-10s %s" % (e["id"], e["status"], e.get("title", "")))
+        print("  %s  %-28s %s" % (e["id"], I._STATUS_WORDS[r["where"]], e.get("title", "")))
+        if M.open_note(e):
+            print("      note from the person: \"%s\"" % e["note"]["text"])
+        if _their_edit(brand, a.batch, e):
+            print("      the person changed these words themselves (%s): read the file again before you touch it"
+                  % e["edited"]["at"])
     for s in I.open_items(rows):
         print("  still open: %s" % s)
     return 0
@@ -305,6 +384,8 @@ def do_audit(brand, a):
         supplied, notes = A.read_numbers_file(a.numbers)
     result = A.run(brand, a.batch, supplied=supplied, measure=a.measure, job=a.job, times=a.times)
     result["notes"] = notes + result["notes"]
+    if MENU.hook_sheet_on(brand):
+        result["notes"].append(OS.verdict(brand))
     A.write(brand, a.batch, result)
     if a.json:
         print(json.dumps(result, indent=2, ensure_ascii=False, default=str))
@@ -331,8 +412,21 @@ def cli_scripts(args):
             p.add_argument("--batch", required=True, help="the batch's name")
         return p
 
+    step("menu", "the styles, shapes and jobs to choose from, and the brand's usual mix", batch=False)
+
+    p = step("phrases", "what the brand's own person has said about a subject, word for word", batch=False)
+    look = p.add_mutually_exclusive_group(required=True)
+    look.add_argument("--about", default="", help="the subject in a few plain words, for example \"dense loaf, proofing\"")
+    look.add_argument("--exact", default="", help="a phrase: show where it was said in exactly these words")
+    p.add_argument("--json", action="store_true")
+
+    p = step("hooks", "a trial, off by default: example first lines to borrow a shape from", batch=False)
+    p.add_argument("--about", required=True, help="the idea for one video, in a few words")
+
     p = step("new-batch", "start an empty batch", batch=False)
     p.add_argument("--name", required=True)
+    p.add_argument("--mix", default="", help="how many of each kind, for example \"talk + ranking=2, screen show=1\"")
+    p.add_argument("--usual", action="store_true", help="start from the brand's saved usual mix")
     p.add_argument("--track", choices=M.TRACKS, default="topics")
     p.add_argument("--source", default="", help="topics: where they came from. recording: the cut list file, inside the brand's folder")
     p.add_argument("--note", default="")
@@ -346,6 +440,7 @@ def cli_scripts(args):
     p.add_argument("--scripts", nargs="*")
     p.add_argument("--all", action="store_true")
     p.add_argument("--cut", nargs="*")
+    p.add_argument("--words", nargs="+", help="written scripts whose exact words the person said yes to. Only after they said so")
 
     p = step("validate", "check scripts against the brand's rules")
     p.add_argument("--script", default="")
@@ -360,6 +455,7 @@ def cli_scripts(args):
     p = step("status", "where every script has got to", batch=False)
     p.add_argument("--batch", default="")
     p.add_argument("--recorded", nargs="*", help="mark these scripts as filmed")
+    p.add_argument("--not-recorded", nargs="+", help="undo that for these scripts")
     p.add_argument("--json", action="store_true")
 
     p = step("audit", "what the published numbers say")
@@ -370,7 +466,7 @@ def cli_scripts(args):
     p.add_argument("--json", action="store_true")
 
     a = ap.parse_args(args)
-    run = {"new-batch": do_new_batch, "pitch": do_pitch, "approve": do_approve, "validate": do_validate,
+    run = {"menu": do_menu, "phrases": do_phrases, "hooks": do_hooks, "new-batch": do_new_batch, "pitch": do_pitch, "approve": do_approve, "validate": do_validate,
            "teleprompter": do_teleprompter, "index": do_index, "status": do_status, "audit": do_audit}[a.step]
     try:
         return run(brands.load(a.brand), a)

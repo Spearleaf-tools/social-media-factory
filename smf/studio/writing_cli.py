@@ -46,7 +46,7 @@ class _Parser(argparse.ArgumentParser):
 def _explain(message):
     if "--brand" in message:
         return ("Say which brand this is for with --brand <id>. Brands here: %s."
-                % (", ".join(brands.list_brands()) or "none yet (ask Claude to onboard one)"))
+                % (", ".join(brands.list_brands()) or "none yet (say 'onboard my brand' in the chat)"))
     return "That command was not understood: %s. Add --help to see what it accepts." % message
 
 
@@ -238,7 +238,7 @@ def _topic_shape_job(topic, identity, platform, shape, job):
 
 
 def cli_contract(args):
-    ap = _Parser(prog="factory.py contract", description="Build what Claude writes from, for one post.")
+    ap = _Parser(prog="factory.py contract", description="Build what one post is written from.")
     ap.add_argument("--brand", required=True)
     ap.add_argument("--identity")
     ap.add_argument("--platform", required=True)
@@ -360,9 +360,9 @@ def cli_journal(args):
     words.add_argument("--text", help="their words, exactly as they said them")
     words.add_argument("--text-file", help="a text file holding their words (for long or many-line entries)")
     adding.add_argument("--private", action="store_true", help="keep it out of planning and posts")
-    adding.add_argument("--asked", default="", help="the question Claude asked, when this answers one")
-    adding.add_argument("--note-from-claude", action="store_true",
-                        help="this is Claude's note (a question or a suggestion), not the owner's words")
+    adding.add_argument("--asked", default="", help="the question your AI asked, when this answers one")
+    adding.add_argument("--note-from-ai", "--note-from-claude", dest="note_from_ai", action="store_true",
+                        help="this is the AI's note (a question or a suggestion), not the owner's words")
     adding.add_argument("--date", help="YYYY-MM-DD (default: today)")
     listing = sub.add_parser("list", help="every entry, private ones marked")
     listing.add_argument("--brand", required=True)
@@ -392,7 +392,7 @@ def cli_journal(args):
                 except ValueError:
                     print("The date '%s' is not a date. Write it as YYYY-MM-DD." % a.date)
                     return 2
-            entry = journal_mod.add(brand, text, kind="claude" if a.note_from_claude else "owner",
+            entry = journal_mod.add(brand, text, kind="claude" if a.note_from_ai else "owner",
                                     private=a.private, asked=a.asked, when=when)
             print("Saved to %s's journal as %s (%s%s)." % (brand.name, entry["id"], journal_mod.KINDS[entry["kind"]],
                                                           ", private: it stays out of planning and posts"
@@ -413,7 +413,7 @@ def cli_journal(args):
             for e in book["entries"]:
                 print("%s  %s%s" % (e["id"], journal_mod.KINDS[e["kind"]], "  PRIVATE" if e["private"] else ""))
                 if e["asked"]:
-                    print("    Claude asked: " + e["asked"])
+                    print("    Your AI asked: " + e["asked"])
                 for line in e["text"].splitlines():
                     print("    " + line)
             return 0

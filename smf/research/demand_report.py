@@ -8,7 +8,7 @@ It costs nothing and fetches nothing. It only re-reads listening runs that are a
 ONLY runs that belong to the same brand: the store refuses a run made for anyone else.
 
 What it writes:
-    summary.md               the report, laid out for a person and Claude to go through together
+    summary.md               the report, laid out for a person and the assistant to go through together
     topic_candidates.json    one entry per theme, each carrying a `source_ref` that points back
                              to this report, ready to become topics in the brand's topic bank
 
@@ -133,7 +133,7 @@ def render(brand, r):
                   ", ".join("\"%s\" (%d)" % (p["phrase"], p["posts"]) for p in r["phrases"]), ""]
     if r["unplaced"]:
         lines += ["%d posts did not fit any theme. They are in the listening run's own files." % r["unplaced"], ""]
-    lines += ["## Worksheet (Claude fills this in with you)", "",
+    lines += ["## Worksheet (your AI assistant fills this in with you)", "",
               "1. Which themes does %s have something true and useful to say about, from its own experience?"
               % brand.name,
               "2. For each one kept: which pillar does it belong to, and what is the brand's own answer? The answer "

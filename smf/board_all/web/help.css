@@ -1,0 +1,61 @@
+/* The Help tab. Everything sits under .help, so nothing here can change another screen. What it shares with other screens is in app.css and shell.css. */
+.help .styletop .stack{gap:12px}
+
+/* the shared "say this" box, on a sand tile */
+.help .tile .say{background:var(--paper);margin-top:auto}
+.help .tile.hl .say{background:var(--sand)}
+
+/* guides, and what you can make */
+.help .guide{gap:8px}
+.help .guide h3{font-size:19px}
+.help .guide>p{margin:0 0 6px}
+.help .guide>.btn{align-self:flex-start;margin-top:auto}
+.help summary{cursor:pointer}
+.help .kind>summary{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 14px;align-items:baseline;list-style:none}
+.help .kind>summary::-webkit-details-marker{display:none}
+.help .kind>summary b{font-size:19px;letter-spacing:-.01em}
+.help .kind>summary b::before{content:"+";display:inline-block;width:20px;color:var(--muted)}
+.help .kind[open]>summary b::before{content:"–"}
+.help .kind>summary small{grid-column:1/-1;font-size:13.5px;color:var(--ink2);padding-left:20px}
+.help .kind[open]{border:2px solid var(--ink)}
+.help .kind[open]>summary{margin-bottom:14px}
+.help .entry{border-top:1px solid var(--line)}
+.help .entry>summary{padding:12px 0;font-weight:600;font-size:14.5px}
+.help .entry>div{padding:0 0 16px 18px;display:flex;flex-direction:column;gap:12px}
+
+/* content styles */
+.help .styled{display:flex;flex-direction:column;gap:18px}
+.help .styletop{display:grid;grid-template-columns:170px minmax(0,1fr);gap:28px;align-items:start}
+.help .shot{width:100%;height:auto;display:block}
+.help .d-phone{fill:var(--sand);stroke:var(--ink);stroke-width:5}
+.help .d-body{fill:var(--sand2);stroke:var(--ink);stroke-width:2.5;stroke-linejoin:round}
+.help .d-loaf{fill:var(--orange);stroke:var(--ink);stroke-width:2.5;stroke-linejoin:round}
+.help .d-paper{fill:var(--paper);stroke:var(--ink);stroke-width:2}
+.help .d-line{fill:none;stroke:var(--ink);stroke-width:2.5;stroke-linecap:round}
+.help .d-mark{fill:none;stroke:var(--orange);stroke-width:3;stroke-linejoin:round}
+.help .d-cap{fill:var(--gold)}
+.help .d-text,.help .d-capt{font-size:11.5px;font-weight:700;text-anchor:middle;fill:var(--ink)}
+.help .d-capt{fill:#1B1714}
+.help .reel{display:flex;gap:6px}
+.help .reel span{flex:1 1 0;min-width:0;border:1px solid var(--muted);border-radius:6px;padding:6px 8px;font-size:12px;font-weight:700}
+.help .reel span.own{background:var(--gold);border:2px solid var(--ink);padding:5px 7px;color:#1B1714}
+.help .reel small{display:block;font-weight:400;font-size:11.5px;line-height:1.25}
+.help .script{list-style:none;margin:0;padding:0}
+.help .script li{display:grid;grid-template-columns:150px minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr);gap:4px 18px;align-items:baseline;padding:10px 0;border-top:1px solid var(--line)}
+.help .script p{font-size:15.5px;font-weight:600;line-height:1.4}
+.help .script small{font-size:13px;color:var(--ink2)}
+
+/* videos */
+.help .vid{display:flex;flex-direction:column;gap:6px;text-decoration:none}
+.help .vid .slot{aspect-ratio:16/9;border-radius:8px;background:var(--sand);position:relative}
+.help .vid .slot::before{content:"";position:absolute;left:50%;top:50%;width:54px;height:54px;transform:translate(-50%,-50%);border-radius:50%;background:var(--ink)}
+.help .vid .slot::after{content:"";position:absolute;left:50%;top:50%;transform:translate(-35%,-50%);border-left:17px solid var(--paper);border-top:11px solid transparent;border-bottom:11px solid transparent}
+
+@media (max-width:700px){
+  .help .btn{min-height:44px}
+  .help .styletop{grid-template-columns:minmax(0,1fr)}
+  .help .shot{max-width:150px}
+  .help .reel small{display:none}
+  .help .reel span{text-align:center}
+  .help .script li,.help .entry .dl{grid-template-columns:minmax(0,1fr)}
+}

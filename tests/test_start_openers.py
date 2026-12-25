@@ -15,6 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 START = ROOT / ".claude" / "skills" / "start" / "SKILL.md"
 ONBOARD = ROOT / ".claude" / "skills" / "onboard-brand" / "SKILL.md"
+PLAN = ROOT / ".claude" / "skills" / "plan-content" / "SKILL.md"
 
 
 def _description(path):
@@ -36,6 +37,19 @@ class TestTheFrontDoorHearsNewPeople(unittest.TestCase):
 
     def test_someone_new_on_a_computer_with_a_brand_is_asked_whether_it_is_theirs(self):
         self.assertIn("Is that yours, or are we setting up a new brand?", START.read_text(encoding="utf-8"))
+
+
+class TestAMonthMeansFourWeeksAtBothDoors(unittest.TestCase):
+    def test_plan_content_hears_the_sentence_and_has_the_section(self):
+        self.assertIn('"Plan my next 30 days of content"', _description(PLAN))
+        self.assertIn("\n## The next 30 days\n", PLAN.read_text(encoding="utf-8"))
+
+    def test_start_sends_a_month_to_that_section_never_to_the_one_week_flow(self):
+        rows = [r for r in START.read_text(encoding="utf-8").splitlines()
+                if r.startswith("|") and ("month" in r or "30 days" in r)]
+        self.assertEqual(len(rows), 2)                        # the menu, and their first words
+        for row in rows:
+            self.assertIn('`plan-content`, "The next 30 days"', row)
 
 
 class TestOnboardingAsksForMaterialThenOpensThePage(unittest.TestCase):

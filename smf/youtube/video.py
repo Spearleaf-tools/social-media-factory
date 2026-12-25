@@ -37,7 +37,7 @@ import os
 import re
 import time
 
-from smf.studio import grounding, topics as topic_bank
+from smf.studio import grounding, links, posts, topics as topic_bank
 from smf.studio.files import read_json, relative, write_json
 from smf.youtube import YouTubeError, as_brand, inside_folder, slugify, write_text
 from smf.youtube import describe as D
@@ -49,9 +49,12 @@ BRIEF_JSON = "brief.json"
 BRIEF_MD = "brief.md"
 SCHEMA = 1
 STATUSES = ("idea", "packaged", "scripted", "filmed", "published")
-TAGS_TOTAL_LIMIT = 500          # characters across all tags, the platform's limit (as of June 2026)
 MIN_TITLE_OPTIONS = 3
 MAX_TITLE_OPTIONS = 5
+
+# `proof`, `plan` and `persona` are the words of `say` that give the reason to believe, the route and who it is for;
+# `proof_source` points at where the proof is recorded. They are checked before the opening is approved (approvals.py).
+HOOK_FIELDS = ("promise", "say", "show", "on_screen", "proof", "proof_source", "plan", "persona")
 
 _VIDEO_ID = re.compile(r"^\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]{0,60}$")
 _PLACEHOLDER = re.compile(r"\bTODO\b")
@@ -171,12 +174,15 @@ def blank(brand, topic, identity, today=None):
                                "subject are being watched. It needs the research key; the video can still be made."},
             "titles": [], "chosen_title": "",
             "thumbnails": [], "chosen_thumbnail": "",
-            "hook": {"promise": "", "say": "", "show": "", "on_screen": ""},
+            "hook": {k: "" for k in HOOK_FIELDS},
             "structure": {},
             "call_to_action": {"stage": "learning", "offer_id": "", "text": "", "link": ""},
             "chapters": [],
             "description": {"opening": "", "answer": "", "also_answers": [], "hashtags": [], "text": ""},
-            "tags": [], "teleprompter": {}, "history": []}
+            "tags": [], "teleprompter": {}, "history": [],
+            # for publishing: the finished file and thumbnail (paths inside the brand), YouTube's own questions
+            "release": {"video": "", "thumbnail": "", "made_for_kids": None, "category": "", "first_comment": ""},
+            "approvals": {}}                                    # written only by approvals.approve
 
 
 def new_video(brand, topic=None, source_ref="", keyword="", identity=None, stage="learning", proof_ids=(),
@@ -228,6 +234,8 @@ def new_video(brand, topic=None, source_ref="", keyword="", identity=None, stage
     else:
         raise YouTubeError("There are already too many videos with that name today. Use different words.")
     brief["video_id"] = video_id
+    # the yes to the final video covers it
+    brief["release"]["first_comment"] = links.tag_words(brand, posts.standing_comment(brand, "youtube"), "youtube", "youtube-" + video_id)[0]
     _note(brief, "idea", "started")
     save(brand, brief)
     return brief
@@ -248,7 +256,7 @@ def load(brand, video_id):
                            % (brand.name, video_id, ", ".join(list_ids(brand)) or "none yet"))
     brief = read_json(path, "This video's record")
     if not isinstance(brief, dict):
-        raise YouTubeError("This video's record is not in the expected shape. Nothing was changed. Ask Claude to "
+        raise YouTubeError("This video's record is not in the expected shape. Nothing was changed. Ask your AI assistant to "
                            "repair it.")
     if brief.get("brand") != brand.id:
         raise YouTubeError("This video's record says it belongs to '%s', not to %s. It was not opened."
@@ -352,19 +360,28 @@ def counted_parts(brief):
 
 
 def set_call_to_action(brand, brief, stage, offer_id=None, text=None):
-    """The ask, from the brand's OWN offers. An offer the brand does not have is never written in."""
+    """The ask, from the brand's OWN offers. An offer the brand does not have is never written in.
+    What is not given (None) stays as it was saved. An offer_id of "" takes the saved offer and its link off."""
     brand = as_brand(brand)
     if stage not in STAGES:
         raise YouTubeError("The viewer's stage is one of: %s." % ", ".join(STAGES))
     offers = {str(o.get("id")): o for o in (brand.data.get("offers") or [])}
-    cta = {"stage": stage, "offer_id": "", "text": str(text or "").strip(), "link": ""}
+    if offer_id and offer_id not in offers:
+        raise YouTubeError("%s has no offer called '%s'. Its offers: %s. Add a new one in onboarding first."
+                           % (brand.name, offer_id, ", ".join(offers) or "none yet"))
+
+    def words(which):
+        return str(offers.get(which, {}).get("call_to_action") or "").strip()
+
+    cta = {"offer_id": "", "text": "", "link": "", **(brief.get("call_to_action") or {}), "stage": stage}
+    if offer_id is not None:
+        if cta["text"] == words(cta["offer_id"]):       # the old offer's own words go with the old offer
+            cta["text"] = ""
+        cta.update(offer_id=offer_id, link=str(offers.get(offer_id, {}).get("link") or "").strip())
+    if text is not None:
+        cta["text"] = str(text).strip()
     if offer_id:
-        if offer_id not in offers:
-            raise YouTubeError("%s has no offer called '%s'. Its offers: %s. Add a new one in onboarding first."
-                               % (brand.name, offer_id, ", ".join(offers) or "none yet"))
-        cta["offer_id"] = offer_id
-        cta["text"] = cta["text"] or str(offers[offer_id].get("call_to_action") or "").strip()
-        cta["link"] = str(offers[offer_id].get("link") or "").strip()
+        cta["text"] = cta["text"] or words(offer_id)
     brief["call_to_action"] = cta
     return cta
 
@@ -396,6 +413,11 @@ def attach_demand(brand, brief, run_folder, keyword=None):
                        "why": found.get("why", ""), "run": relative(brand, folder),
                        "note": "Demand moves. Run the check again if this video is planned much later than this."}
     return brief["demand"]
+
+
+def description(brand, brief):
+    """The description as it would be published: the person's own full text, or the one laid out from the parts."""
+    return str((brief.get("description") or {}).get("text") or "").strip() or D.build(brand, brief)
 
 
 # ----------------------------------------------------------------------------- the check
@@ -560,13 +582,13 @@ def check(brand, brief, final=None):
         _short_text(brand, rep, "The ask", cta.get("text"), proof_ids)
 
     # description, chapters, tags ---------------------------------------------------------------
-    text = str((brief.get("description") or {}).get("text") or "").strip() or D.build(brand, brief)
-    length_seconds = float(structure.get("length_minutes") or 0) * 60 or None
+    text = description(brand, brief)
+    # `final_seconds` is the finished file's real length, handed in when the edit is being approved
+    length_seconds = brief.get("final_seconds") or float(structure.get("length_minutes") or 0) * 60 or None
     rep.add("Description", *D.check(brand, text, keyword=keyword, link=cta.get("link"), proof_ids=proof_ids,
                                     length_seconds=length_seconds, final=final))
     tags = [str(t) for t in (brief.get("tags") or [])]
-    if sum(len(t) for t in tags) + max(0, len(tags) - 1) > TAGS_TOTAL_LIMIT:
-        rep.add("Tags", ["together they are over %d characters, which is all YouTube accepts" % TAGS_TOTAL_LIMIT])
+    rep.add("Tags", D.tag_problems(tags))
     for t in tags:
         found_problems, _w = T.brand_findings(brand, t, keep={"never-mention", "never-publish", "banned-word"})
         rep.add("Tags", found_problems)
@@ -653,7 +675,7 @@ def render_md(brand, brief):
             "- Link: %s" % (cta.get("link") or ""),
             "- Early: %s" % stage.get("early", ""), "- Midway: %s" % stage.get("midway", ""),
             "- At the close: %s" % stage.get("close", ""), ""]
-    text = str((brief.get("description") or {}).get("text") or "").strip() or D.build(brand, brief)
+    text = description(brand, brief)
     out += ["## Description", "", "```", text.rstrip(), "```", "", "## Tags", "",
             ", ".join(brief.get("tags") or []) or "None yet.", ""]
     return "\n".join(out)

@@ -75,38 +75,46 @@ class PlatformRules(object):
             return out
         return {"known": False, "max_len": PLATFORM_CHAR_LIMITS.get(key),
                 "note": "There is no rulebook for %s in this copy of the playbooks, so only its character "
-                        "limit is known. Write plainly, and ask Claude to research a rulebook for it." % key}
+                        "limit is known. Write plainly, and ask your AI assistant to research a rulebook for it." % key}
 
     # how old -------------------------------------------------------------------------------
+    def researched(self, platform=None):
+        """The date as written: the platform's own when it was re-checked alone, else the whole file's."""
+        own = self._platforms.get((platform or "").lower()) or {}
+        return own.get("last_researched") or self.meta.get("last_researched") or ""
+
     @property
     def last_researched(self):
-        raw = self.meta.get("last_researched")
+        return self._day()
+
+    def _day(self, platform=None):
+        raw = self.researched(platform)
         try:
             return datetime.strptime(str(raw), "%Y-%m-%d").date()
         except (TypeError, ValueError):
             return None
 
-    def age_days(self, today=None):
+    def age_days(self, today=None, platform=None):
         """Days since the rules were researched, or None when the file carries no readable date."""
-        when = self.last_researched
+        when = self._day(platform)
         if when is None:
             return None
         return ((today or date.today()) - when).days
 
-    def is_stale(self, today=None):
-        age = self.age_days(today)
+    def is_stale(self, today=None, platform=None):
+        age = self.age_days(today, platform)
         return age is None or age > MAX_AGE_DAYS
 
-    def warning(self, today=None):
+    def warning(self, today=None, platform=None):
         """One plain sentence for the person, or None when the rules are fresh enough."""
-        age = self.age_days(today)
+        age = self.age_days(today, platform)
         if age is None:
             return ("The platform rules carry no date, so there is no way to tell how old they are. "
-                    "Ask Claude to refresh the playbooks.")
+                    "Ask your AI assistant to refresh the playbooks.")
         if age > MAX_AGE_DAYS:
             return ("The platform rules are %d days old (researched %s). Networks change what they reward, "
-                    "so ask Claude to refresh the playbooks. Writing still works in the meantime."
-                    % (age, self.last_researched.strftime("%Y-%m-%d")))
+                    "so ask your AI assistant to refresh the playbooks. Writing still works in the meantime."
+                    % (age, self._day(platform).strftime("%Y-%m-%d")))
         return None
 
     def status(self, today=None):
@@ -119,11 +127,11 @@ def load(path=None):
     path = path or playbook_file()
     if not os.path.isfile(path):
         raise PlatformRulesError("The platform rulebook is missing: playbooks/profiles.json. It ships with the "
-                                 "Factory; restore it, or ask Claude to research a new one.")
+                                 "Factory; restore it, or ask your AI assistant to research a new one.")
     data = read_json(path, "The platform rulebook (playbooks/profiles.json)")
     if not isinstance(data, dict):
         raise PlatformRulesError("The platform rulebook (playbooks/profiles.json) is not in the expected shape. "
-                                 "Ask Claude to repair it.")
+                                 "Ask your AI assistant to repair it.")
     return PlatformRules(data, path)
 
 

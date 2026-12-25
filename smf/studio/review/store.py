@@ -14,7 +14,7 @@ A post whose facts were never checked against the brand's own material can only 
 the person says, explicitly, that they checked the facts themselves; that is written on the post.
 
 WRITING SAFELY
-Three things can write the same batch at once: this page, a Claude session remaking posts, and
+Three things can write the same batch at once: this page, an AI remaking posts, and
 a run that is sending the batch.
   * Every change here happens under `batch_lock`, a lock FILE beside the batch, because the
     sender is another program and a lock inside this one means nothing to it. The sender takes
@@ -45,6 +45,7 @@ import re
 import shutil
 import sqlite3
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -99,7 +100,7 @@ IN_FLIGHT = {
     "sent": "This post has already been scheduled, and this page has not caught up yet. Run a results check to bring "
             "it up to date. It cannot be changed here.",
     "sent-before": "An earlier version of this post already went out from this batch, so this version will not be "
-                   "sent as well. If it really is a new post, ask Claude to give it its own id.",
+                   "sent as well. If it really is a new post, ask your AI to give it its own id.",
 }
 
 # Everything undo has to put back, and everything a change can touch.
@@ -241,6 +242,25 @@ def consent_findings(brand, post):
     return out
 
 
+def relint(brand, rules, post):
+    """Every check a post goes through before a person approves it. The review page, the export and
+    the compliance check all call this one. Fills the post's findings; never touches its status."""
+    post.lint(rules)
+    extra = list(P.media_findings(post))
+    try:
+        brand.identity(post.identity)
+    except BrandError as e:
+        extra.append("[ERROR] identity: %s" % e)
+    for raw in post.media_paths:
+        _path, problem = resolve_media(brand, raw)
+        if problem:
+            extra.append(_MEDIA_PROBLEMS[problem] % media_name(raw))
+    extra.extend(consent_findings(brand, post))
+    for finding in extra:
+        (post.lint_errors if finding.startswith("[ERROR]") else post.lint_warnings).append(finding)
+    return post
+
+
 # ----------------------------------------------------------------------------- the history file
 def history_path(batch_path):
     folder, name = os.path.split(batch_path)
@@ -281,6 +301,20 @@ def seen_marks(history):
     return marks
 
 
+def undo_stack(history, post_id):
+    """What undo can still put back on one post, the newest last: actions push, each earlier undo pops one."""
+    stack = []
+    for e in history:
+        if e.get("post_id") != post_id:
+            continue
+        if e.get("action") == "undo":
+            if stack:
+                stack.pop()
+        elif e.get("action") in UNDOABLE and isinstance(e.get("prev"), dict):
+            stack.append(e)
+    return stack
+
+
 # ----------------------------------------------------------------------------- the store
 class Located(object):
     def __init__(self, path, posts, meta, index, stamp):
@@ -317,7 +351,7 @@ class BatchStore(object):
             for p in posts:
                 if p.id in owner:
                     raise Refusal("Two posts share the id '%s' (in %s and %s). Every post in one review needs "
-                                  "its own id. Open the batches one at a time, or ask Claude to fix the ids."
+                                  "its own id. Open the batches one at a time, or ask your AI to fix the ids."
                                   % (p.id, os.path.basename(owner[p.id]), os.path.basename(path)))
                 owner[p.id] = path
 
@@ -331,7 +365,7 @@ class BatchStore(object):
             posts, meta = P.load_batch(path, self.brand.id)
         except json.JSONDecodeError as e:
             raise Refusal("The batch '%s' is damaged and cannot be read (%s). Nothing was changed. "
-                          "Ask Claude to repair it." % (name, e))
+                          "Ask your AI to repair it." % (name, e))
         except ValueError as e:                               # it belongs to another brand
             raise Refusal("'%s' was not opened: %s" % (name, e), 403)
         except (TypeError, AttributeError, KeyError):
@@ -365,20 +399,7 @@ class BatchStore(object):
     # checking --------------------------------------------------------------------------------
     def relint(self, post):
         """Check one post against THIS brand's rules and fill its findings. Never touches status."""
-        post.lint(self.rules)
-        extra = list(P.media_findings(post))
-        try:
-            self.brand.identity(post.identity)
-        except BrandError as e:
-            extra.append("[ERROR] identity: %s" % e)
-        for raw in post.media_paths:
-            _path, problem = resolve_media(self.brand, raw)
-            if problem:
-                extra.append(_MEDIA_PROBLEMS[problem] % media_name(raw))
-        extra.extend(consent_findings(self.brand, post))
-        for finding in extra:
-            (post.lint_errors if finding.startswith("[ERROR]") else post.lint_warnings).append(finding)
-        return post
+        return relint(self.brand, self.rules, post)
 
     # the posting record ----------------------------------------------------------------------
     def _posting_record(self):
@@ -402,6 +423,8 @@ class BatchStore(object):
             return None, None
         try:
             code, _send = standing(self._posting_record(), post, os.path.basename(batch_path))
+            if code == "sent" and os.path.basename(os.path.dirname(batch_path)) == P.NEW_VERSIONS:
+                return None, None       # this one waits for a yes BECAUSE the post is booked (posting/first_comment.py)
         except LedgerError as e:
             return "record-damaged", "%s Until then, posts cannot be changed or approved here." % e
         return code, IN_FLIGHT.get(code)
@@ -453,10 +476,11 @@ class BatchStore(object):
         post.approved_text_sha = P.approval_sha(post)
 
     # what the page is told -------------------------------------------------------------------
-    def describe(self, post, batch_path, marks):
+    def describe(self, post, batch_path, history):
         """One post as the page sees it. Call after relint(post)."""
         sha = P.approval_sha(post)
-        mark = marks.get(post.id)
+        mine = [e for e in history if e.get("post_id") == post.id]
+        mark = seen_marks(mine).get(post.id)
         seen = bool(mark) and mark["sha"] == sha
         d = asdict(post)
         d.pop("media_paths")                      # the page works with positions, never with paths
@@ -480,23 +504,26 @@ class BatchStore(object):
         d.update({
             "batch": os.path.basename(batch_path), "content_sha": sha, "identity_name": who, "media": media,
             "approval": approval, "approval_note": APPROVAL_NOTES.get(state, "") if approval == "voided" else "",
-            "locked": post.status in LOCKED,
+            "locked": post.status in LOCKED, "can_undo": bool(undo_stack(mine, post.id)),
             "seen": seen, "seen_at": mark["at"] if seen else "", "changed_since_seen": bool(mark) and not seen,
             "approve_block": why or "", "approve_block_code": code or "",
             "needs_acknowledgement": post.sourcing != "passed",
             "sourcing_note": {"passed": "", "blocked": FACTS_FAILED_BADGE}.get(post.sourcing, UNVERIFIED_BADGE),
-            "timing_note": ("Check the timing: %s. Ask Claude to move it to a new time." % timing) if timing else "",
+            "timing_note": ("Check the timing: %s. Ask your AI to move it to a new time." % timing) if timing else "",
         })
         return d
 
     def overview(self):
         """Everything the page needs to draw itself. Reads only; nothing is written."""
         all_posts, files = [], []
-        for path in self.files:
-            posts, meta, _s = self.read(path)
-            marks = seen_marks(read_history(path))
+        batches = [(path,) + self.read(path) for path in self.files]
+        # Every picture and video is read once to know what is in it. Side by side, or a brand's first look takes seconds.
+        with ThreadPoolExecutor() as pool:
+            list(pool.map(P.media_digests, {str(p.media_paths): p for b in batches for p in b[1]}.values()))
+        for path, posts, meta, _s in batches:
+            history = read_history(path)
             for p in posts:
-                all_posts.append(self.describe(self.relint(p), path, marks))
+                all_posts.append(self.describe(self.relint(p), path, history))
             files.append({"name": os.path.basename(path), "count": len(posts),
                           "made": str(meta.get("generated_at") or meta.get("created_at") or "")})
         limits = {}
@@ -506,7 +533,7 @@ class BatchStore(object):
                 limits[plat]["fold"] = FOLD_MARKERS[plat]
         style = self.brand.style
         return {
-            "brand": {"id": self.brand.id, "name": self.brand.name, "timezone": self.brand.timezone,
+            "brand": {"id": self.brand.id, "name": self.brand.name, "timezone": self.brand.timezone, "times": self.brand.times_note,
                       "identities": {i["id"]: i.get("display_name") or i["id"]
                                      for i in self.brand.data["identities"]}},
             "posts": all_posts, "files": files, "limits": limits,
@@ -518,7 +545,7 @@ class BatchStore(object):
 
     def one(self, post_id):
         loc = self.locate(post_id)
-        return self.describe(self.relint(loc.post), loc.path, seen_marks(read_history(loc.path)))
+        return self.describe(self.relint(loc.post), loc.path, read_history(loc.path))
 
     # writing ---------------------------------------------------------------------------------
     def _save(self, loc):
@@ -546,7 +573,7 @@ class BatchStore(object):
 
     def _check_rev(self, post, rev, loc):
         if rev != post.rev:
-            fresh = self.describe(self.relint(post), loc.path, seen_marks(read_history(loc.path)))
+            fresh = self.describe(self.relint(post), loc.path, read_history(loc.path))
             raise Refusal("This post was changed by something else after you opened it. Nothing was saved. "
                           "Here is the latest version.", 409, conflict=True, post=fresh)
 
@@ -560,17 +587,17 @@ class BatchStore(object):
             self._refuse_if_in_flight(post, loc, approving=(action == "approve"))
             before = {k: copy.deepcopy(getattr(post, k)) for k in _REMEMBERED}
             if fn(post, loc) is False:                       # nothing to do; leave the file alone
-                return self.describe(self.relint(post), loc.path, seen_marks(read_history(loc.path)))
+                return self.describe(self.relint(post), loc.path, read_history(loc.path))
             self.relint(post)                                # what is saved is always freshly checked
             post.rev += 1
             self._save(loc)
             append_history(loc.path, self._entry(post, action, note, before))
-            return self.describe(post, loc.path, seen_marks(read_history(loc.path)))
+            return self.describe(post, loc.path, read_history(loc.path))
 
     # the actions -----------------------------------------------------------------------------
     def _refuse_if_locked(self, post):
         if post.status in LOCKED:
-            raise Refusal("This post has already been %s, so it cannot be changed here. Ask Claude if it "
+            raise Refusal("This post has already been %s, so it cannot be changed here. Ask your AI if it "
                           "really has to change." % post.status)
 
     def edit(self, post_id, rev, text=None, thread=None, alt_text=None, first_comment=None, media_order=None):
@@ -618,7 +645,7 @@ class BatchStore(object):
     def approve(self, post_id, rev, content_sha, acknowledged=False):
         def fn(post, loc):
             if content_sha != P.approval_sha(post):
-                fresh = self.describe(self.relint(post), loc.path, seen_marks(read_history(loc.path)))
+                fresh = self.describe(self.relint(post), loc.path, read_history(loc.path))
                 raise Refusal("This post is not the version you were shown. Nothing was approved. "
                               "Here is the latest version.", 409, conflict=True, post=fresh)
             code, why = self.approval_problem(post, acknowledged, batch_path=loc.path)
@@ -659,15 +686,7 @@ class BatchStore(object):
     def undo(self, post_id, rev):
         def fn(post, loc):
             self._refuse_if_locked(post)
-            stack = []                    # replay: actions push, each earlier undo pops one
-            for e in read_history(loc.path):
-                if e.get("post_id") != post_id:
-                    continue
-                if e.get("action") == "undo":
-                    if stack:
-                        stack.pop()
-                elif e.get("action") in UNDOABLE and isinstance(e.get("prev"), dict):
-                    stack.append(e)
+            stack = undo_stack(read_history(loc.path), post_id)
             if not stack:
                 raise Refusal("There is nothing left to undo on this post.")
             for key, value in stack[-1]["prev"].items():
@@ -689,15 +708,14 @@ class BatchStore(object):
             loc = self.locate(post_id)
             post = loc.post
             if content_sha != P.approval_sha(post):
-                fresh = self.describe(self.relint(post), loc.path, seen_marks(read_history(loc.path)))
+                fresh = self.describe(self.relint(post), loc.path, read_history(loc.path))
                 raise Refusal("This post was changed after you opened it. Here is the latest version.",
                               409, conflict=True, post=fresh)
             marks = seen_marks(read_history(loc.path))
             if not (marks.get(post_id) and marks[post_id]["sha"] == content_sha):
                 append_history(loc.path, {"post_id": post_id, "at": now_iso(), "action": "seen", "actor": ACTOR,
                                           "rev": post.rev, "content_sha": content_sha})
-                marks = seen_marks(read_history(loc.path))
-            return self.describe(self.relint(post), loc.path, marks)
+            return self.describe(self.relint(post), loc.path, read_history(loc.path))
 
     def approve_many(self, items):
         """Approve several posts in one go, and only the safe ones: seen by the person in exactly

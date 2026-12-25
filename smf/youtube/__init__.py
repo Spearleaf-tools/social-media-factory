@@ -6,10 +6,11 @@ Everything a video needs sits together inside the brand that owns it:
         brief.json          the record: topic, where it comes from, title options, the chosen title,
                             thumbnail concepts, the opening, the structure, the ask, the description
         brief.md            the same thing as a page a person can read
-        script.md           the person's own words, refined for speaking (written with Claude)
+        script.md           the person's own words, refined for speaking (written with the assistant)
         teleprompter.txt    only what is said, in short lines
         thumbnails/         drawn thumbnails, plus how each one reads at small size
         deck/               slides as pictures, one PDF, and a sheet showing every slide at once
+        ready-to-upload/    the finished video and everything that goes with it, for uploading by hand
 
 and the question engine keeps its work in the brand's strategy folder:
 
@@ -25,13 +26,16 @@ The modules:
     describe    the description and its chapters
     script      the long-form script file and its teleprompter cut
     thumbnail   thumbnails at 1280x720, and the small-size legibility check
+    presenter   the presenter's own photos: who may be shown, the cut-out, a made picture after a yes
     deck        a support deck at 1920x1080, with density limits
+    approvals   the person's four yeses, locked to exactly what they approved
+    publish     an approved video, out through the one sending road, or into a folder to upload by hand
     questions   keyword exports -> groups of phrases, one per video, tiered and ruled on by a person
 
 Three promises hold across all of them. The brand is always named: there is no default. Nothing
 is invented: a number has to trace to the brand's own facts, and a photo has to be one the brand
-supplied. Nothing here talks to a network: pictures are drawn offline, and research that costs
-money lives in `smf.research`, behind its own confirmation step.
+supplied. Only `publish` can send anything, through `smf.posting.send` and after a yes; the rest works
+offline, and research that costs money lives in `smf.research`, behind its own confirmation step.
 
 The method behind the tools is written down in `playbooks/youtube-packaging.md` and
 `playbooks/slide-decks.md`.

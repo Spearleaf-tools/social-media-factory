@@ -152,6 +152,11 @@ class TestCheckingTheShots(MontageCase):
         self.write(plan_with({"oven": {"file": src}}, crowded))
         found = montage.check(self.brand, FILM)
         self.assertTrue(any("leaves" in e for e in found["errors"]), found["errors"])
+        # With nothing pinned it must not tell the person to shorten a pinned shot.
+        self.write(plan_with({"oven": {"file": src}}, self.lines(*[{"source": "oven", "at": 1.0 + i} for i in range(9)])))
+        errors = " ".join(montage.check(self.brand, FILM)["errors"])
+        self.assertIn("too short for 9 shots", errors)
+        self.assertNotIn("pinned", errors)
 
     def test_a_line_whose_shots_are_all_pinned_is_an_error_because_the_picture_would_drift(self):
         src = self.footage("oven.mp4", 30.0)
@@ -589,6 +594,12 @@ class TestDraftingFromTheBrand(DraftCase):
         self.assertEqual(out["lines"], len(plan["lines"]))
         self.assertEqual(out["missing"], [])
         self.assertIn("brand", plan["drafted_from"])
+
+    def test_an_offer_that_ends_in_a_full_stop_is_not_given_a_second_one(self):
+        brand = brands.create("dot-words", "Dot", answers={"offers": [
+            {"id": "a", "name": "Window check", "what": "One hour at your windows.", "rung": "main", "price": "$60"}]})
+        montage.draft(brand, "Our story", from_brand=True)
+        self.assertEqual(self.plan_of(brand, "Our story")["lines"][-1]["say"], "Window check. One hour at your windows. $60.")
 
     def test_what_the_brand_has_not_said_is_named_never_filled_in(self):
         thin = brands.create("thin-words", "Thin", answers={"business": {"what_we_do": "We bake bread."}})

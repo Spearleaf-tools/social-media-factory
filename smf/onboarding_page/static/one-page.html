@@ -221,14 +221,14 @@ details.deeper > div { padding:0 18px 18px; display:flex; flex-direction:column;
   function back(f) { var l = listFor(f), p = l.indexOf(f) > 0 ? V.stepIn(l, f, -1) : null; if (p) { steer(p); } }
   function finished() {
     $("top").hidden = true;
-    $("app").innerHTML = '<div class="done-screen"><h1>Your answers are with Claude</h1><p class="lead" id="handoff" aria-live="polite">' + esc(V.handoffText()) + "</p>" +
+    $("app").innerHTML = '<div class="done-screen"><h1 id="done-title">' + esc(V.doneTitle()) + '</h1><p class="lead" id="handoff" aria-live="polite">' + esc(V.handoffText()) + "</p>" +
       '<div id="closing"></div><p>Make it better any time: say \u201cmake my brand better\u201d in the chat. Your answers so far are kept.</p></div>';
     handoff();
   }
   // The result's buttons appear once (and again after a tap), never redrawn under the person's finger.
   var closingShown = "";
   function handoff() {
-    var h = $("handoff"); if (h) { h.textContent = V.handoffText(); }
+    var h = $("handoff"); if (h) { h.textContent = V.handoffText(); $("done-title").textContent = V.doneTitle(); }
     var c = $("closing"), html = V.closingHTML();
     if (c && html !== closingShown) { closingShown = html; c.innerHTML = html; V.wireClosing(handoff); }
   }

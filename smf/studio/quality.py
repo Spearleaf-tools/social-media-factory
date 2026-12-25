@@ -13,7 +13,7 @@ to review, and each is a mechanical pre-screen, so it costs nothing to run:
   3. A RECEIPT. An evergreen post carries a real figure in the text, or has proof attached, or
      is honestly labelled lane="opinion". News and opinion posts are excused.
 
-On top of the pre-screens sits a judged rubric: whoever reviews the draft (Claude, or a person)
+On top of the pre-screens sits a judged rubric: whoever reviews the draft (the assistant, or a person)
 scores it 1 to 5. Two scores are floors: `value` and `promise_kept` must both be 4 or more, or
 the post is held. The pre-screens are arithmetic; the scores are judgement. Fill them honestly.
 
@@ -146,6 +146,13 @@ _HOOK_LIST = re.compile(r"\b(?:\d+|two|three|four|five|six|seven|eight|nine|ten)
                         + STRUCTURAL_NOUNS + r")\b", re.IGNORECASE)
 _HOOK_HERE = re.compile(r"\bhere(?:'s|’s| is| are)\b", re.IGNORECASE)
 _HOOK_HOW_WHY = re.compile(r"\b(?:how|why)\s+(?:to|i|we|you|your|the|a|an|our|my)\b", re.IGNORECASE)
+# A moment: "I burnt the first tray", "Last Saturday the oven died". Counted only where stories are known to open best.
+STORY_PLATFORMS = ("linkedin",)
+_HOOK_MOMENT = re.compile(
+    r"\b(?:i|we)\s+(?:\w+ly\s+|almost\s+|never\s+|just\s+)?(?:\w+(?<!e)ed|was|were|had|got|lost|"
+    r"said|told|went|made|ran|sold|found|thought|knew|burnt|broke|left|took|gave|saw|heard|kept|quit|began|forgot|spent)\b"
+    r"|\b(?:yesterday|last\s+(?:night|week|month|year|spring|summer|autumn|fall|winter)"
+    r"|(?:on|last|one|that)\s+(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b", re.IGNORECASE)
 _HOOK_TEASE = re.compile(r"\b(?:i\s+dare\s+you|go\s+ask|go\s+check|you\s+won'?t\s+believe|wait\s+for\s+it)\b", re.IGNORECASE)
 
 
@@ -156,11 +163,12 @@ def first_line(text):
     return hook[:220].strip()
 
 
-def hook_promise(text):
+def hook_promise(text, platform=""):
     hook = first_line(text)
     has_number = bool(re.search(r"\d", hook))
     has_list = bool(_HOOK_LIST.search(hook))
-    made = has_list or has_number or bool(_HOOK_HERE.search(hook)) or bool(_HOOK_HOW_WHY.search(hook))
+    made = has_list or has_number or bool(_HOOK_HERE.search(hook)) or bool(_HOOK_HOW_WHY.search(hook)) \
+        or (platform in STORY_PLATFORMS and bool(_HOOK_MOMENT.search(hook)))
     reason = ""
     if hook.endswith("?") and not (has_list or has_number):
         made, reason = False, "the first line is a question with no number or list, so it promises nothing"
@@ -177,11 +185,11 @@ def has_receipt(text):
 
 
 # ----------------------------------------------------------------------------- the gate
-def takeaway_prescreen(text, brand, lane="evergreen", has_proof=False):
+def takeaway_prescreen(text, brand, lane="evergreen", has_proof=False, platform=""):
     brand = as_brand(brand)
     lane = lane or "evergreen"
     move = concrete_move(text, brand_vocabulary(brand))
-    hook = hook_promise(text)
+    hook = hook_promise(text, platform)
     receipt = has_receipt(text)
     holds = []
     if not move["ok"]:
@@ -196,9 +204,9 @@ def takeaway_prescreen(text, brand, lane="evergreen", has_proof=False):
             "has_proof": bool(has_proof), "lane": lane}
 
 
-def takeaway_gate(text, brand, lane="evergreen", has_proof=False, rubric=None):
+def takeaway_gate(text, brand, lane="evergreen", has_proof=False, rubric=None, platform=""):
     """The full gate. `passed` False means hold the post and revise it; do not send it to review."""
-    pre = takeaway_prescreen(text, brand, lane=lane, has_proof=has_proof)
+    pre = takeaway_prescreen(text, brand, lane=lane, has_proof=has_proof, platform=platform)
     holds = list(pre["holds"])
     scores = None
     if rubric is not None:

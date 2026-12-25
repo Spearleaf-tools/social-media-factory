@@ -2,12 +2,13 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|PowerShell",
+        "matcher": "Bash|PowerShell|Read|Grep",
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/run-guard.sh\" guard-keys.sh PreToolUse",
-            "onFailure": "block"
+            "command": "bash -c 'IFS=; set -f; test -f $0 && exec bash $0 $1 $2; until test -f .claude/hooks/run-guard.sh || test ${#PWD} -le 2; do cd ..; done; exec bash .claude/hooks/run-guard.sh $1 $2' \"${CLAUDE_PROJECT_DIR}/.claude/hooks/run-guard.sh\" guard-keys.sh PreToolUse",
+            "onFailure": "block",
+            "timeout": 30
           }
         ]
       }
@@ -17,7 +18,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/run-guard.sh\" guard-prompt.sh UserPromptSubmit",
+            "command": "bash -c 'IFS=; set -f; test -f $0 && exec bash $0 $1 $2; until test -f .claude/hooks/run-guard.sh || test ${#PWD} -le 2; do cd ..; done; exec bash .claude/hooks/run-guard.sh $1 $2' \"${CLAUDE_PROJECT_DIR}/.claude/hooks/run-guard.sh\" guard-prompt.sh UserPromptSubmit",
             "onFailure": "block"
           }
         ]
@@ -29,7 +30,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/run-guard.sh\" guard-output.sh PostToolUse",
+            "command": "bash -c 'IFS=; set -f; test -f $0 && exec bash $0 $1 $2; until test -f .claude/hooks/run-guard.sh || test ${#PWD} -le 2; do cd ..; done; exec bash .claude/hooks/run-guard.sh $1 $2' \"${CLAUDE_PROJECT_DIR}/.claude/hooks/run-guard.sh\" guard-output.sh PostToolUse",
             "onFailure": "block"
           }
         ]
@@ -41,7 +42,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/run-guard.sh\" guard-output.sh PostToolUse",
+            "command": "bash -c 'IFS=; set -f; test -f $0 && exec bash $0 $1 $2; until test -f .claude/hooks/run-guard.sh || test ${#PWD} -le 2; do cd ..; done; exec bash .claude/hooks/run-guard.sh $1 $2' \"${CLAUDE_PROJECT_DIR}/.claude/hooks/run-guard.sh\" guard-output.sh PostToolUse",
             "onFailure": "block"
           }
         ]

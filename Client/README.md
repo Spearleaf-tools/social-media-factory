@@ -7,4 +7,4 @@ posting history do not go with it.
 `maple-and-main/` is a made-up bakery that ships with the Social Media Factory so you can try every tool
 before you have set up your own. Delete it whenever you like.
 
-To add your own brand, ask Claude: **"onboard my brand"**.
+To add your own brand, ask your AI assistant: **"onboard my brand"**.

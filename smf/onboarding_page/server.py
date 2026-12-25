@@ -3,6 +3,9 @@
     from smf.onboarding_page.server import create_app, serve
     serve(draft=None, brand=None)        # picks a free port, opens the browser, runs until stopped
 
+The person sees it inside Mission Control (smf/board_all/server.py), at /setup/<code>/: Mission Control
+passes each request through to this program, which checks the private code and who is asking.
+
 It follows the review page's pattern (smf/studio/review/server.py, reused and not edited): this
 computer only (127.0.0.1, deliberately not a setting), nothing fetched from the internet, a browser
 security policy on every answer, and visitors from other web pages turned away. On top of that,
@@ -10,14 +13,16 @@ every address carries the session's private code, so a page elsewhere cannot eve
 
 What it answers (all under /<code>/):
     GET  /<code>/                 the page
+    GET  /<code>/api/open         "this session is open", for the agent's --wait and --status
     GET  /<code>/api/questions    the eight questions (questions.json), in the skill's order
     GET  /<code>/api/fields       the v2 designs' questions: the 31 core fields and Go deeper (fields.json)
     GET  /<code>/api/session      the answers so far, the hand-off state, the result once there is one
     POST /<code>/api/answer       {key, answer}   save one answer (checked for keys first)
+    POST /<code>/api/clock        {timezone}   the browser's time zone, kept for a new brand only
     POST /<code>/api/finish       {via: "page" | "chat"}   the person is done; the agent takes over
     POST /<code>/api/open-folder  opens THIS session's brand folder in Finder or File Explorer (nothing else)
     GET  /<code>/sample           the first sample picture, only from inside that brand's folder
-    POST /<code>/api/closing      {choice: "first-post" | "done"}   the last tap, handed to the agent by --wait
+    POST /<code>/api/closing      {choice: "first-post" | "plan" | "done"}   the last tap, handed to the agent by --wait
     POST /<code>/api/reflection   {question, answer}   the closing question, kept on this computer
 
 The server stops itself when `onboard-page --stop` is run, or when a newer session replaces it.
@@ -34,13 +39,14 @@ import time
 import webbrowser
 from urllib.parse import urlsplit
 
-from flask import Flask, Response, jsonify, request
+from flask import Flask, Response, jsonify, redirect, request
 from werkzeug.exceptions import HTTPException
 
 from smf import brands
-from smf.onboarding_page import secrets_check, voice
+from smf.board_all import door
+from smf.onboarding_page import secrets_check, voice, whats_next
 from smf.onboarding_page import session as S
-from smf.studio.review.server import CONTENT_POLICY, HOST, LOCAL_NAMES, pick_port
+from smf.studio.review.server import CONTENT_POLICY, HOST, LOCAL_NAMES, own_page, pick_port
 
 DEFAULT_PORT = 8652
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
@@ -85,10 +91,11 @@ def create_app(code):
 
     @app.after_request
     def lock_down(resp):
-        resp.headers["Content-Security-Policy"] = CONTENT_POLICY
+        resp.headers.setdefault("Content-Security-Policy", CONTENT_POLICY)       # a page with scripts sets its own
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["Referrer-Policy"] = "no-referrer"
         resp.headers["Cache-Control"] = "no-store"
+        resp.headers[S.MARK] = "1"
         return resp
 
     @app.errorhandler(Refusal)
@@ -124,7 +131,13 @@ def create_app(code):
     def index(given):
         check_code(given)
         layout = live_session().get("layout")
-        return Response(page_html(layout), mimetype="text/html")
+        return own_page(page_html(layout))
+
+    @app.get("/<given>/api/open")
+    def api_open(given):
+        check_code(given)
+        live_session()
+        return jsonify({"open": True})
 
     @app.get("/<given>/api/fields")
     def api_fields(given):
@@ -168,7 +181,7 @@ def create_app(code):
             session = live_session()
             intake = S.load_intake(session)
             if intake.get("state") == "complete":
-                raise Refusal("Your answers are already with Claude. Make any change in the chat.", 409)
+                raise Refusal("Your answers are already with your AI assistant. Make any change in the chat.", 409)
             # The brand changed in the chat while this page was open (#43, gap 10): ask before anything is
             # confirmed over it. Reopening shows what changed, beside the person's answers.
             if intake.get("brand") and intake.get("opened_fingerprint") and answer_confirms(answer):
@@ -178,7 +191,7 @@ def create_app(code):
                     now = intake["opened_fingerprint"]
                 if now and now != intake["opened_fingerprint"]:
                     raise Refusal("Your brand was changed in the chat while this page was open, so nothing was "
-                                  "confirmed. Ask Claude to open the page again: it shows what changed, and keeps "
+                                  "confirmed. Ask in the chat to open the page again: it shows what changed, and keeps "
                                   "your answers beside it.", 409)
             # A file marked "don't use" since this page loaded (M3): nothing from it is saved back, even from
             # a stale screen.
@@ -211,7 +224,7 @@ def create_app(code):
             session = live_session()
             intake = S.load_intake(session)
             if intake.get("state") == "complete":
-                raise Refusal("Your answers are already with Claude. Make any change in the chat.", 409)
+                raise Refusal("Your answers are already with your AI assistant. Make any change in the chat.", 409)
             revs = intake.setdefault("typing_rev", {})
             if rev < revs.get(fid, -1):
                 return jsonify({"ok": True, "stale": True})          # an older save arriving late: the newer one stands
@@ -241,7 +254,7 @@ def create_app(code):
             session = live_session()
             intake = S.load_intake(session)
             if intake.get("state") == "complete":
-                raise Refusal("Your answers are already with Claude. Make any change in the chat.", 409)
+                raise Refusal("Your answers are already with your AI assistant. Make any change in the chat.", 409)
             if not S.decide_candidate(intake, key, part, cid):
                 raise Refusal("That suggestion was already decided. The page has the latest now.", 409)
             S.write_json(session["intake"], intake)
@@ -294,6 +307,21 @@ def create_app(code):
             S.write_json(session["intake"], intake)
         return jsonify({"saved": True})
 
+    @app.post("/<given>/api/clock")
+    def api_clock(given):
+        """The browser's time zone, for a computer that won't tell a program its own (Windows). Kept only for a new brand,
+        and only a name this computer's clock knows. Anything else is left out without a word: nobody typed it."""
+        check_code(given)
+        zone = body().get("timezone")
+        if brands.known_zone(zone):
+            with lock:
+                session = live_session()
+                intake = S.load_intake(session)
+                if not intake.get("brand") and intake.get("state") != "complete":
+                    intake["browser_timezone"] = zone
+                    S.write_json(session["intake"], intake)
+        return jsonify({"ok": True})
+
     @app.post("/<given>/api/consent")
     def api_consent(given):
         """Asked every session, before any recording (spec, journey step 0b)."""
@@ -317,7 +345,7 @@ def create_app(code):
         if not (intake.get("consent") or {}).get("recording"):
             raise Refusal("I need your OK before I listen. Choose Use voice, or type instead.", 403)
         if intake.get("state") == "complete":
-            raise Refusal("Your answers are already with Claude. Make any change in the chat.", 409)
+            raise Refusal("Your answers are already with your AI assistant. Make any change in the chat.", 409)
         if (request.content_length or 0) > voice.MAX_BYTES:
             raise Refusal("That recording was too long. Try a shorter answer, or type it.", 413)
         audio = request.get_data(cache=False)            # held in memory, never written anywhere
@@ -397,22 +425,31 @@ def create_app(code):
             raise Refusal("That folder can't be opened from here.", 403)
         return jsonify({"opened": open_folder(path)})
 
-    @app.get("/<given>/summary")
-    def brand_summary(given):
+    @app.get("/<given>/summary", defaults={"name": "brand-summary.html"})
+    @app.get("/<given>/" + whats_next.MENU_NAME, defaults={"name": whats_next.MENU_NAME})
+    def brand_summary(given, name):
+        """The summary, or the menu its "See everything it can do" opens."""
         check_code(given)
-        _session, brand = finished_brand()
-        path = brand.path("brand-summary.html")
-        if not os.path.isfile(path):
+        session, brand = finished_brand()
+        if S.in_app(session):               # Mission Control's own address for it, which outlives this page
+            return redirect("/summary/%s/%s" % (brand.id, name if name == whats_next.MENU_NAME else ""))
+        from smf.board_all.server import SUMMARY_POLICY      # the same page, the same policy as there
+        from smf.onboarding_page import summary
+        path = brands.own_file(brand.home, name)
+        if not path:
             raise Refusal("There is nothing at that address.", 404)
-        with open(path, "r", encoding="utf-8") as f:
-            return Response(f.read(), mimetype="text/html")
+        try:
+            page = summary.served(brand, path)
+        except brands.BrandError as e:
+            raise Refusal("The summary could not be shown: %s" % e, 409)
+        return Response(page, mimetype="text/html", headers={"Content-Security-Policy": SUMMARY_POLICY})
 
     @app.post("/<given>/api/closing")
     def api_closing(given):
-        """The person's last tap: write my first post, or I'm done. `--wait` hands it to the agent."""
+        """The person's last tap: write my first post, plan my next 30 days, or I'm done. `--wait` hands it to the agent."""
         check_code(given)
         choice = body().get("choice")
-        if choice not in ("first-post", "done"):
+        if choice not in S.LAST_TAPS:
             raise Refusal("That did not arrive in the shape the onboarding page sends.")
         finished_brand()
         with lock:
@@ -466,14 +503,14 @@ def open_folder(path):
 
 def page_html(layout=None):
     """The page for this session: today's page, or a v2 design with the shared engine and look put
-    inline (the security policy runs inline scripts and styles only)."""
+    inline, so the page is one file."""
     def read(name):
         with open(os.path.join(STATIC_DIR, name), "r", encoding="utf-8") as f:
             return f.read()
     if layout not in S.LAYOUTS:
         return read("index.html")
     html = read(S.LAYOUTS[layout])
-    return (html.replace("/*@V2_COMMON_CSS@*/", read("v2-common.css"))
+    return (door.with_bar(html, "home").replace("/*@V2_COMMON_CSS@*/", read("v2-common.css"))
                 .replace("/*@V2_COMMON_JS@*/", read("v2-common.js")))
 
 
@@ -504,7 +541,7 @@ def view(session, intake):
     out = {"state": "complete" if intake.get("state") == "complete" else "in_progress",
            "answers": intake.get("answers", {}), "skipped": intake.get("skipped", []),
            "placeholders": S.placeholders(intake, S.asked_keys(session.get("layout"))),
-           "followups": intake.get("followups") or {},
+           "nothing_confirmed": S.nothing_confirmed(intake), "followups": intake.get("followups") or {},
            "candidates": intake.get("candidates") or {}, "new_keys": intake.get("new_keys") or [],
            "typing": intake.get("typing") or {}, "typing_rev": intake.get("typing_rev") or {},
            "brand_changed": bool(intake.get("brand_changed")), "reopened": bool(intake.get("brand")),
@@ -518,6 +555,15 @@ def view(session, intake):
             out["result"] = {k: r.get(k) for k in ("ok", "message", "steps", "brand")}
             out["result"]["has_sample"] = bool(r.get("demo_image"))
             out["result"]["has_summary"] = bool(r.get("summary"))
+            name = r.get("brand") or "my brand"
+            out["result"]["say"] = {"first": whats_next.FIRST_REQUEST.format(brand=name),
+                                    "month": whats_next.MONTH_REQUEST.format(brand=name)}
+            out["result"]["look_over"] = ""             # the review page is at this address only inside Mission Control
+            if r.get("ok") and r.get("brand") and S.in_app(session):
+                try:
+                    out["result"]["look_over"] = whats_next.to_look_over(brands.load(r["brand"]))
+                except brands.BrandError:
+                    pass
             out["closing"] = intake.get("closing")
             out["reflected"] = bool(intake.get("reflection"))
             out["handoff"] = "finished"
@@ -543,16 +589,24 @@ def _watch(server, code, every=0.5):
             return
 
 
-def serve(draft=None, brand=None, port=None, open_browser=True, layout=None):
+def serve(draft=None, brand=None, port=None, open_browser=True, layout=None, resume=False):
     """Start a session and run the page until it is stopped. Always on 127.0.0.1. `layout` picks
-    a v2 design ("one-page" or "steps"); without it, today's page runs."""
+    a v2 design ("one-page" or "steps"); without it, today's page runs. `resume` carries on the latest
+    unfinished session instead: its answers exactly as they stand, in its own layout."""
     from werkzeug.serving import make_server
 
-    if brand:                                       # add more (rev 13, M5): start from the brand's own answers
+    if resume:
+        earlier, intake = S.unfinished_session()
+        layout = earlier.get("layout")
+    elif brand:                                     # add more (rev 13, M5): start from the brand's own answers
         from smf import brands
         intake = S.reopen_intake(brands.load(brand), draft)
     else:
         intake = S.intake_from_draft(draft, brand)
+    if layout == S.APP_LAYOUT:                      # before the earlier session is replaced
+        holder = door.open_up()
+        if holder != "us":
+            raise S.SessionError(door.TAKEN[holder])
     port = pick_port(port or DEFAULT_PORT)
     session = S.new_session(port, intake, brand, layout=layout)
     app = create_app(session["code"])

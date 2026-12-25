@@ -18,7 +18,7 @@ Signals reported per keyword, all of them counts or ratios a person can check:
                          belongs to them and a different angle is needed
     verdict              alive | stale | too thin to say
 
-The tool counts. Claude, in the conversation, reads the winning titles for their STRUCTURE and
+The tool counts. The assistant, in the conversation, reads the winning titles for their STRUCTURE and
 helps the person write their own title on their own subject. Titles are never reused.
 """
 from __future__ import annotations
@@ -126,7 +126,7 @@ def render_search(brand, reading):
                                      [[store.fmt_int(v["views"]), v["age_days"], store.fmt_int(v["subscribers"]),
                                        v["views_per_subscriber"] or "-", store.fmt_int(v["views_per_day"]),
                                        v.get("title"), v.get("channel"), v.get("url")] for v in r["winners"]]), ""]
-    lines += ["## Worksheet (Claude fills this in with you)", "",
+    lines += ["## Worksheet (your AI assistant fills this in with you)", "",
               "1. Which keyword is alive AND close to what %s is known for?" % brand.name,
               "2. Look at the winning titles as STRUCTURES, not sentences: a number, a promise, a question, a "
               "time frame, something in brackets. Which structures repeat? Count them.",
@@ -175,7 +175,7 @@ def render_channels(brand, reading):
     if reading["under"]:
         lines += ["## Videos that fell well short (half or less)", "",
                   store.md_table(heads, [row(v) for v in reading["under"]]), ""]
-    lines += ["## Worksheet (Claude fills this in with you)", "",
+    lines += ["## Worksheet (your AI assistant fills this in with you)", "",
               "1. What do the outliers have in common that the weak videos lack? Topic, title structure, length. "
               "Give counts.",
               "2. Which of those is a fit for %s's own subject and audience?" % brand.name,

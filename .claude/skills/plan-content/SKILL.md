@@ -1,6 +1,6 @@
 ---
 name: plan-content
-description: Decide what a brand should post about. Use when the person says "plan my week", "what should I post about", "give me topic ideas", "I don't know what to talk about", "plan content for ...", or before writing when no topics have been approved. Also the owner's thinking journal ("save this", "add that to my journal", "keep this private", or whenever they think out loud about their subject), their influences ("who inspires me", "who should I learn from"), and the daily spark ("daily spark", "give me today's question", "keep me in flow", "prompt me every day"). Proposes topics from the brand's OWN pillars, audience questions, offers, facts and proof, gets the person's approval topic by topic, then plans which platform gets which angle, with which visual and which ending.
+description: Decide what a brand should post about. Use when the person says "Plan my next 30 days of content", "plan my month", "plan my week", "what should I post about", "give me topic ideas", "I don't know what to talk about", "plan content for ...", or before writing when no topics have been approved. Also the owner's thinking journal ("save this", "add that to my journal", "keep this private", or whenever they think out loud about their subject), their influences ("who inspires me", "who should I learn from"), and the daily spark ("daily spark", "give me today's question", "keep me in flow", "prompt me every day"). Proposes topics from the brand's OWN pillars, audience questions, offers, facts and proof, gets the person's approval topic by topic, then plans which platform gets which angle, with which visual and which ending.
 ---
 
 # Plan content
@@ -31,14 +31,24 @@ Offer about ten topics as a short plain list: a working title, one line on why t
 cares, and which pillar it sits under. Spread them across the pillars. Favour real questions
 the audience asks: each one is a topic that already has demand.
 
-Want fresh outside material first? Two options, both optional:
-- **talking-points** skill: research-backed talking points with named sources. Needs no key.
-- **research** skill: what is working on YouTube, what people ask on Reddit and X. Needs an
-  Apify key, and tells them the cost first.
+**Research comes first, and they can skip it.** Before proposing, read the `research` stage in
+`factory.py posting --brand <id> --json`. If it is not "done", offer it once, in one line: "Shall I
+look at what people are asking first? Free: your saved files and a web search. Paid: a Google or
+Reddit search, and I show the price first. Or skip it." "Skip it" is a full answer: carry on, and do
+not ask again in this conversation.
+- Free: `factory.py research questions --brand <id>` ranks the questions already saved, and the
+  **talking-points** skill does web research with named sources. Neither needs a key.
+- Paid: the **research** skill. It shows the price and waits for a yes every time.
+
+When research is there, use it: `topic_candidates.json` in the newest question list or demand report
+has each `source_ref` filled in. Use it as it is with `topics add`.
 
 ## 3. Get a decision on each
 
-Pick a short run name (for example `2026-10-week1`). For each topic they like:
+Pick a short run name. A week is named for the date it starts on: the year, the month, then `week1` for
+a start on the 1st to 7th, `week2` for the 8th to 14th, `week3` for the 15th to 21st, `week4` for the
+22nd to 28th and `week5` for the 29th on. A week starting October 5, 2026 is `2026-10-week1`. Keep
+exactly that form, so the weeks stay in order. For each topic they like:
 `factory.py topics add --brand <id> --run <run> --title "<title>" --source-ref "<pointer>" --pillar <pillar>`
 Add `--lane news` for anything timely (it skips the drip and goes out at once) or `--lane opinion`
 for a stance that needs no receipt. Add `--proof PRF-0003` to tie it to proof items.
@@ -77,6 +87,28 @@ platform's current rules with web research and updating the files in `playbooks/
 ## 5. Hand off
 
 "Your week is planned. Shall I write the posts?" Then use **write-posts**.
+
+## The next 30 days
+
+"Plan my next 30 days of content", "plan my month" and "a month of content" all mean **four weekly
+runs**, made one after another with the steps above. There is no separate month plan.
+
+1. **Set the four weeks.** The first starts next Monday unless they name another day; each one after
+   starts seven days later. Name every run from its own start date (step 3), so a month or a year can
+   change part way: starting December 28, 2026 they are `2026-12-week4`, `2027-01-week1`,
+   `2027-01-week2` and `2027-01-week3`. Tell them the four start dates in one line and carry on.
+2. **Look for weeks already started:** `factory.py topics list --brand <id> --run <run>` for each of the
+   four. A week that has topics counts as one of the four: keep them, finish only what is missing, and
+   never add a second set.
+3. **Read the brand and offer research once** (steps 1 and 2), not once a week.
+4. **Then take one week at a time through steps 2, 3 and 4:** about five topics offered, their decision on
+   each, the check, the plan for every identity, and their yes to it. Only then start the next week.
+   Spread the pillars across the month, and never use a topic in two weeks.
+5. **If the material runs out, stop there.** Say which weeks are planned and what you need from them for
+   the rest. Never repeat or invent a topic to fill a week.
+
+Finish with one line for each week, then: "Your next 30 days are planned. Shall I write the first week's
+posts?" Write one week at a time with **write-posts**, giving it that week's run.
 
 ## The thinking journal
 
@@ -137,7 +169,7 @@ points at their own words in the journal. Save your list of topic areas with `--
 
 **Suggesting more.** If the owner wants people to explore, offer three to five, each with one line
 on what to look at (a format, a structure, a way of opening). Label them every time as
-**suggestions from Claude**. Don't add them to the brand settings or present them as the owner's
+**suggestions from their AI assistant**. Don't add them to the brand settings or present them as the owner's
 influences. If the owner wants the list kept, save it with `--note-from-claude`. Only the owner
 adds someone to their own influences, during onboarding or by telling you. A change to the
 settings goes through the **onboard-brand** skill.

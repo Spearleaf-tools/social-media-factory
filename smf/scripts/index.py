@@ -15,13 +15,16 @@ import time
 
 from smf.scripts import brief as B
 from smf.scripts import manifest as M
+from smf.scripts import menu
 from smf.scripts import paths as P
 from smf.scripts import teleprompter as T
 from smf.studio.files import as_brand
 
 _STATUS_WORDS = {
     "pitched": "waiting for a yes", "approved": "approved, not written yet", "draft": "written, needs fixes",
-    "validated": "ready to film", "recorded": "filmed", "cut": "cut",
+    "validated": "ready to film", "recorded": "filmed", "cut": "dropped",
+    # what manifest.where adds to the statuses
+    "needs_yes": "read it and say yes", "sent_back": "sent back with a note", "changed": "changed since it was checked",
 }
 _TELEPROMPTER_WORDS = {"current": "ready", "stale": "OUT OF DATE", "edited": "EDITED BY HAND", "missing": "not made yet",
                        "none": "not made yet"}
@@ -54,7 +57,7 @@ def survey(brand, batch):
             tele_state, tele_note = T.state(brand, batch, entry, brief)
         else:
             tele_state, tele_note = "none", ""
-        rows.append({"entry": entry, "brief": brief, "written": written,
+        rows.append({"entry": entry, "where": M.where(entry, shas.get(entry["id"])), "brief": brief, "written": written,
                      "teleprompter": tele_state, "teleprompter_note": tele_note})
     return data, rows
 
@@ -63,14 +66,24 @@ def _cell(text):
     return " ".join(str(text or "").replace("|", "/").split())
 
 
+SAME_ENDING = 4                      # this many written scripts, all ending one way, reads as one video repeated
+
+
 def open_items(rows):
     """What still stands between this batch and a camera, in plain sentences."""
     out = []
+    kinds = [r["brief"].cta.kind for r in rows if r["brief"] and r["brief"].cta.kind and r["written"] and r["entry"]["status"] != "cut"]
+    if len(kinds) >= SAME_ENDING and len(set(kinds)) == 1:
+        out.append("All %d written scripts end the same way (%s). Mix the endings over the batch." % (len(kinds), kinds[0]))
     for r in rows:
         e, sid = r["entry"], r["entry"]["id"]
         label = "Script %s (%s)" % (sid, e.get("title", ""))
-        if e["status"] == "pitched":
-            out.append("%s is a pitch waiting for a yes or a no." % label)
+        if r["where"] == "sent_back":
+            out.append("%s was sent back with a note and has to be changed." % label)
+        elif r["where"] == "needs_yes":
+            out.append("%s passes its checks and is waiting for a yes to its exact words." % label)
+        elif e["status"] == "pitched":
+            out.append("%s is an idea waiting for a yes or a no." % label)
         elif e["status"] == "approved":
             out.append("%s is approved and still has to be written." % label)
         elif e["status"] == "draft":
@@ -87,12 +100,37 @@ def open_items(rows):
     return out
 
 
+def _filming(rows):
+    """What is filmed, one setup at a time across every script that is ready, so no setup is built twice."""
+    out = ["## Film it one setup at a time", ""]
+    how = {s["name"]: s["setup"] for s in menu.styles()}
+    groups = {}
+    for r in rows:
+        for style, parts in B.setups(r["brief"]):
+            groups.setdefault(style, []).extend((r["entry"]["id"], key, part) for key, part in parts)
+    if not groups:
+        return out + ["No script is ready to film yet. The list appears here as each one is.", ""]
+    out += ["Only scripts that are ready to film are listed. Set up once, film everything under that heading, then "
+            "move on. The words to read are in each script's teleprompter file.", ""]
+    for style, parts in groups.items():
+        out += ["### %s" % (style[:1].upper() + style[1:] or "The way you usually film"), ""]
+        out += [how[style], ""] if style else []
+        out += ["| Script | Part | What is said | What the person does | What the editor puts on screen |", "|---|---|---|---|---|"]
+        for sid, key, part in parts:
+            words = "the words: %s" % part.on_screen if part.on_screen else ""
+            place = B.place(key)
+            out.append("| %s | %s | %s | %s | %s |" % (sid, place[0].upper() + place[1:], _cell(T.strip_markings(part.say)), _cell(part.show),
+                                                       _cell("; ".join(x for x in (part.editor.rstrip("."), words) if x))))
+        out.append("")
+    return out
+
+
 def build(brand, batch):
     """The text of INDEX.md for a batch."""
     brand = as_brand(brand)
     data, rows = survey(brand, batch)
     live = [r for r in rows if r["entry"]["status"] != "cut"]
-    ready = [r for r in live if r["entry"]["status"] == "validated" and r["teleprompter"] == "current"]
+    ready = [r for r in live if r["where"] == "validated" and r["teleprompter"] == "current"]
     filmed = [r for r in live if r["entry"]["status"] == "recorded"]
 
     out = ["# Script batch: %s" % data["batch"], "",
@@ -104,19 +142,22 @@ def build(brand, batch):
            ""]
     if data.get("note"):
         out += [data["note"], ""]
+    if data.get("mix"):
+        out += ["The mix this batch was started from: %s." % menu.say_mix(data["mix"]), ""]
     out += ["%d script(s): %d ready to film, %d filmed, %d still in progress."
             % (len(live), len(ready), len(filmed), len(live) - len(ready) - len(filmed)), ""]
 
     out += ["## The scripts", "",
-            "| # | Title | Words on screen at the start | Who speaks | Job | Seconds | Where it is up to | Teleprompter |",
-            "|---|---|---|---|---|---|---|---|"]
+            "| # | Title | What is seen first | Words on screen at the start | Who speaks | Job | Seconds | Where it is up to | Teleprompter |",
+            "|---|---|---|---|---|---|---|---|---|"]
     for r in live:
         e, b = r["entry"], r["brief"]
         on_screen = (b.opening.on_screen if b and r["written"] else "") or e.get("hook", "")
+        picture = (b.opening.show if b and r["written"] else "") or e.get("opening_picture", "")
         seconds = (b.length_seconds if b else None) or e.get("length", "")
-        out.append("| %s | %s | %s | %s | %s | %s | %s | %s |" % (
-            e["id"], _cell(e.get("title")), _cell(on_screen), _cell(e.get("speaker")),
-            B.JOB_NAMES.get(e.get("job"), e.get("job", "")), seconds, _STATUS_WORDS[e["status"]],
+        out.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
+            e["id"], _cell(e.get("title")), _cell(picture), _cell(on_screen), _cell(e.get("speaker")),
+            B.JOB_NAMES.get(e.get("job"), e.get("job", "")), seconds, _STATUS_WORDS[r["where"]],
             _TELEPROMPTER_WORDS[r["teleprompter"]] if e["status"] in ("validated", "recorded") else ""))
     out.append("")
 
@@ -132,6 +173,9 @@ def build(brand, batch):
     if not any_notes:
         out += ["Nothing listed yet. Each script's own 'To shoot this' section fills this in.", ""]
 
+    if any(r["brief"] and B.is_styled(r["brief"]) for r in live):        # a batch from before the styles is left as it was
+        out += _filming(ready)
+
     out += ["## Files for each script", "",
             "- The script (what is said, what is shown, where each fact comes from): the file ending in `.md`",
             "- The teleprompter (read this on camera, it holds only the spoken words): the file ending in `%s`"
@@ -143,11 +187,12 @@ def build(brand, batch):
     out.append("")
 
     out += ["## Before you film", "",
+            "- [ ] Read every script and say yes to its exact words, on the board or in the chat.",
             "- [ ] Say every teleprompter file aloud once before the camera is on. A line that feels wrong in your "
             "mouth is changed in the script, and the script is checked again.",
             "- [ ] Gather everything listed above.",
             "- [ ] Film only scripts marked ready to film, with a teleprompter marked ready.",
-            "- [ ] When a script is filmed, tell Claude, so it is marked as filmed here.", ""]
+            "- [ ] When a script is filmed, press \"I filmed this\" on the board or tell your AI, so it is marked as filmed here.", ""]
 
     still = open_items(rows)
     out += ["## Still open", ""]
@@ -173,15 +218,16 @@ def pitch_sheet(brand, batch):
     data = M.load(brand, batch)
     out = ["# Pitch sheet: %s" % data["batch"], "",
            "Brand: %s. One row per idea. Nothing is written until a row gets a yes." % brand.name, "",
-           "| # | Subject | Words on screen at the start | The angle | Job | Who speaks | Where it comes from | Decision |",
-           "|---|---|---|---|---|---|---|---|"]
+           "| # | Subject | Type | What is seen first | Words on screen at the start | The angle | Job | Who speaks | Where it comes from | Decision |",
+           "|---|---|---|---|---|---|---|---|---|---|"]
     decision = {"pitched": "waiting", "cut": "no"}
     for e in data["scripts"]:
         source = e.get("source_ref", "") + ("" if e.get("source_is_checkable") else " (a note, not a file)")
         if e.get("body"):
             source = "body %s of %s" % (e["body"], e.get("source_ref", ""))
-        out.append("| %s | %s | %s | %s | %s | %s | %s | %s |" % (
-            e["id"], _cell(e.get("title")), _cell(e.get("hook")), _cell(e.get("angle")),
+        out.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
+            e["id"], _cell(e.get("title")), _cell(e.get("type")), _cell(e.get("opening_picture")),
+            _cell(e.get("hook")), _cell(e.get("angle")),
             B.JOB_NAMES.get(e.get("job"), ""), _cell(e.get("speaker")), _cell(source),
             decision.get(e["status"], "yes")))
     out += ["", "Jobs: reach means new people see you. Leads means the right people take a next step. "

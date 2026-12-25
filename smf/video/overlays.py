@@ -44,6 +44,7 @@ from dataclasses import dataclass, field
 from smf.brands import mix
 from smf.studio.render import kit as KIT
 from smf.video.common import VideoError, as_brand, norm_token
+from smf.video.edit_rules import kit as video_kit
 from smf.video.fine_cut import is_filler
 
 CANVAS_W, CANVAS_H = 1080, 1920
@@ -61,10 +62,12 @@ SAFE_MARGINS = {
 }
 
 GAP = 24                       # the least space between two pieces of text
-HOOK_HOLD = 3.0                # seconds the opening card stays up in a full-frame version
+HOOK_HOLD = 6.0                # seconds the opening card stays up in a full-frame version: 3 was too short to read
+GRAPHICS_HOOK_HOLD = 3.0       # the same when the clip has designed graphics: the first one follows it
 HOOK_FADE = 0.35
 FB_HOOK_CY = 1030              # where the card sits when nothing is known about the face
 FB_CAPTION_CY = 1300
+SPLIT_TOP = 760                # where the speaker's window begins when a graphic has the upper part of the frame
 SQUARE_SIDE = 880              # the picture in a square version, before anything has to make room
 SQUARE_SIDE_MIN = 600
 HEAD_CLEARANCE = 0.04          # of the frame's height, kept between a face and a card
@@ -119,6 +122,25 @@ def text_column(box=None):
     return CANVAS_W // 2 - half, CANVAS_W // 2 + half
 
 
+def strip_and_band(band_height=0):
+    """(top of the caption strip, top of the disclaimer) in a full-frame version. Worked out here and
+    nowhere else: `compose` draws them at these heights and `stage` keeps a graphic's words above them."""
+    band_top = design_box()[3] - band_height
+    cap_top = int(FB_CAPTION_CY - CAPTION_STRIP_H / 2)
+    if band_height:
+        cap_top = min(cap_top, band_top - GAP - CAPTION_STRIP_H)
+    return cap_top, band_top
+
+
+def stage(look, disclaimer=""):
+    """(left, top, right, bottom) that a graphic's words stay inside, on a full-frame version: clear of
+    every app's buttons and above the captions. `disclaimer` is its text when it is drawn on the
+    picture; `look` is only needed then."""
+    left, right = text_column()
+    band = disclaimer_band(look, disclaimer)[0].height if disclaimer else 0
+    return left, design_box()[1], right, strip_and_band(band)[0] - GAP
+
+
 def clear_on(rect):
     """Which apps' clear areas hold this rectangle completely. For reports."""
     out = []
@@ -153,7 +175,7 @@ class Faces(object):
             built_in = KIT.FONTS_DIR / KIT.BUNDLED[KIT.ROLE_BUILT_IN[role]]["file"]
             if not built_in.is_file():
                 raise OverlayError("A font that ships with the Factory is missing. Download the Factory again, "
-                                   "or ask Claude to restore the fonts folder.")
+                                   "or ask your AI assistant to restore the fonts folder.")
             self.paths[role] = str(built_in)
 
     def get(self, role, size, weight=400):
@@ -209,7 +231,7 @@ def caption_plate_at_its_lightest():
 
 def look_for(brand):
     brand = as_brand(brand)
-    brand_kit = KIT.resolve(brand)                                    # plain errors for a brand with no colours
+    brand_kit = video_kit(brand)                                      # plain errors for a brand with no colours
     bold = brand_kit.palette("bold")
     faces = Faces(brand_kit)
     notes = list(brand_kit.notes) + faces.notes
@@ -415,6 +437,9 @@ def framed_plate(width, height):
                    _rgba(DISCLAIMER_PLATE))
     plate.alpha_composite(inner, (DISCLAIMER_KEYLINE, DISCLAIMER_KEYLINE))
     return plate
+
+
+STAMP_LOW = 1640               # the middle of the stamp, below the captions
 
 
 def preview_stamp(look, waiting_for=""):
@@ -663,13 +688,14 @@ def _place_card(block_h, default_cy, top_limit, bottom_limit, face):
 
 
 def compose(look, fmt, scratch, on_screen_text="", lower_third="", disclaimer="", need_disclaimer=False,
-            preview_for=None, lines=(), duration=0.0, joins=(), face=None, hook_hold=HOOK_HOLD):
+            preview_for=None, lines=(), duration=0.0, joins=(), face=None, hook_hold=HOOK_HOLD, stamp_low=False):
     """Draw every overlay for ONE version into `scratch` and return the OverlaySet.
 
     `need_disclaimer` comes from the clip's gate. When it is true and there is no disclaimer text,
     this raises: there is no way to get a set of overlays for such a clip without its band.
     `preview_for` is None for a version meant for posting, and the name of the person whose
-    sign-off is awaited (or "") for a preview; a preview always carries the PREVIEW stamp."""
+    sign-off is awaited (or "") for a preview; a preview always carries the PREVIEW stamp.
+    `stamp_low` puts it under the captions, off the drawings a person is asked to judge."""
     from PIL import Image
     if fmt not in FORMATS:
         raise OverlayError("A version is either full frame ('fullbleed') or 'square', not '%s'." % fmt)
@@ -689,10 +715,7 @@ def compose(look, fmt, scratch, on_screen_text="", lower_third="", disclaimer=""
     want_captions = bool(lines)
 
     if fmt == "fullbleed":
-        band_top = box_b - band_img.height if band_img else box_b
-        cap_top = int(FB_CAPTION_CY - CAPTION_STRIP_H / 2)
-        if band_img:
-            cap_top = min(cap_top, band_top - GAP - CAPTION_STRIP_H)
+        cap_top, band_top = strip_and_band(band_img.height if band_img else 0)
         floor_for_card = (cap_top - GAP) if want_captions else (band_top - GAP)
         parts, top, note = [], 0, ""
         for largest in (HOOK_SIZES[0], 84, 72, HOOK_SIZES[1]):     # a card that would cover the face is tried smaller
@@ -775,6 +798,8 @@ def compose(look, fmt, scratch, on_screen_text="", lower_third="", disclaimer=""
     if preview_for is not None:
         stamp = preview_stamp(look, preview_for)
         centre_y = 640 if fmt == "fullbleed" else out.video_rect[1] + out.video_rect[3] // 2 - 40
+        if stamp_low and fmt == "fullbleed" and not band_img:
+            centre_y = STAMP_LOW
         card = out.layer("hook")
         if card is not None:
             # Whoever signs the clip off has to be able to read the opening text, so the stamp sits
@@ -798,6 +823,8 @@ def _check_placement(overlays, box):
              "disclaimer": "the disclaimer", "preview": "the PREVIEW stamp"}
     for layer in overlays.layers:
         r = layer.rect
+        if layer.kind == "preview":
+            continue                                               # never posted, so no app's buttons will cover it
         if r[0] < box[0] - 2 or r[1] < box[1] - 2 or r[2] > box[2] + 2 or r[3] > box[3] + 2:
             raise OverlayError("On-screen text would sit under an app's own buttons (%s reaches %s, the clear area "
                                "is %s). Shorten the text; the clear area belongs to the apps and cannot be widened."
@@ -848,6 +875,31 @@ def band_present(frame, facts):
         return False, "the plate is there but the words are not"
     if share > 0.5:
         return False, "the disclaimer's place is filled with something else"
+    return True, ""
+
+
+def graphic_present(frame, still, covered=()):
+    """(True or False, why): is a designed graphic in ONE finished frame? `still` is the graphic's own
+    last picture, see-through where the footage shows, and `covered` are the places other text is laid
+    over it. Its solid parts have to be there in colour, and their light and dark have to rise and fall
+    together: dark footage can be the colour of a dark graphic, but it does not hold its drawing."""
+    import numpy as np
+    from PIL import Image
+    k = 4
+    size = (CANVAS_W // k, CANVAS_H // k)
+    want = np.asarray(still.convert("RGBA").resize(size, Image.BOX), dtype="float32")
+    got = np.asarray(frame.convert("RGB").resize(size, Image.BOX), dtype="float32")
+    solid = want[..., 3] >= 250
+    for x0, y0, x1, y1 in covered:
+        solid[max(0, int(y0) // k):int(y1) // k + 1, max(0, int(x0) // k):int(x1) // k + 1] = False
+    if solid.mean() < 0.002:
+        return False, "too little of the graphic is solid for it to be looked for"
+    a, b = want[..., :3][solid], got[solid]
+    if (np.abs(a - b).max(axis=1) <= 40).mean() < 0.85:
+        return False, "the graphic is not there"
+    a, b = a.mean(axis=1), b.mean(axis=1)
+    if a.std() > 4 and (b.std() < 1 or np.corrcoef(a, b)[0, 1] < 0.8):
+        return False, "something the colour of the graphic is there, but not its drawing"
     return True, ""
 
 

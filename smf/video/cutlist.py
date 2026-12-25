@@ -1,6 +1,6 @@
 """cutlist.py - the cut list: the one document that says which clips to make from a recording.
 
-A person (or Claude, reading the transcript) writes it. The cutting tools read it. It is plain
+A person (or the assistant, reading the transcript) writes it. The cutting tools read it. It is plain
 Markdown so both can.
 
     # Cut list: 2026-09-12 shop interview

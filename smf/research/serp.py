@@ -104,7 +104,7 @@ def render(brand, reading):
             lines += ["No results came back for this one.", ""]
         if q["related"]:
             lines += ["People also search: " + "; ".join(q["related"]), ""]
-    lines += ["## Worksheet (Claude fills this in with you)", "",
+    lines += ["## Worksheet (your AI assistant fills this in with you)", "",
               "1. Which of the questions above can %s answer from its own experience?" % brand.name,
               "2. Where are the current results old, thin or all from the same few sites? That is room.",
               "3. Titles here show what already exists. They are not a source of titles: write your own.",

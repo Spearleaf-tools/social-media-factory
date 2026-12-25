@@ -1,4 +1,4 @@
-"""contract.py - what Claude writes FROM, and the check the draft has to pass afterwards.
+"""contract.py - what the assistant writes FROM, and the check the draft has to pass afterwards.
 
 `build_contract` gathers, for ONE post (a brand, one of its identities, a platform, an approved
 topic, a shape and a job), everything the writer is allowed to use:
@@ -92,6 +92,8 @@ def voice_for(brand, identity_id):
                 out[key] = override[key] if isinstance(override[key], str) else list(override[key])
         out["identity_note"] = str(override.get("note") or "").strip()
         out["point_of_view"] = str(override.get("pov") or "").strip()
+    if out["register"].lstrip().startswith("TODO"):         # not answered yet, so it is no description to write from
+        out["register"] = ""
     return out
 
 
@@ -119,7 +121,7 @@ def load_own_words(brand, budget=OWN_WORDS_BUDGET):
         seen.add(real)
         rel = relative(brand, path)
         if journal.is_journal(brand, path):
-            body = journal.owner_words(brand)            # their own public entries; never private, never Claude's notes
+            body = journal.owner_words(brand)            # their own public entries; never private, never the assistant's notes
         else:
             text, _cut = read_text(path)
             body = "\n".join(own_lines(brand, rel, text))
@@ -162,8 +164,8 @@ def _source_material(brand, topic):
     if found["kind"] == "journal" and found["ok"]:
         entry = found["entry"]
         out["detail"] = "%s's journal, %s (%s)" % (brand.name, entry["date"], "their own words" if entry["kind"] == "owner"
-                                                   else "a note from Claude, not their words")
-        out["excerpt"] = (("Claude asked: %s\n\n" % entry["asked"]) if entry["asked"] else "") + entry["text"]
+                                                   else "a note from your AI, not their words")
+        out["excerpt"] = (("Your AI asked: %s\n\n" % entry["asked"]) if entry["asked"] else "") + entry["text"]
         out["excerpt"] = out["excerpt"][:SOURCE_EXCERPT_CHARS]
     elif found["kind"] == "file" and found["ok"] and journal.is_journal(brand, inside(brand, found["detail"])):
         book = journal.load(brand)
@@ -242,7 +244,7 @@ def build_contract(brand, identity, platform, topic, shape, job, used_counts=Non
 
     warnings = []
     rules_book = platforms.load()
-    stale = rules_book.warning(today)
+    stale = rules_book.warning(today, platform)
     if stale:
         warnings.append(stale)
     mechanics = rules_book.mechanics_for(platform)
@@ -297,7 +299,7 @@ def build_contract(brand, identity, platform, topic, shape, job, used_counts=Non
                      "on_this_platform": here if here else ""},
         "platform": {"name": platform, "hard_character_limit": PLATFORM_CHAR_LIMITS.get(platform),
                      "mechanics": mechanics, "universal_rules": rules_book.universal_rules,
-                     "rules_researched": rules_book.meta.get("last_researched", ""), "rules_are_old": bool(stale)},
+                     "rules_researched": rules_book.researched(platform), "rules_are_old": bool(stale)},
         "topic": {"topic_id": topic.get("topic_id", ""), "title": topic["title"], "lane": topic.get("lane") or "evergreen",
                   "pillar": topic.get("pillar", ""), "note": topic.get("note", ""),
                   "inspired_by": list(topic.get("inspired_by") or []),
@@ -353,7 +355,8 @@ def render_markdown(c):
 
     out += ["## 1. Who is speaking",
             "%s%s (identity `%s`)." % (sp["display_name"], ", " + sp["role"] if sp["role"] else "", sp["identity"]),
-            sp["person_or_company"], "", "How they sound: " + (sp["voice"]["register"] or "(not described yet)")]
+            sp["person_or_company"], "", "How they sound: " + (sp["voice"]["register"] or "No 'how you sound' sentence yet%s."
+                                                              % (": echo the voice samples" if sp["own_words"] else ""))]
     if sp["voice"]["point_of_view"]:
         out.append("Point of view the brand chose for this identity: " + sp["voice"]["point_of_view"])
     if sp["voice"]["identity_note"]:
@@ -367,8 +370,8 @@ def render_markdown(c):
         for chunk in sp["own_words"]:
             out += ["", "From %s%s:" % (chunk["file"], " (shortened)" if chunk["shortened"] else ""), "", chunk["text"]]
     else:
-        out.append("There are no samples of their own writing yet. Write plainly in the register above, and do not "
-                   "imitate a voice you have not been shown.")
+        out.append("There are no samples of their own writing yet. Write plainly%s, and do not "
+                   "imitate a voice you have not been shown." % (" in the register above" if sp["voice"]["register"] else ""))
     if c["influences"]["people"]:
         out += ["", "### Who inspires them", c["influences"]["rule"]]
         out += ["- %s%s" % (i["name"], (": " + i["why"]) if i["why"] else "") for i in c["influences"]["people"]]
@@ -493,7 +496,9 @@ def render_markdown(c):
     out += _bullets(rules)
 
     out += ["", "## 10. Before you hand it back",
-            "- The first line promises something the reader can check: a number, a list, \"here is\", or how or why.",
+            "- The first line promises something the reader can check: a number, a list, \"here is\", or how or why."
+            + (" Or it opens inside a true moment: \"I\" or \"we\" and what happened, or the day it happened."
+               if pf["name"] in quality.STORY_PLATFORMS else ""),
             "- The body gives at least one concrete move.",
             "- Every number is in section 7. Every name is allowed by section 9.",
             "- " + c["hard_rule"], ""]
@@ -612,7 +617,8 @@ def validate_draft(text, brand, identity, platform, topic, proof_ids=None, threa
     # 3. has it been said, 4. does it end the way its job allows, 5. does the reader get something
     seen = dedup.similar_posts(whole, brand, identity=identity, exclude_ids=[post_id] if post_id else ())
     ending = cta_mod.check_cta(whole, brand, platform, job=job)
-    takeaway = quality.takeaway_gate(whole, brand, lane=lane, has_proof=bool(publishable), rubric=rubric)
+    takeaway = quality.takeaway_gate(whole, brand, lane=lane, has_proof=bool(publishable), rubric=rubric,
+                                     platform=platform)
 
     # 6. sourcing
     reasons = []

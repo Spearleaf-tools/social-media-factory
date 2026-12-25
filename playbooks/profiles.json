@@ -9,47 +9,49 @@
       "Never trade for engagement: no 'comment YES', no 'tag a friend', no 'share if you agree'. All four platforms detect it and cut the post's reach.",
       "Put the words people search for into the sentences. All four platforms now sort posts by reading the text, and hashtags carry little or no reach.",
       "Keep the reader on the platform. A link in the post body costs reach everywhere, so the substance goes in the post itself.",
-      "Answer real comments quickly, within the first hour where you can. Early conversation is a ranking signal on all four.",
-      "These mechanics describe June 2026 and go stale within months. Refresh them before relying on any number."
+      "Answer real comments quickly, within the first hour where you can. Early conversation is a ranking signal on all four, though on LinkedIn speed itself made no clear difference in 2026.",
+      "These mechanics describe June 2026 (LinkedIn: December 2026) and go stale within months. Refresh them before relying on any number."
     ],
     "note": "Brand-neutral platform mechanics only. Audience, voice, subjects, offers and proof come from the brand's own folder and are never assumed here. Hard limits are enforced by the platforms. Orderings of signals and formats are supported by several large independent studies. Exact percentages are third-party estimates: rely on which way they point, never on the exact figure. max_len matches the Factory's checker. target_len is in characters. The key 'twitter' means X."
   },
   "linkedin": {
+    "last_researched": "2026-12-23",
     "max_len": 3000,
     "target_len": {"min": 900, "max": 2500},
-    "opening_line_pattern": "About 140 characters show on a phone before 'see more' (about 210 on a desktop), and a line break ends the visible part early. Write the opening as one tight paragraph that works alone. It needs three things: something specific (a number, a time span or a named outcome), a gap the next line will close, and a signal of who it is for. Reliable patterns: the result first, the common belief corrected, 'I looked at N of these', what changed this month, the list worth keeping, the honest admission.",
+    "opening_line_pattern": "A phone shows three lines, about 140 characters, before 'see more' (about 210 characters on a desktop), and a blank line is said to use up one of them. Write a first line of 8 to 10 words, then a second line straight under it that raises the stakes, then the first blank line. In a large 2026 study short first lines did best, and openings that start inside a true story beat a belief challenged, a plain statement, a result and, last, a question. The gaps were small. Reliable patterns: the moment something happened, the common belief corrected, the result first, 'I looked at N of these', what changed this month, the list worth keeping, the honest admission. The moment must be in the contract. If it holds none, use another pattern.",
     "structure_template": [
-      "OPENING: one paragraph of 140 characters or fewer that works alone: a specific result, finding or claim, and who it is for",
-      "CONTEXT: set the scene in a line or two",
+      "OPENING: two short lines, 140 characters or fewer together: a true moment, or a specific finding or claim, and who it is for",
+      "CONTEXT OR STORY: a specific day, person or problem, in two to four lines",
       "THE SUBSTANCE: three to six brief lines, a single thought in each, walking through the example, the steps or the evidence",
       "THE TAKEAWAY: two or three lines that give the reader something to do. The save is earned here",
       "CLOSE: one real question that can only be answered from experience, or one line worth remembering. Nothing after it"
     ],
-    "cta_policy": "One ask per post, at most. Two kinds are safe: a question that takes first-hand experience to answer, and a prompt to keep the post that names the moment it will be needed ('Save this for the week before you hire'). Never 'comment YES', 'tag someone' or 'agree?': these patterns are detected and the post is held back. Keep links out of the body (studies put the reach cost between a fifth and a half). Moving the link into the first comment is no longer free either: posts built to push readers to a comment link now take a smaller cut, roughly a tenth. Unless the link is the whole point, leave it out of any post meant to travel. Sales asks belong in their own occasional post, about one in ten.",
-    "hashtag_policy": "Zero to three specific hashtags, or none. Hashtag following was removed, and in recent datasets posts without hashtags did slightly better. Write the subject into the sentences instead. Many brands switch hashtags off on LinkedIn altogether, and the brand's own style setting always wins.",
+    "cta_policy": "One ask per post, at most. Two kinds are safe: a question that takes first-hand experience to answer, and a prompt to keep the post that names the moment it will be needed ('Save this for the week before you hire'). Never 'comment YES', 'tag someone' or 'agree?': LinkedIn says it holds engagement bait back. A keyword for a real giveaway belongs only on a lead-gen post, when the brand has it ready: since late July 2026 such posts are seen about half as often as the author's others. Keep links out of the body (two large 2026 studies found a sixth to a quarter fewer views). Whether a link in the first comment costs reach is an open test: the same studies disagree. Unless the link is the whole point, leave it out of any post meant to travel. Sales asks belong in their own occasional post, about one in ten.",
+    "hashtag_policy": "Zero to three specific hashtags, or none. In 2026 one to three made no clear difference to reach. Write the subject into the sentences instead. Many brands switch hashtags off on LinkedIn altogether, and the brand's own style setting always wins.",
     "preferred_formats": [
-      "swipeable PDF document: 6 to 10 slides, large type, a recap slide second from last. The most saved format",
-      "single image with text: a real photo, chart or screenshot that the post walks through",
-      "native vertical video under 60 seconds with captions burned in, because most plays are silent",
+      "single image with text: a real photo, chart or screenshot that the post walks through. The default for a person with under about 20,000 followers",
+      "swipeable PDF document: 6 to 10 slides, large type, a recap slide second from last. The most saved format for its number, and the lead format for a company page or a person with over about 20,000 followers",
       "text only, if the writing is strong enough to stand without a picture",
-      "poll, rarely, and only with a question worth answering"
+      "native video with captions burned in, because most plays are silent. One or two a week at most. Length is an open test: try both 30 to 60 seconds and two to three minutes, and compare your own numbers"
     ],
     "do": [
-      "Post from a person's profile where the brand has one. Company pages reach a very small share of their followers",
-      "Judge a post by saves, comments from the right people, profile visits and messages. Ignore impressions",
+      "Post from a person's profile where the brand has one. A typical post there is seen more than one from a company page",
+      "Put in one thing only this brand could know: a day, a mistake, a customer's question, a photo. Posts with no concrete detail and no lived experience lost reach in 2026",
+      "Judge a post by saves, comments from the right people, profile visits and messages. Ignore impressions, and do not write it off on day one: posts keep being shown for weeks",
       "Write for reading time: brief lines, a single thought in each, space between beats, plain words",
       "Give every carousel a recap slide just before the end, built to be screenshotted",
-      "Reply to comments within about 15 minutes during the first 60 to 90 minutes",
-      "Stay on the brand's own subjects so the platform learns who to show the posts to. Three to five posts a week"
+      "Answer every real comment, for a week or two and not only in the first hour",
+      "Stay on the brand's own subjects, and make the profile headline name the same subject. Three to five posts a week, shorts included"
     ],
     "dont": [
       "Add a link to the body, or build the post around a link in the comments",
-      "Ask for comments, tags or reactions as a trade, or join engagement groups",
+      "Ask for comments, tags or reactions as a trade (a ready keyword on a lead-gen post is the one exception), or join engagement groups",
       "Open with scene-setting that could start any post by anyone",
       "Chase a broad, off-subject topic for reach. It teaches the platform the wrong audience",
-      "Post more than once a day",
+      "Post more than once a day, send every short here, run polls, or reshare without writing your own post",
       "Close every post on an identical sales line",
-      "Make a claim with nothing the reader can see or check"
+      "Make a claim with nothing the reader can see or check",
+      "Post automated comments. LinkedIn forbids them"
     ]
   },
   "facebook": {

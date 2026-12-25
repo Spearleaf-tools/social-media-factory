@@ -3,7 +3,8 @@
     reconcile(brand, provider)              settle sends that never got a clear answer
     publish_health(brand, provider, 14)     posts past their time that the network refused
     harvest_metrics(brand, provider, 30)    save today's numbers into the brand's own archive
-    summary(brand, 30)                      plain numbers from the archive; works offline
+    summary(brand, 30)                      plain numbers from the archive, and the last videos scored
+                                            against the brand's own usual (score.py); works offline
 
 All of it runs when asked. Nothing here installs a timer or a background job.
 
@@ -43,13 +44,15 @@ from __future__ import annotations
 import glob
 import os
 import re
+import time
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+from smf import brands
 from smf.posting import send as SEND
 from smf.posting import state as S
-from smf.posting.ledger import Ledger, operation_key
+from smf.posting.ledger import BY_HAND_ID, NOT_FOUND_AFTER_SECONDS, UNSETTLED, WITHDRAWING, Ledger, operation_key
 from smf.posting.provider import ProviderError
 from smf.studio import posts as P
 
@@ -102,16 +105,22 @@ def _require_provider_matches(brand, provider):
 
 # ----------------------------------------------------------------------------- reconcile
 def batch_files(brand):
+    """Every batch file that really lives in the brand's folder. Mission Control shows what they hold, so never a link out."""
     folder = brand.path("Output", "batches")
-    return sorted(p for p in glob.glob(os.path.join(glob.escape(folder), "*.json")) if os.path.isfile(p))
+    return sorted(p for p in glob.glob(os.path.join(glob.escape(folder), "*.json")) if brands.own_file(brand.home, p))
 
 
 def heal_batches(brand, operations=None):
     """Bring the brand's batch files in line with the posting record: a post the record says was
-    scheduled becomes `scheduled`; a parked post the record has freed goes back to `approved`.
-    Returns [(post_id, new_status)]."""
+    scheduled becomes `scheduled`; a parked post the record has freed goes back to `approved`; a
+    post that was taken back needs approving again. Returns [(post_id, new_status)]."""
+    from smf.posting import change                      # it reads this module too, so it is imported when used
     operations = Ledger(brand).all() if operations is None else operations
     healed = []
+    for key, op in sorted(operations.items()):
+        if op["state"] == "withdrawn" and not op.get("withdraw_finished"):
+            post = change.finish(brand, key, op)
+            healed.append((op["post_id"], post.status if post else "lint_pass"))
     for path in batch_files(brand):
         try:
             posts, _meta = P.load_batch(path, brand.id)
@@ -144,11 +153,14 @@ def reconcile(brand, provider, now=None):
     One extra rule on top of the ledger's own matching: a calendar entry is ONE post. If a send
     is "found" as an entry that another send already owns, nobody can tell the two apart from
     here, so it goes back to unclear and a person settles it by looking (see settle_by_hand).
+    Posts being taken back are settled too, by change.settle.
     `now` is for tests; left out, it is the time of the call."""
+    from smf.posting import change
     _require_provider_matches(brand, provider)
     led = Ledger(brand)
     before = led.all()
     report = led.reconcile(provider, brand.timezone, now=now)
+    change.settle(brand, provider, report, now=now)
     after = led.all()
     owners = defaultdict(list)
     for key, op in after.items():
@@ -173,17 +185,32 @@ def reconcile(brand, provider, now=None):
 
 
 def settle_by_hand(brand, post_id, arrived, provider_post_id=""):
-    """A person looked at the service's calendar and says whether this post is there.
+    """A person looked at the service's calendar and says whether this post is there. For a post
+    being taken back they looked at the network too, and `arrived` means it is booked or went out.
     Only for sends the calendar check could not settle. Changes this computer's record only."""
     led = Ledger(brand)
-    keys = [k for k, op in led.unresolved().items() if op.get("post_id") == post_id]
+    waiting = led.unresolved()
+    keys = [k for k, op in waiting.items() if op.get("post_id") == post_id]
     if not keys:
         raise ResultsError("There is no unclear send for a post called '%s'. Nothing was changed." % post_id)
     if len(keys) > 1:
         raise ResultsError("More than one unclear send is called '%s', so it is not safe to settle them "
-                           "together. Ask Claude to look at the posting record." % post_id)
-    if arrived:
-        led.mark_sent(keys[0], provider_post_id or "confirmed-by-hand")
+                           "together. Ask your AI assistant to look at the posting record." % post_id)
+    op = waiting[keys[0]]
+    if op["state"] in WITHDRAWING:
+        if time.time() - op.get("updated_at_ts", 0) < NOT_FOUND_AFTER_SECONDS:
+            raise ResultsError("'%s' was being taken back only minutes ago, and the service's calendar can lag. Nothing "
+                               "was changed. Look again in a quarter of an hour, then settle it." % post_id)
+        if arrived:
+            changed = led.set_if(keys[0], op, op["withdraw_was"], note="a person looked: it is still booked, or went out",
+                                 provider_post_id=str(provider_post_id or op["provider_post_id"]))
+        else:
+            changed = led.set_if(keys[0], op, "withdrawn", withdraw_how="by-hand", note="")
+        if not changed:
+            raise ResultsError("The record of '%s' changed a moment ago, so nothing was settled. Run a results check."
+                               % post_id)
+    elif arrived:
+        led.mark_sent(keys[0], provider_post_id or BY_HAND_ID)
     else:
         led.mark_failed(keys[0], "a person checked the service's calendar and it was not there")
     return heal_batches(brand, led.all())
@@ -332,10 +359,13 @@ def _sends_for_linking(brand):
     by_words maps (account, platform, fingerprint of the words) to a send ONLY when exactly one
     send has those words on that account; words used twice are left out on purpose."""
     receipts, _bad = S.read_lines(SEND.sent_log_path(brand))
+    taken_back = {(str(past.get("provider_brand_id")), str(past.get("provider_post_id")))
+                  for op in Ledger(brand).all().values() for past in [op] + op.get("history", [])
+                  if past.get("state") == "withdrawn"}
     by_id, counted = {}, defaultdict(list)
     for r in receipts:
-        if r.get("brand") != brand.id:
-            continue
+        if r.get("brand") != brand.id or (str(r.get("provider_brand_id")), str(r.get("provider_post_id"))) in taken_back:
+            continue                                    # a booking that was taken back never became a post
         account = (str(r.get("provider_brand_id")), r.get("platform"))
         by_id[account + (str(r.get("provider_post_id")),)] = r
         fingerprint = r.get("title_sha256") if r.get("platform") == "youtube" else r.get("text_sha256")
@@ -472,10 +502,10 @@ def summary(brand, days=30, now=None):
                 sent += 1
         elif op["state"] == "failed":
             failed += 1
-        elif op["state"] in ("unknown", "reserved"):
+        elif op["state"] in UNSETTLED:
             unclear += 1
     rows, unreadable = load_archive(brand)
-    from smf.posting import hand_posted          # it reads this module too, so it is imported when used
+    from smf.posting import hand_posted, score, visits   # they read this module too, so they are imported when used
     counted, by_hand = hand_posted.for_summary(brand, rows, since)
     recent = [r for r in latest_by_post(counted) if (r.get("published_at") or "") >= since]
     typed_in = sum(1 for r in recent if r.get("source") == "typed")
@@ -511,7 +541,7 @@ def summary(brand, days=30, now=None):
     if by_hand["hand_posted"]:
         lines.append("  %d post(s) were put up by hand." % by_hand["hand_posted"])
     if unclear:
-        lines.append("  %d send(s) never got a clear answer. Run a results check to settle them." % unclear)
+        lines.append("  %d send(s) or pull-back(s) never got a clear answer. Run a results check to settle them." % unclear)
     if failed:
         lines.append("  %d send(s) were refused and are waiting to be sent again." % failed)
     if not counted and by_hand_only:
@@ -542,6 +572,11 @@ def summary(brand, days=30, now=None):
         if no_views:
             lines.append("  %s no view count, so %s not ranked as weakest."
                          % (_plural(no_views, "post has", "posts have"), "it is" if no_views == 1 else "they are"))
+    scored = score.scored(brand, latest_by_post(counted), by_hand["joined"])
+    if counted:                                  # from every saved video, not only this period's
+        lines.extend(scored["lines"])
+    site = visits.for_summary(brand, latest_by_post(counted), by_hand["joined"], since)
+    lines.extend(site["lines"])
     if by_hand["waiting"]:
         lines.append("  %s you put up by hand %s no numbers yet. Give %s numbers when you have a moment."
                      % (_plural(by_hand["waiting"], "post", "posts"),
@@ -556,11 +591,13 @@ def summary(brand, days=30, now=None):
             "by_platform": {k: dict(v) for k, v in by_platform.items()},
             "top": [_brief(r) for r in top], "weakest": [_brief(r) for r in weakest],
             "typed_in": typed_in, "hand_posted": by_hand["hand_posted"], "hand_posted_waiting": by_hand["waiting"],
-            "unreadable_lines": unreadable, "lines": lines}
+            "scored": scored, "website": site["posts"], "unreadable_lines": unreadable, "lines": lines}
 
 
 def describe_health(health):
-    if not health["problems"]:
+    if not health["problems"] and not health["checked"]:
+        lines = [] if health["could_not_check"] else ["No post past its time was found, so there was nothing to check."]
+    elif not health["problems"]:
         lines = ["All clear: %d post(s) past their time were checked and every one went out." % health["checked"]]
     else:
         lines = ["%d post(s) did NOT go out:" % len(health["problems"])]

@@ -92,7 +92,9 @@ class ReviewCase(unittest.TestCase):
 
     def client(self, paths, brand=None):
         from smf.studio.review.server import create_app
-        return create_app(brand or self.brand, paths).test_client()
+        client = create_app(brand or self.brand, paths).test_client()
+        client.environ_base["HTTP_ORIGIN"] = "http://localhost"          # a browser says which page a change comes from
+        return client
 
     def shown(self, client, pid):
         return client.get("/api/post/" + pid).get_json()["post"]
@@ -190,6 +192,17 @@ class TestThePageAndWhoMayTalkToIt(ReviewCase):
         r = self.c.post("/api/post/a/reject", json={"rev": p["rev"]}, headers={"Origin": "https://elsewhere.example"})
         self.assertEqual(r.status_code, 403)
         self.assertEqual(self.shown(self.c, "a")["status"], "lint_pass")
+
+    def test_a_change_must_come_from_this_very_address(self):
+        p = self.shown(self.c, "a")
+        no = lambda origin, **kw: self.c.post("/api/post/a/reject", json={"rev": p["rev"]}, headers={"Origin": origin} if origin else {}, **kw)
+        for origin in ("http://127.0.0.1:3000", "http://127.0.0.1", "http://localhost:8642", "https://127.0.0.1:8642",
+                       "http://127.0.0.1:8642.example.com", "http://127.0.0.1:86420", "null"):
+            self.assertEqual(no(origin, base_url="http://127.0.0.1:8642").status_code, 403, origin)
+        del self.c.environ_base["HTTP_ORIGIN"]
+        self.assertEqual(no(None, base_url="http://127.0.0.1:8642").status_code, 403)
+        self.assertEqual(self.shown(self.c, "a")["status"], "lint_pass")
+        self.assertEqual(no("http://127.0.0.1:8642", base_url="http://127.0.0.1:8642").status_code, 200)
 
     def test_a_change_that_is_not_json_is_refused(self):
         r = self.c.post("/api/post/a/reject", data="rev=0", content_type="text/plain")
@@ -502,6 +515,18 @@ class TestAnEditVoidsTheApproval(ReviewCase):
 # ============================================================================= reject, remake, undo
 @needs_flask
 class TestRejectRemakeUndo(ReviewCase):
+    def test_undo_is_offered_only_while_there_is_something_to_undo(self):
+        c = self.client([self.batch([self.post("a"), self.post("b")])])
+        offered = lambda: [p["can_undo"] for p in c.get("/api/batch").get_json()["posts"]]                  # noqa: E731
+        self.assertEqual(offered(), [False, False])
+        sha = self.shown(c, "a")["content_sha"]
+        self.assertFalse(c.post("/api/post/a/seen", json={"content_sha": sha}).get_json()["post"]["can_undo"])     # looking is not deciding
+        self.assertTrue(self.approve(c, "a").get_json()["post"]["can_undo"])
+        self.assertEqual(offered(), [True, False])
+        undone = c.post("/api/post/a/undo", json={"rev": self.shown(c, "a")["rev"]})
+        self.assertFalse(undone.get_json()["post"]["can_undo"])
+        self.assertEqual(c.post("/api/post/a/undo", json={"rev": self.shown(c, "a")["rev"]}).status_code, 400)
+
     def setUp(self):
         super().setUp()
         self.path = self.batch([self.post("a"), self.post("b")])
@@ -708,6 +733,10 @@ class TestThePageFile(unittest.TestCase):
         cls.outline = _Outline()
         cls.outline.feed(cls.html)
 
+    def test_saving_an_edit_never_claims_every_check_passed_when_the_facts_are_unchecked(self):
+        said = self.html.split("Saved. It passed every check.")[0].rsplit("say(n ?", 1)[1]
+        self.assertIn('now.sourcing !== "passed"', said)
+
     def test_it_asks_the_internet_for_nothing(self):
         """No web address anywhere in the file, in code or in comments, with one exception: the SVG
         format's own name inside the icon that is drawn in the page. That string is an identifier
@@ -717,26 +746,47 @@ class TestThePageFile(unittest.TestCase):
         self.assertEqual(re.findall(r"""(?:src|href)\s*=\s*["']?//""", rest), [])          # no //host shortcuts either
         self.assertLessEqual(self.html.count(SVG_NAMESPACE), 1)
 
-    def test_everything_is_inline_in_the_one_file(self):
+    def test_everything_is_inline_but_mission_controls_stylesheet(self):
         for tag, a in self.outline.tags:
             if tag == "script":
                 self.assertNotIn("src", a)
-            if tag == "link":
+            if tag == "link" and a.get("rel") == "stylesheet":
+                self.assertEqual(a["href"], "mc/app.css")
+            elif tag == "link":
                 self.assertEqual(a.get("rel"), "icon")
                 self.assertTrue(a["href"].startswith("data:image/svg+xml,"))
             self.assertNotIn(tag, ("iframe", "object", "embed"))
         self.assertNotIn("@import", self.html)
         self.assertNotIn("@font-face", self.html)
         self.assertEqual(re.findall(r"url\(", self.html), [])
-        self.assertIn("system-ui", self.html)
 
-    def test_it_is_light_only_with_a_white_ground_and_near_black_ink(self):
+    def test_it_takes_its_colours_from_mission_control(self):
         self.assertNotIn("prefers-color-scheme", self.html)
         self.assertNotIn("data-theme", self.html)
-        self.assertIn("color-scheme: light", self.html)
-        self.assertRegex(self.html, r"--ground:\s*#ffffff")
-        self.assertRegex(self.html, r"--ink:\s*#111111")
-        self.assertRegex(self.html, r"body\s*\{[^}]*background:\s*var\(--ground\)")
+        self.assertEqual(re.findall(r"--(?:ink|paper|sand|line|font)\s*:", self.html), [])
+
+    def test_a_phone_gets_no_keyboard_button_and_the_finished_box_keeps_its_margin(self):
+        phone = self.html.split("@media (max-width: 560px) {")[1].split("\n}")[0]
+        self.assertIn("#keys-open { display: none; }", phone)
+        self.assertRegex(self.html, r"#done \{ width: calc\(100% - 32px\); max-width: 700px;")
+
+    def test_grey_words_are_readable_in_light_and_dark(self):
+        """4.5 to 1 is the usual floor for small text. The page's greys are the stylesheet's, on its two backgrounds,
+        and nothing with words in it is made see-through, which no colour check would notice."""
+        css = (ROOT / "smf" / "board_all" / "web" / "app.css").read_text(encoding="utf-8")
+        light = dict(re.findall(r"--(\w+):(#[0-9A-Fa-f]{6})", css.split(":root.mc-dark{")[0]))
+        dark = dict(light, **dict(re.findall(r"--(\w+):(#[0-9A-Fa-f]{6})", css.split(":root.mc-dark{")[1].split("}")[0])))
+
+        def light_of(colour):
+            parts = [int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+            r, g, b = [p / 12.92 if p <= .03928 else ((p + .055) / 1.055) ** 2.4 for p in parts]
+            return .2126 * r + .7152 * g + .0722 * b + .05
+        for mode in (light, dark):
+            for words in ("muted", "ink2"):
+                for behind in ("paper", "sand"):
+                    a, b = light_of(mode[words]), light_of(mode[behind])
+                    self.assertGreaterEqual(max(a, b) / min(a, b), 4.5, (words, behind))
+        self.assertEqual(re.findall(r"opacity:\s*\.\d+", self.html), [])
 
     def test_the_structure_is_sound_and_the_basics_of_access_are_there(self):
         o = self.outline

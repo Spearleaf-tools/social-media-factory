@@ -43,6 +43,7 @@ says which ones and exactly how to add a fact.
 from __future__ import annotations
 
 import csv
+import datetime
 import json
 import os
 import re
@@ -372,7 +373,7 @@ def add_fact(brand, claim, source, values=None, fact_id=None):
         values = [values]
     stated = _declared_values({"values": list(values or [])}) | _values_in(str(claim))
     row = {"id": fact_id, "claim": str(claim).strip(), "values": [_plain(v) for v in sorted(stated)],
-           "source": str(source).strip()}
+           "source": str(source).strip(), "checked": datetime.date.today().isoformat()}
     data["facts"].append(row)
     data["brand"] = brand.id
     write_json(path, data)
@@ -463,7 +464,8 @@ def _read_rows(path):
         return list(csv.reader(f))
 
 
-def load_research_file(path, label):
+def research_rows(path, label):
+    """Every finding in one stat file: [{finding, source, url, confidence, weak}], figures or not."""
     rows = _read_rows(path)
     if len(rows) < 2:
         return []
@@ -486,11 +488,16 @@ def load_research_file(path, label):
     for row in body:
         if finding_i >= len(row) or not row[finding_i].strip():
             continue
-        finding = row[finding_i].strip()
-        out.extend(_evidence_from(finding, "research_stat", cell(row, "source") or label, label,
-                                  url=cell(row, "url"), confidence=cell(row, "confidence"),
-                                  weak=_row_weakness(cell(row, "source"), cell(row, "confidence"), label)))
+        out.append({"finding": row[finding_i].strip(), "source": cell(row, "source"), "url": cell(row, "url"),
+                    "confidence": cell(row, "confidence"),
+                    "weak": _row_weakness(cell(row, "source"), cell(row, "confidence"), label)})
     return out
+
+
+def load_research_file(path, label):
+    return [v for r in research_rows(path, label)
+            for v in _evidence_from(r["finding"], "research_stat", r["source"] or label, label,
+                                    url=r["url"], confidence=r["confidence"], weak=r["weak"])]
 
 
 def _research_values(brand):
@@ -568,7 +575,7 @@ def build_corpus(brand, proof_ids=()):
     return Corpus(facts + research + _proof_values(linked), notes + more)
 
 
-HOW_TO_ADD_A_FACT = ("If a number is true, record it so it can be checked: ask Claude to \"add a fact\" with the "
+HOW_TO_ADD_A_FACT = ("If a number is true, record it so it can be checked: ask your AI assistant to \"add a fact\" with the "
                      "sentence and where it comes from (it is saved in the brand's Studio/facts.json), put a stat "
                      "file with a Source column under Inputs/Research, or link the proof item that shows it. "
                      "If it cannot be backed up, take the number out.")

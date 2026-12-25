@@ -6,4 +6,4 @@ have onboarded your own, and so the automated tests have something real-shaped t
 
 Delete this folder whenever you like. Nothing depends on it except the demos and the tests.
 
-To build your own brand, ask Claude: "onboard my brand".
+To build your own brand, ask your AI assistant: "onboard my brand".

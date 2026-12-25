@@ -110,8 +110,15 @@ class PostingProvider(object):
         """Schedule one post, return the provider's post id as a string. Write."""
         raise NotImplementedError
 
+    def withdraw(self, provider_post_id, provider_brand_id):
+        """Remove one scheduled post, named by the service's own id. Write. Returns ONLY when the
+        service clearly said it is gone. ProviderError(definitive=True) ONLY when the service
+        certainly did not act; "not found" and every other answer are definitive=False, because
+        the caller then looks at the calendar instead of believing them."""
+        raise NotImplementedError
+
     def calendar(self, provider_brand_id, start_iso, end_iso, timezone):
-        """[{id, text, network, when, status, draft}] scheduled/published in the window. Read."""
+        """[{id, text, first_comment, network, when, timezone, status, draft}] scheduled/published in the window. Read."""
         raise NotImplementedError
 
     def metrics(self, provider_brand_id, platform, start_date, end_date, timezone):

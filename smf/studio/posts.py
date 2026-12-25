@@ -22,13 +22,15 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import re
 import tempfile
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field
 from datetime import date as _date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from smf.studio.lint import Finding, Rules, lint_caption
+from smf.studio.lint import Finding, Rules, lint_caption, straight_quotes
+from smf.studio.links import untagged
 from smf.brands import replace_patiently
 
 ALLOWED_STATUSES = frozenset({"draft", "lint_pass", "approved", "rejected", "regen_queued", "blocked",
@@ -74,33 +76,80 @@ class Post:
     media_type: str = ""        # "reel" | "story" for Instagram/Facebook video
     link: str = ""
     first_comment: str = ""
+    # A long YouTube video with its own title: title, tags, category, privacy, made_for_kids. `text` is then the
+    # description, and `media_paths` is the video, then its thumbnail. Empty for every other post.
+    youtube: dict = field(default_factory=dict)
     # what the fact check found, and what it looked at (see settle_sourcing)
     facts_check: dict = field(default_factory=dict)
     # filled by posting/
     provider_post_id: str = ""
 
     def lint(self, rules):
-        findings = lint_caption(self.text, self.platform, rules)
+        findings = _lint_words(self.text, self.platform, rules)
         if self.thread:
             if self.platform != "twitter":
                 findings.append(Finding("ERROR", "thread-platform", "A thread only works on X, not %s." % self.platform,
                                         self.thread[0][:60]))
             for i, seg in enumerate(self.thread, start=2):
-                for f in lint_caption(seg, self.platform, rules):
+                for f in _lint_words(seg, self.platform, rules):
                     findings.append(Finding(f.severity, f.rule, "[tweet %d] %s" % (i, f.detail), f.excerpt))
         # The first comment and the alt text publish with the post, so the brand's rules apply to
         # them too. Their own length limits are set per network and are not the caption's, so the
         # character count is the one check that is not carried across.
-        for label, words in (("first comment", self.first_comment), ("alt text", self.alt_text)):
-            for f in lint_caption(words or "", self.platform, rules):
+        for label, words in (("first comment", self.first_comment), ("alt text", self.alt_text),
+                             ("video title", self.youtube.get("title")), ("tags", _tag_words(self))):
+            for f in lint_caption(untagged(words), self.platform, rules):
                 if f.rule != "char-limit":
                     findings.append(Finding(f.severity, f.rule, "[%s] %s" % (label, f.detail), f.excerpt))
+        findings += claim_findings(self, rules)
+        findings += youtube_findings(self)
         self.lint_errors = [str(f) for f in findings if f.severity == "ERROR"]
         self.lint_warnings = [str(f) for f in findings if f.severity == "WARN"]
         return findings
 
 
+def _lint_words(words, platform, rules):
+    """The brand's rules read what the person wrote. Only the length counts the Factory's link tags as well."""
+    return [f for f in lint_caption(untagged(words), platform, rules) if f.rule != "char-limit"] \
+        + [f for f in lint_caption(words, platform, rules) if f.rule == "char-limit"]
+
+
 _POST_FIELDS = frozenset(f.name for f in dataclasses.fields(Post))
+
+
+# ----------------------------------------------------------------------------- a post as it is first made
+# Where the scheduling service can add a first comment, and the longest one it takes there (its public help pages, read
+# Dec 23, 2026). Never on a story. It has none for the other networks.
+FIRST_COMMENT_MAX = {"facebook": 8000, "instagram": 2200, "linkedin": 1250, "tiktok": 150, "youtube": 10000}
+# New versions of posts that are already booked wait here for a yes, one file for each batch (posting/first_comment.py).
+# A folder of its own, so nothing that reads the brand's batches counts, exports or sends them as posts.
+NEW_VERSIONS = "first-comments"
+
+
+def first_comment_problem(platform, words, media_type=""):
+    """Why the scheduling service would not put this first comment on such a post, or ""."""
+    if platform not in FIRST_COMMENT_MAX:
+        return "the scheduling service cannot add a first comment on %s. It can on: %s" % (
+            platform, ", ".join(sorted(FIRST_COMMENT_MAX)))
+    if media_type == "story":
+        return "a story takes no first comment"
+    if len(words) > FIRST_COMMENT_MAX[platform]:
+        return "the first comment is %d characters, and %s allows %d" % (len(words), platform, FIRST_COMMENT_MAX[platform])
+    return ""
+
+
+def standing_comment(brand, platform, media_type=""):
+    """The first comment this brand puts on every new post there, or "" (none saved, or a format that takes none)."""
+    words = (((brand.data.get("accounts") or {}).get("first_comments") or {}).get(platform) or "").strip()
+    return "" if first_comment_problem(platform, words, media_type) else words
+
+
+def new_post(brand, **fields):
+    """A post as it is first made, with what the brand adds to every new one. Every tool that makes posts starts here,
+    and only here: a post that exists is never filled in later. A field that was given wins, an empty one included."""
+    if fields.get("first_comment") is None:
+        fields["first_comment"] = standing_comment(brand, fields["platform"], fields.get("media_type") or "")
+    return Post(brand=brand.id, **fields)
 
 
 # ----------------------------------------------------------------------------- batch files
@@ -162,13 +211,50 @@ PICTURES_CHANGED_NOTE = ("[WARN] facts-stale: the pictures changed after the wor
                          "post is unverified again. Attach them again to check them.")
 
 
+def _tag_words(post):
+    return ", ".join(str(t) for t in post.youtube.get("tags") or [])
+
+
+YOUTUBE_TITLE_MAX = 100
+YOUTUBE_PRIVACY = ("private", "unlisted", "public")
+
+
+def youtube_findings(post):
+    """What YouTube itself would refuse, or quietly change, on a post that carries its own title. Checked with
+    the words, so every road to a send meets it. Nothing for any other post."""
+    if not post.youtube:
+        return []
+    from smf.youtube.describe import CATEGORIES, tag_problems     # late: describe builds on the checks in this package
+    y, wrong = post.youtube, []
+    title = str(y.get("title") or "").strip()
+    if post.platform != "youtube":
+        wrong.append("Only a YouTube post can carry a video title, not one for %s." % post.platform)
+    if not title:
+        wrong.append("The video has no title.")
+    if len(title) > YOUTUBE_TITLE_MAX:
+        wrong.append("The title is %d characters. YouTube allows %d." % (len(title), YOUTUBE_TITLE_MAX))
+    if re.search(r"[<>]", title + (post.text or "")):
+        wrong.append("YouTube does not accept < or > in a title or a description.")
+    if y.get("privacy") not in YOUTUBE_PRIVACY:
+        wrong.append("Who can see the video has to be one of: %s." % ", ".join(YOUTUBE_PRIVACY))
+    if not isinstance(y.get("made_for_kids"), bool):
+        wrong.append("Nobody has answered whether the video is made for kids. YouTube requires an answer.")
+    if y.get("category") and y["category"] not in CATEGORIES:
+        wrong.append("'%s' is not one of YouTube's categories." % y["category"])
+    if len(post.media_paths) not in (1, 2):
+        wrong.append("A video goes out as the video file and, at most, one thumbnail.")
+    return [Finding("ERROR", "youtube", w, "") for w in wrong + tag_problems(y.get("tags"))]
+
+
 def publishable_parts(post):
     """(what it is, the words) for every part of a post that publishes, in posting order. The
-    labels are what a person calls these things, so a check can say where it found something."""
+    labels are what a person calls these things, so a check can say where it found something.
+    The Factory's own link tags are left out: a post id in an address is not a claim or a figure."""
     parts = [("the caption", post.text or "")]
     parts += [("tweet %d" % i, seg) for i, seg in enumerate(post.thread or [], start=2)]
     parts += [("the first comment", post.first_comment or ""), ("the alt text", post.alt_text or "")]
-    return [(label, text) for label, text in parts if str(text).strip()]
+    parts += [("the video title", post.youtube.get("title") or ""), ("the tags", _tag_words(post))]
+    return [(label, untagged(str(text))) for label, text in parts if str(text).strip()]
 
 
 def publishable_text(post):
@@ -188,8 +274,37 @@ def link_words(post):
     """The readable words in a post's link. A link here has no separate label: what a reader sees
     is the address, so its words are read for claims written in words ("/best-bakery-in-town").
     Its digits are left alone, because a date or an id in an address is not a claim."""
-    import re
-    return re.sub(r"[^A-Za-z]+", " ", re.sub(r"^[A-Za-z]+://", "", post.link or "")).strip()
+    return re.sub(r"[^A-Za-z]+", " ", re.sub(r"^[A-Za-z]+://", "", untagged(post.link))).strip()
+
+
+def claim_findings(post, rules):
+    """The brand's claim rules for a post, the same ones a clip goes through: a claim its field may
+    never publish stops it, and words that need the disclaimer stop it until the post carries it.
+    The disclaimer counts in the caption, the thread or the first comment, not in the alt text."""
+    from smf.video import gate                      # late: gate builds on lint
+    text = straight_quotes(publishable_text(post))
+    low = " ".join(text.lower().split())             # a line break hides no line that needs the disclaimer
+    out, needs = [], [t for t in rules.hold_terms if t and t in low]
+    for status, why, pattern in gate.pack_patterns(rules.claim_pack, rules.doses_with_disclaimer):
+        m = re.search(pattern, text, re.IGNORECASE)
+        if m and status == gate.DROP:
+            out.append(Finding("ERROR", "never-publish", "This reads as %s, which a brand in this field never publishes."
+                               % why, m.group(0).strip()))
+        elif m:
+            needs.append(m.group(0).strip())
+            out.append(Finding("WARN", "needs-sign-off", "This reads as %s. It needs the brand's disclaimer and a named "
+                               "sign-off before it ships." % why, m.group(0).strip()))
+
+    def flat(words):
+        return " ".join(re.findall(r"\w+", words.lower()))
+
+    seen = flat(" ".join([post.text or "", *(post.thread or []), post.first_comment or ""]))
+    if needs and not (rules.disclaimer and flat(rules.disclaimer) in seen):
+        out.append(Finding("ERROR", "disclaimer-missing",
+                           "These words need the brand's disclaimer in the post, word for word: \"%s\"" % rules.disclaimer
+                           if rules.disclaimer else "These words need a disclaimer, and this brand has not set one yet. Add it "
+                           "to the brand's settings, or take the words out.", needs[0]))
+    return out
 
 
 def settle_sourcing(post):
@@ -451,6 +566,8 @@ def _shown_sha(post):
     import hashlib
     shown = {"text": post.text, "thread": list(post.thread), "media": list(post.media_paths),
              "first_comment": post.first_comment, "alt_text": post.alt_text, "link": post.link}
+    if post.youtube:                                 # only then, so every earlier approval keeps its fingerprint
+        shown["youtube"] = post.youtube
     return hashlib.sha256(json.dumps(shown, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 

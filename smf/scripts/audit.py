@@ -29,8 +29,8 @@ numbers move, nobody can say which one did it, and the next batch teaches nothin
   * When one script clearly broke out, the test is to repeat its shape on new subjects: the
     subject is the one variable.
   * Otherwise the scripts are grouped by each thing that was recorded about them (opening
-    pattern, format, speaker, length, pillar, ending). The grouping with the widest gap between
-    its best and worst typical result becomes the test. Everything else is listed under "hold still".
+    pattern, kind of first picture, format, speaker, length, pillar, ending). The grouping with the
+    widest gap between its best and worst typical result becomes the test. Everything else is listed under "hold still".
   * When two things always changed together in this batch, the numbers cannot tell them apart.
     That is said plainly, and the one that acts earlier in the video is tested first.
 """
@@ -89,8 +89,9 @@ MOMENTS = (
 )
 # What was recorded about each script, in the order it acts on a viewer. Ties go to the earliest.
 VARIABLES = OrderedDict([
-    ("hook_pattern", "the opening pattern"), ("format", "the format"), ("speaker", "who speaks"),
-    ("length_band", "the length"), ("pillar", "the subject area"), ("cta_kind", "the ending"),
+    ("hook_pattern", "the opening pattern"), ("picture_pattern", "the kind of first picture"),
+    ("format", "the format"), ("speaker", "who speaks"), ("length_band", "the length"),
+    ("pillar", "the subject area"), ("cta_kind", "the ending"),
 ])
 JOB_MEASURES = {"reach": ("views",), "trust": ("kept_per_1000", "watched", "views"),
                 "lead_gen": ("leads_per_1000", "kept_per_1000", "views")}
@@ -280,6 +281,7 @@ def length_band(seconds):
 
 def _variables_of(entry):
     return {"hook_pattern": (entry.get("hook_pattern") or "").strip().lower(),
+            "picture_pattern": (entry.get("picture_pattern") or "").strip().lower(),
             "format": (entry.get("format") or "").strip().lower(),
             "speaker": (entry.get("speaker") or "").strip(),
             "length_band": length_band(entry.get("length")),
@@ -454,7 +456,7 @@ def run(brand, batch, supplied=None, measure=None, job=None, times=DEFAULT_TIMES
 def _recommend(rows, standouts, test, why_not, measure, missing):
     if not rows:
         return ("There are no numbers for this batch yet. Once the videos have been out for about a week, give "
-                "Claude each one's views, saves, sends and (if you have them) how many were still watching at "
+                "your AI each one's views, saves, sends and (if you have them) how many were still watching at "
                 "three seconds and how much of the video people watched on average.")
     if standouts["typical"] is None:
         return ("Keep publishing. %d script(s) have numbers, and it takes %d before a pattern means anything. "

@@ -1,6 +1,8 @@
 """checks.py - small read-only tests a feature can require. Each returns (ok, plain_reason)."""
 from __future__ import annotations
 
+import sys
+
 from smf import bootstrap
 
 
@@ -24,4 +26,10 @@ def titles():
     return True, ""
 
 
-CHECKS = {"renderer": renderer, "ffmpeg": ffmpeg, "titles": titles}
+def mac():
+    if sys.platform != "darwin":
+        return False, "this one only works on a Mac"
+    return True, ""
+
+
+CHECKS = {"renderer": renderer, "ffmpeg": ffmpeg, "titles": titles, "mac": mac}

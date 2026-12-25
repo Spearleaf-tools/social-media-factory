@@ -52,6 +52,7 @@
         "id": "id",
         "shortCode": "code",
         "url": "url",
+        "videoUrl": "video_file",
         "ownerUsername": "creator",
         "caption": "caption",
         "hashtags": "hashtags",
@@ -331,7 +332,7 @@
       "price_event": "result",
       "price_addon_events": [],
       "checked": "2026-09-20",
-      "notes": "Confirmed on the checked date. This actor sells its own paid text analysis (`aiAnalysis`, `customLabels`). Both are pinned OFF and cannot be switched on from here: in the Factory the reading is done by Claude in the conversation, from the saved files. Author names are deliberately not mapped; a quote is cited by its link."
+      "notes": "Confirmed on the checked date. This actor sells its own paid text analysis (`aiAnalysis`, `customLabels`). Both are pinned OFF and cannot be switched on from here: in the Factory the reading is done by the assistant in the conversation, from the saved files. Author names are deliberately not mapped; a quote is cited by its link."
     },
     "x_search": {
       "actor": "xquik/x-tweet-scraper",
@@ -417,6 +418,157 @@
       "price_addon_events": [],
       "checked": "2026-09-20",
       "notes": "Official actor. Confirmed on the checked date. TWO things to know. (1) It sells a dozen paid extras, several at about 20 cents per query on the free plan, which is over forty times the price of a page. Every one is pinned OFF above and none can be switched on from here. (2) It refuses any spending ceiling under 50 cents, so that is the smallest ceiling the client can send. A normal run still costs a few cents; 50 cents is only the most it could ever charge."
+    },
+    "comment_search_tiktok": {
+      "actor": "clockworks/tiktok-scraper",
+      "purpose": "TikTok videos that match a search word: caption, account, plays, comment count, date.",
+      "inputs_field": "searchQueries",
+      "inputs_as": "list",
+      "cap_field": "resultsPerPage",
+      "cap_scope": "per_input",
+      "default_cap": 12,
+      "max_cap": 100,
+      "input_template": {
+        "shouldDownloadVideos": false,
+        "shouldDownloadCovers": false,
+        "shouldDownloadSlideshowImages": false,
+        "shouldDownloadAvatars": false,
+        "downloadSubtitlesOptions": "NEVER_DOWNLOAD_SUBTITLES",
+        "scrapeRelatedSearchWords": false,
+        "aiVideoDescription": false,
+        "aiVideoSummary": false,
+        "commentsPerPost": 0,
+        "topLevelCommentsPerPost": 0,
+        "maxRepliesPerComment": 0,
+        "maxFollowersPerProfile": 0,
+        "maxFollowingPerProfile": 0
+      },
+      "allowed_inputs": [],
+      "options": {},
+      "output_map": {
+        "webVideoUrl": "url",
+        "authorMeta.name": "creator",
+        "authorMeta.nickName": "creator_name",
+        "text": "caption",
+        "createTimeISO": "posted_at",
+        "playCount": "views",
+        "commentCount": "comments"
+      },
+      "required_fields": [
+        "url",
+        "views"
+      ],
+      "unit": "video",
+      "est_usd_per_unit": 0.005,
+      "est_usd_per_run": 0.0,
+      "min_ceiling_usd": 0.5,
+      "price_event": "result",
+      "price_addon_events": [],
+      "checked": "2026-12-23",
+      "notes": "NEVER RUN LIVE. Input and output names from its public listing and input schema. Its date and popularity filters are paid and not sent. The page gives only its lowest price ($1.70 per 1,000, highest plans); the free plan's price is NOT confirmed, so $0.005 is a deliberately high estimate."
+    },
+    "comment_read_tiktok": {
+      "actor": "clockworks/tiktok-comments-scraper",
+      "purpose": "The top comments on specific TikTok videos.",
+      "inputs_field": "postURLs",
+      "inputs_as": "list",
+      "cap_field": "commentsPerPost",
+      "cap_scope": "per_input",
+      "default_cap": 15,
+      "max_cap": 600,
+      "input_template": {
+        "maxRepliesPerComment": 0
+      },
+      "allowed_inputs": [],
+      "options": {},
+      "output_map": {
+        "text": "body",
+        "diggCount": "score",
+        "replyCommentTotal": "replies",
+        "videoWebUrl": "url",
+        "uniqueId": "by"
+      },
+      "required_fields": [
+        "body",
+        "url"
+      ],
+      "unit": "result",
+      "est_usd_per_unit": 0.005,
+      "est_usd_per_run": 0.0,
+      "min_ceiling_usd": 0.0,
+      "price_event": "result",
+      "price_addon_events": [],
+      "checked": "2026-12-23",
+      "notes": "NEVER RUN LIVE. Input and output names from its public listing. Its page gives two prices ($0.50 and $5 per 1,000); the higher one is used."
+    },
+    "comment_search_instagram": {
+      "actor": "data-slayer/instagram-search-reels",
+      "purpose": "Instagram reels that match a search word: caption, account, plays, comment count, date.",
+      "inputs_field": "query",
+      "inputs_as": "lines",
+      "cap_field": "maxResults",
+      "cap_scope": "total",
+      "default_cap": 12,
+      "max_cap": 100,
+      "input_template": {
+        "maxPages": 5,
+        "compactOutput": false
+      },
+      "allowed_inputs": [],
+      "options": {},
+      "output_map": {
+        "code": "code",
+        "caption.text": "caption",
+        "user.username": "creator",
+        "user.full_name": "creator_name",
+        "taken_at_date": "posted_at",
+        "ig_play_count": "views",
+        "comment_count": "comments"
+      },
+      "required_fields": [
+        "code",
+        "views"
+      ],
+      "unit": "result",
+      "est_usd_per_unit": 0.0025,
+      "est_usd_per_run": 0.002,
+      "min_ceiling_usd": 0.0,
+      "price_event": "result",
+      "price_addon_events": [],
+      "checked": "2026-12-23",
+      "notes": "NEVER RUN LIVE. Takes ONE search word per run. Input, output and price ($2.50 per 1,000 on the free plan, $0.002 a start) from its public listing. It gives a code, not a link; the link is built from the code. An independent developer."
+    },
+    "comment_read_instagram": {
+      "actor": "apify/instagram-comment-scraper",
+      "purpose": "The top comments on one Instagram reel.",
+      "inputs_field": "directUrls",
+      "inputs_as": "list",
+      "cap_field": "resultsLimit",
+      "cap_scope": "total",
+      "default_cap": 15,
+      "max_cap": 100,
+      "input_template": {
+        "includeNestedComments": false
+      },
+      "allowed_inputs": [],
+      "options": {},
+      "output_map": {
+        "text": "body",
+        "likesCount": "score",
+        "repliesCount": "replies",
+        "ownerUsername": "by"
+      },
+      "required_fields": [
+        "body"
+      ],
+      "unit": "result",
+      "est_usd_per_unit": 0.0026,
+      "est_usd_per_run": 0.0,
+      "min_ceiling_usd": 0.0,
+      "price_event": "result",
+      "price_addon_events": [],
+      "checked": "2026-12-23",
+      "notes": "NEVER RUN LIVE. Official actor. Input, output and price ($2.60 per 1,000 on the free plan) from its public listing. Run one reel at a time, because the listing does not say which field names the reel a comment is on."
     }
   }
 }

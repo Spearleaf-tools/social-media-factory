@@ -28,6 +28,7 @@ from smf.brands import BrandError                                         # noqa
 from smf.posting import accounts as A                                     # noqa: E402
 from smf.posting import hand_posted as H                                  # noqa: E402
 from smf.posting import posting_cli                                       # noqa: E402
+from smf.posting import past_posts as PAST                                # noqa: E402
 from smf.posting import results as R                                      # noqa: E402
 from smf.posting import send as SEND                                      # noqa: E402
 from smf.posting import state as S                                        # noqa: E402
@@ -51,6 +52,13 @@ def AFTER_THE_WAIT():
 
 
 class TestADryRunIsDry(SendCase):
+    def test_a_batch_can_be_named_the_way_every_other_command_names_it(self):
+        self.batch(self.bakery, [self.post(self.bakery, "p1")])
+        by_name = [SEND.schedule_batch(self.bakery, name, self.provider())["counts"] for name in ("week-1", "week-1.json")]
+        self.assertEqual(by_name[0], by_name[1])
+        with self.assertRaises(SEND.SendError):
+            SEND.schedule_batch(self.bakery, "../week-1", self.provider())
+
     def test_a_whole_batch_is_described_exactly_and_nothing_leaves_the_computer(self):
         posts = [self.post(self.bakery, "p1"),
                  self.post(self.bakery, "p2", text="Seeded loaves sell out by ten.", when="2030-01-06T15:00:00Z"),
@@ -72,6 +80,21 @@ class TestADryRunIsDry(SendCase):
         self.assertEqual(Path(path).read_bytes(), before)                # the batch file was not touched
         self.assertEqual(Ledger(self.bakery).all(), {})                  # and nothing was reserved
         self.assertIn("DRY RUN", SEND.describe(report))
+
+    def test_the_preview_shows_the_whole_post_the_way_it_would_go_out(self):
+        words = "Rye is out at seven.\n\nIt sells out by ten, so come early or ask us to keep one back for you."
+        path = self.batch(self.bakery, [
+            self.post(self.bakery, "p1", text=words, first_comment="Hours: https://example.com/hours",
+                      media=[self.card(self.bakery), self.card(self.bakery, "crumb.png")]),
+            self.post(self.bakery, "p2", text="One.", when="2030-01-06T15:00:00Z")])
+        report = SEND.schedule_batch(self.bakery, path, None)
+        self.assertEqual(report["counts"], {"would-send": 2})
+        outcome(report, "p2")["thread"] = ["Two, in the same thread."]
+        said = SEND.describe(report)
+        for line in words.split("\n") + ["2 pictures: card.png, crumb.png", "First comment", "https://example.com/hours",
+                                         "1 picture: card.png", "Two, in the same thread."]:
+            self.assertIn(line, said)
+        self.assertNotIn("...", said)
 
     def test_without_confirm_nothing_is_sent_even_by_a_connection_that_could_write(self):
         path = self.batch(self.bakery, [self.post(self.bakery)])
@@ -280,8 +303,17 @@ class TestARealSend(SendCase):
         n = len(self.writes())
         again = self.send(path)
         self.assertEqual(again["counts"], {"skipped": 2})
+        self.assertNotIn("gone out", SEND.describe(again))             # booked for later is not "gone out"
         self.assertEqual(len(self.writes()), n)
         self.assertEqual(len(self.service.accepted), 2)
+
+    def test_a_post_in_a_ready_to_post_folder_is_not_said_to_have_gone_out(self):
+        post = self.post(self.bakery)
+        post.status = "exported"
+        said = SEND.describe(self.send(self.batch(self.bakery, [post])))
+        self.assertIn("ready-to-post folder", said)
+        self.assertNotIn("gone out", said)
+        self.assertEqual(self.service.accepted, [])
 
     def test_the_batch_is_saved_after_each_post_not_at_the_end(self):
         path = self.batch(self.bakery, [self.post(self.bakery, "p1"),
@@ -609,6 +641,11 @@ class TestDidItGoOut(SendCase):
         self.assertIn("did NOT go out", R.describe_health(health))
         self.assertEqual(self.writes(), [])
 
+    def test_nothing_to_check_is_never_called_all_clear(self):
+        said = R.describe_health(R.publish_health(self.bakery, self.provider(False), days_back=14, now=NOW))
+        self.assertIn("nothing to check", said)
+        self.assertNotIn("All clear", said)
+
     def test_a_refused_post_the_factory_sent_is_named_by_its_own_id(self):
         path = self.batch(self.bakery, [self.post(self.bakery, "p1", when="2030-01-31T15:00:00Z")])
         SEND.schedule_batch(self.bakery, path, self.provider(True), confirm=True,
@@ -664,6 +701,17 @@ class TestTheResultsArchive(SendCase):
         self.assertEqual(self.month_file().read_bytes(), grown)
         self.assertEqual(self.writes().count(("POST", "https://app.metricool.com/api/v2/scheduler/posts")), 1)
 
+    def test_reels_are_collected_beside_posts_and_their_time_is_read_in_the_services_zone(self):
+        self.service.results[("101", "instagram")] = [insta("IG-1", "A photo of rye.", 10)]
+        self.service.results[("101", "instagram reels")] = [
+            {"reelId": "R-1", "publishedAt": {"dateTime": "2030-01-30T16:00:00", "timezone": "Europe/Madrid"},
+             "url": "https://www.instagram.com/reel/x/", "content": "Watch the crust.", "views": 900, "likes": 5}]
+        R.harvest_metrics(self.bakery, self.provider(False), 30, now=NOW)
+        rows = {r["post_id"]: r for r in R.load_archive(self.bakery)[0]}
+        self.assertEqual(sorted(rows), ["IG-1", "R-1"])
+        self.assertEqual((rows["R-1"]["platform"], rows["R-1"]["metrics"]["views"], rows["R-1"]["published_at"]),
+                         ("instagram", 900, "2030-01-30T15:00:00Z"))
+
     def test_a_row_is_tied_to_a_send_by_exact_words_never_by_similar_words(self):
         self.send_one("Rye is out at seven.", "p1")
         self.send_one("Seeded loaves sell out by ten.", "p2", "2030-01-31T15:00:00Z", "w2.json")
@@ -680,7 +728,12 @@ class TestTheResultsArchive(SendCase):
 
     def test_words_sent_twice_to_one_account_link_to_neither_send(self):
         self.send_one("Rye is out at seven.", "p1", "2030-01-30T15:00:00Z", "a.json")
-        self.send_one("Rye is out at seven.", "p2", "2030-01-31T15:00:00Z", "b.json")
+        again = self.send_one("Rye is out at seven.", "p2", "2030-01-31T15:00:00Z", "b.json")
+        self.assertEqual(len(self.service.accepted), 1)                  # held: those words are out already
+        PAST.post_anyway(self.bakery, "p2", confirm=True)                # a person says it may go out again
+        SEND.schedule_batch(self.bakery, again, self.provider(True), confirm=True,
+                            now=datetime(2030, 1, 1, tzinfo=timezone.utc))
+        self.assertEqual(len(self.service.accepted), 2)
         self.service.results[("101", "instagram")] = [insta("IG-1", "Rye is out at seven.", 100)]
         R.harvest_metrics(self.bakery, self.provider(False), 30, now=NOW)
         self.assertEqual(R.load_archive(self.bakery)[0][0]["provider_post_id"], "")

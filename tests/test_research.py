@@ -1077,6 +1077,15 @@ class TestTheCommandLine(ResearchCase):
         self.assertIn("Nothing was run and nothing was spent", said)
         self.assertEqual(self.files_under(self.bakery), [])
 
+    def test_with_no_key_a_preview_says_so_instead_of_asking_to_confirm(self):
+        no_key = apify.ApifyError("Research is not set up yet: the key is missing.", "not-configured")
+        with mock.patch.object(apify.Apify, "_token", side_effect=no_key):
+            code, said = self.run_cli(["listen", "--brand", "maple-and-main", "--term", "sourdough"])
+        self.assertEqual(code, 0)
+        self.assertIn("Estimated cost in total", said)          # the price still shows
+        self.assertIn("Research is not set up yet", said)
+        self.assertNotIn("--confirm", said)
+
     def test_the_youtube_job_wants_a_keyword_or_a_channel_not_both(self):
         code, said = self.run_cli(["youtube", "--brand", "maple-and-main"])
         self.assertEqual(code, 2)

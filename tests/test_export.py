@@ -459,12 +459,14 @@ class TestTheTwoVerbs(ExportCase):
         a = self.save([self.approved("a")], "monday's.json")
         b = self.save([self.approved("b")], "tuesday é.json")
         self.assertEqual(review_cli.resolve_batches(self.brand, ["monday's.json"]), [os.path.abspath(a)])
+        self.assertEqual(review_cli.resolve_batches(self.brand, ["monday's"]), [os.path.abspath(a)])
         self.assertEqual(review_cli.resolve_batches(self.brand, ["*day*.json", a]), [os.path.abspath(a), os.path.abspath(b)])
         with self.assertRaises(review_cli.StudioError) as cm:
             review_cli.resolve_batches(self.brand, ["friday.json"])
         self.assertIn("Output/batches", str(cm.exception))
 
     def test_review_is_handed_the_brand_the_batches_and_the_browser_choice(self):
+        # Outside Mission Control (--port). Inside it is in tests/test_one_door.py.
         path = self.save([self.approved("a")], "monday's.json")
         calls = []
 
@@ -480,7 +482,8 @@ class TestTheTwoVerbs(ExportCase):
         had_attr = getattr(package, "server", None)
         package.server = FakeServer
         try:
-            self.assertEqual(self.say(review_cli.cli_review, ["--brand", "maple-and-main", "--no-browser"])[0], 0)
+            self.assertEqual(self.say(review_cli.cli_review, ["--brand", "maple-and-main", "--no-browser",
+                                                              "--port", "9000"])[0], 0)
             self.assertEqual(self.say(review_cli.cli_review, ["--brand", "maple-and-main", "monday's.json",
                                                               "--port", "9001"])[0], 0)
         finally:
@@ -492,7 +495,7 @@ class TestTheTwoVerbs(ExportCase):
                 delattr(package, "server")
             else:
                 package.server = had_attr
-        self.assertEqual(calls, [("maple-and-main", [path], None, False),
+        self.assertEqual(calls, [("maple-and-main", [path], 9000, False),
                                  ("maple-and-main", [os.path.abspath(path)], 9001, True)])
 
 

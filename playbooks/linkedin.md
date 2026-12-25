@@ -1,24 +1,29 @@
 # LinkedIn rulebook
 
-> last_researched: 2026-06-11 (as of June 2026). Confidence: medium
-> Basis: LinkedIn publishes almost nothing about how it ranks posts. What follows comes from
-> several large third-party studies (hundreds of thousands to over a million posts each) that
-> agree with each other. The directions are dependable. The exact multipliers are estimates.
+> last_researched: 2026-12-23 (as of December 2026). Confidence: medium
+> Basis: LinkedIn's own papers and pages, which say little, and large third-party studies of 2025
+> and 2026 posts. Most come from companies that sell LinkedIn tools, and most cover people's
+> profiles, not company pages. Directions are dependable. Exact figures are estimates.
+> *Measured* means a study or LinkedIn itself. *Opinion* means experienced people agree and nobody
+> has shown it. *Open test* means the evidence is split, so try both.
+> Not re-checked since June: the 3,000 character cap, captions on silent video, slide counts.
 > Every example is invented. See `README.md`.
 
 ## 1. How reach works there now
 
 **A post goes through three stages.**
 
-1. **The check (first hour).** The post is scanned for spam and engagement bait, and its
-   subject is worked out from the text. It is shown to a small slice of your network, a few percent.
-2. **The test (roughly the first 60 to 90 minutes).** The quality of the early response decides
-   whether the post travels beyond your own connections. Quality means real comments, time spent
-   reading and saves. A handful of thoughtful comments beats a rush of quick reactions.
-3. **The long tail (two to three days, sometimes weeks).** A post that holds attention keeps
-   being shown. Posts no longer die after a day. Saved posts come back round.
+1. **The check.** The post is scanned for spam and bait, and its subject is worked out from the text.
+2. **The start (the first hours).** Some of your network and people who follow the subject see it.
+   *Measured:* a typical post has under a quarter of its final views after four hours.
+3. **The long tail (days, then weeks).** *Measured:* about seven tenths of the views are in after
+   three days, and slow growth goes on for weeks. A rush of early comments lifted the first hour and
+   changed nothing at the end. *Opinion:* saves and long comments days later bring a post back.
 
-**What counts, strongest first.**
+So do not write a post off on day one, and keep answering comments for a week or two.
+
+**What counts, strongest first.** LinkedIn's papers say the feed predicts long reading time, and
+likes, comments and shares. The order below, and the weight of saves, come from outside studies.
 
 | Signal | What it means | How you earn it |
 |---|---|---|
@@ -30,27 +35,36 @@
 
 **Subject beats connections.** LinkedIn reads the post, decides what it is about, and shows it
 to people who have shown interest in that subject, whether or not they know you. An account that
-stays on a few subjects is matched well. An account that wanders teaches the system the wrong
-audience, and later posts go to the wrong people.
+wanders reaches the wrong people.
 
-**People out-reach pages, by a lot.** A company page post reaches a very small share of the
-page's followers (studies put it under two in a hundred). The same words from a person's profile
-reach many times more. If the brand has a person who can post, that profile is the main channel.
-The page is where people check that the business is real.
+**The profile counts too.** *Measured* (LinkedIn's own paper): when the system looks for posts to
+suggest, it reads the author's headline, job title, company and industry along with the post.
+*Opinion:* so profile, posts and comments should all name the same narrow subject. Start the
+headline with who you help and with what, because only its first words show beside a comment. Open
+the About text with the reason to read on. Feature the best example of the work and the way to book.
 
-**Reach is down for everyone.** Studies report that reach across the platform fell by a third to
-a half during 2025. Do not judge a post by impressions. Judge it by saves, comments from the right
-people, profile visits and messages.
+**People out-reach pages.** *Measured:* a typical post from a person gets about one and a half
+times the views of one from a company page, and posts that travel far almost always come from people. If the
+brand has a person who can post, that profile is the main channel. The page is where people check
+that the business is real.
 
 ## 2. First lines that earn the click
 
-**The limit.** About 140 characters show on a phone before "see more" (about 210 on a desktop).
-Most reading happens on a phone, and many readers never tap through. For them the opening
-is all they will read. A line break ends the visible part early, so the opening is one tight paragraph.
+**The limit.** A phone shows three lines, about 140 characters, before "see more" (about 210
+characters on a desktop). Many readers never tap through. A blank line is said to use up one of the three.
+
+**A short first line, then a second line straight under it.** *Measured* (over 300,000 posts):
+first lines of 40 characters or fewer had the highest typical engagement, and it fell steadily as
+they got longer. Aim for 8 to 10 words. Let the second line raise the stakes. The first blank line comes after it.
+
+**A moment beats a result.** *Measured* in the same posts: openings that start inside a story did
+best, then those that challenge a belief, then plain statements, then results. Questions came last.
+The gaps are small. Keep the number, but put it inside the story. The moment must be true and on
+file. If there is none, use another pattern.
 
 **What a strong opening has.**
 
-- Something specific: a number, a time span, a named outcome.
+- Something specific: a day, a place, a number, a named outcome.
 - A gap: the reader wants the next line.
 - A signal of who it is for.
 
@@ -58,16 +72,16 @@ is all they will read. A line break ends the visible part early, so the opening 
 
 | Pattern | Invented example |
 |---|---|
-| The result first | "Our Saturday class sold out in 9 days with no adverts. One change to the booking page did it." |
+| The moment | "The oven died at 4 on Saturday morning.<br>We had 60 loaves promised by 8." |
 | The common belief, corrected | "Most runners I see think rest fixes a sore knee. For the runners I treat, rest is usually what keeps it coming back." |
+| The result first | "Our Saturday class sold out in 9 days with no adverts. One change to the booking page did it." |
 | "I looked at N of these" | "I read 40 feedback cards from our baking classes last month. 31 mentioned the same five minutes." |
 | What changed | "Flour went up again in May. Here is what that does to the price of one loaf, line by line." |
 | The list worth keeping | "The 7 checks I run before I let a runner go back to hills:" |
 | The honest admission | "I told a customer not to book our class last week. Here is why." |
 
-**Openings that fail:** scene-setting that could begin any post by anyone, a question with an
-obvious answer, a greeting, your job title, and anything that sounds like a motivational poster.
-They also attract the wrong readers, which costs you later (see section 6).
+**Openings that fail:** scene-setting that could begin any post by anyone, "I am thrilled to
+announce", a question with an obvious answer, a greeting, your job title, and motivational posters.
 
 ## 3. Post skeletons
 
@@ -75,7 +89,7 @@ They also attract the wrong readers, which costs you later (see section 6).
 *Use it when you have something real to show: a photo, a chart, a before and after, a page from the order book.*
 
 ```
-[OPENING, 140 characters or fewer: the result or finding, and who it is for]
+[OPENING, two short lines, 140 characters or fewer: the moment you saw it, or the finding]
 
 [CONTEXT: set the scene in a line or two]
 
@@ -100,24 +114,24 @@ Slide 9      Recap: every point on one slide. This is the slide people screensho
 Slide 10     Quiet close: name, what you do, and when to use this. Leave links off it.
 Caption      2 to 4 lines: the opening, then what is inside.
 ```
-Study after study puts document posts first on LinkedIn, because every swipe counts as
-attention. Six to ten slides is the dependable range.
+*Measured:* for their number, documents collect more saves than any other format. Whether they
+beat a picture on reach depends on the account's size (section 5). Six to ten slides is dependable.
 
-### C. The Short Lesson (text only)
-*Use it when the point is an opinion or a lesson and the writing can carry it without a picture.*
+### C. The Short Story (text only)
+*Use it when something happened that taught you what the reader needs, and the writing can carry it alone.*
 
 ```
-[OPENING: the lesson or the belief you are correcting, in one line]
+[OPENING, two short lines: the moment, and what was at stake]
 
-[THE MOMENT, 2 to 4 lines: when you learned it. A specific day, a specific customer type, what happened.]
+[THE STORY, 2 to 4 lines: a specific day, a specific customer type, what happened.]
 
-[THE TURN, 1 line: what you do differently now]
+[THE LESSON, 1 line]
 
-[WHY, 2 or 3 lines: the reason it works]
+[WHAT TO DO, 3 to 5 short steps the reader can take]
 
-[CLOSE: a question for people who have faced the same thing]
+[CLOSE: one specific question for people who have faced the same thing]
 ```
-Keep paragraphs to three lines or fewer. White space is part of the writing here.
+Keep paragraphs to three lines or fewer.
 
 ### D. The Quick Test (short vertical video, or a text post that documents a test)
 *Use it when you can try something in front of the reader and show what happens.*
@@ -129,29 +143,24 @@ Keep paragraphs to three lines or fewer. White space is part of the writing here
 [WHY, 2 or 3 lines: what decided the outcome]
 [TAKEAWAY: the one thing to do about it]
 ```
-Video: vertical, under 60 seconds, captions burned in or uploaded. Most LinkedIn video plays
-silently, and captions lift watch time noticeably.
+Video: captions burned in or uploaded, because most of it plays silently. For length, see section 5.
 
 ## 4. Length, links, hashtags and calls to action
 
-**Length.** The cap is 3,000 characters. In a study of several hundred thousand posts, 1,300 to
-2,500 characters had the highest median engagement, and posts under 400 the lowest. Working
-range: 900 to 2,500. Never pad to reach a number. The 140 character opening matters more than
-the total.
+**Length.** The cap is 3,000 characters. *Measured* (about 700,000 posts): under 100 words did
+clearly worse than the typical post in the same format, and longer kept doing better, pictures
+included. Working range: 900 to 2,500 characters. Never pad to reach a number.
 
-**Links.** This changed, and older advice is wrong.
+**Links.**
 
-- A link in the post body costs a large share of reach. Studies range from a fifth to a half.
-- A link in the first comment used to be the workaround. LinkedIn now spots posts written mainly
-  to steer people toward a link in the comments, and trims their reach too, by roughly a tenth.
+- *Measured:* a link in the post body goes with a sixth to a quarter fewer views in two large 2026 studies.
+- *Open test:* a link in the first comment. One of those studies found such posts seen about a
+  sixth more than usual, the other about a sixth less.
 - Default: no link on a post meant to travel. Put the substance in the post.
-- When the link is the point (an event, a sign-up), accept the cost. The first comment still
-  beats the body.
+- When the link is the point (an event, a sign-up), accept the cost and use the first comment.
 
-**Hashtags.** Zero to three, specific, or none. LinkedIn removed hashtag following, and in recent
-datasets posts without hashtags did slightly better. Spend no effort here. Write the
-subject into your sentences so the classifier reads it. Many brands switch hashtags off on
-LinkedIn entirely. The brand's style setting wins.
+**Hashtags.** Zero to three, specific, or none. *Measured:* one to three made no clear difference
+to reach in 2026. Write the subject into your sentences instead. The brand's style setting wins.
 
 **Calls to action.** One per post.
 
@@ -160,21 +169,46 @@ LinkedIn entirely. The brand's style setting wins.
 | A specific question only your reader can answer from experience ("Runners: what finally made you book an assessment?") | "Comment YES if you agree" |
 | A save prompt that names the moment ("Save this for the week before your first class") | "Tag someone who needs this" |
 | A plain statement of what you do, in an occasional offer post | The same sales line on every post |
+| A keyword for a real giveaway, only on a post whose job is to bring in enquiries | A keyword on a post meant to travel, or with nothing behind it |
 
-Engagement bait is a recognised pattern and the post is held back. Keep sales asks in their own
-post, about one in ten, and accept that it will reach fewer people.
+LinkedIn says it holds back engagement bait. Keep sales asks in their own post, about one in ten.
 
-**Rhythm.** Three to five posts a week. Not more than one a day. Reply to comments within about
-15 minutes during the first hour or so. Replies to replies extend reach more than anything else you
-can do after posting.
+**Keyword giveaways** ("comment CHECKLIST and I will send it"). *Measured:* since late July 2026
+these posts are seen about half as often as the same author's others. Before that they did slightly
+better. Use one only when a few good enquiries matter more than reach, the thing exists, and
+someone will send it, by hand or with a tool LinkedIn has approved.
+
+**Rhythm.** Three to five posts a week, shorts included. Not more than one a day. *Measured:*
+engagement per view peaks at four to five, by a small margin.
+
+**Comments are a second channel.** *Opinion:* a useful comment under someone else's post puts your
+name and headline in front of their readers. Add your own experience or a missing step, on your
+subject, and never repeat the post back. *Measured:* commenting just before you publish did not
+lift the next post, so do it for the readers. Under your own posts, answer everyone. One study
+found posts do better when the author replies, another found no gain from replying within the hour.
+**Never post automated comments.** LinkedIn forbids them and can hide them.
 
 ## 5. Formats that work
 
-1. **Document (PDF) carousel.** The save engine. A weekly checklist, process or breakdown.
-2. **Image post.** A real photo, chart or screenshot plus text. Cheapest to make, easy to believe.
-3. **Native vertical video, under 60 seconds, captioned.** Rising. Good home for clips cut from longer recordings.
-4. **Text only.** Opinion and story, when the writing is good.
-5. **Polls.** They can reach far, but they are in decline and look cheap. Rarely, and only with a question worth asking.
+**Choose by the size of the account.** *Measured*, late 2025 to 2026:
+
+| Account | Lead with |
+|---|---|
+| A person, under 5,000 followers | One real picture with text. First on reach and engagement |
+| A person, 5,000 to 20,000 | Pictures still lead on engagement. Add a document when the idea is worth saving |
+| A person, over 20,000 | Documents lead on reach, and from about 50,000 on engagement too |
+| A company page | Documents, and posts with several pictures |
+
+1. **Image post.** A real photo, chart or screenshot plus text. Cheapest to make, easy to believe.
+2. **Document (PDF) carousel.** The save engine at every size. About one a week.
+3. **Text only.** Opinion and story, when the writing is good.
+4. **Native video, captioned, now and then.** *Measured:* video is seen less than the typical post,
+   and its reach fell by about a third in a year. *Opinion:* do not send every short here. One or
+   two a week is plenty (`video.shorts_per_week` in the brand's settings holds the limit).
+   *Open test:* length. Two studies favour two minutes or more over clips under a minute, but that
+   does not settle it for your account. Post some at 30 to 60 seconds and some at two to three
+   minutes, note which is which, and let your own numbers decide.
+5. **Avoid polls and plain reshares.** Polls are shown widely and get little response. Reshares do worst of all.
 
 ## 6. What to avoid
 
@@ -183,13 +217,16 @@ can do after posting.
    Measure a post by whether possible customers kept it, not by how many strangers tapped like.
 2. **Engagement bait and engagement groups.** Detected and suppressed.
 3. **A pitch on the end of every post.** Readers learn to skip you.
-4. **Copy that sounds machine-written.** Formula openings, three-part lists everywhere, empty
-   adjectives. Specific detail from the brand's own files is the cure.
-5. **Claims with nothing behind them.** "Our customers love us" slides past unread. The photo,
-   the number and the page from the order book are what stop the scroll. If a draft has nothing the reader can see
-   or check, it is not ready.
+4. **Copy that sounds machine-written.** Readers can report a post as AI slop, and LinkedIn says it
+   is building filters that keep such posts out of suggestions. *Measured:* since late July 2026,
+   posts with no concrete detail and no lived experience are seen almost a quarter less than the
+   author's usual, and posts with both somewhat more. Help from AI is allowed. So every post
+   carries one thing only this brand could know: a day, a mistake, a customer's question, a photo.
+   None in the contract? Ask the person before you write.
+5. **Claims with nothing behind them.** "Our customers love us" slides past unread. If a draft has
+   nothing the reader can see or check, it is not ready.
 6. **Links in the body, stuffed hashtags, more than one post a day, dense jargon.**
-7. **Judging by impressions.** Track how often posts are saved and how many messages arrive, one quarter against the last.
+7. **Judging by impressions.** Track saves, comments from the right people and messages, one quarter against the last.
 
 ## 7. Applying this to your brand
 
@@ -207,7 +244,9 @@ The rulebook says how. Your brand files say what. Before writing, read:
 Decisions to make per brand:
 
 - **Person or page?** If the brand has a person identity, LinkedIn posts go from that profile first.
+- **How many followers?** Ask. It decides the default format (section 5).
 - **Which readers?** Name them in the opening, using the words in `Brand/audience.md`.
-- **Which proof?** Every Shown Result needs a real item from the proof library. No item, choose skeleton C.
+- **Which proof?** Every Shown Result needs a real item from the proof library. No item, choose skeleton C,
+  which needs a true moment from the journal, the voice samples or the person.
 - **Regulated brand?** (Health, finance, law.) Write outcomes as what can happen, never as a promise.
   Use only claims the brand has approved. The checker enforces the brand's own term lists.

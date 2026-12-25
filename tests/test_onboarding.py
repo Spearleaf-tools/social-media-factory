@@ -732,8 +732,8 @@ class TestFromThePageToABrand(BrandCase):
         text = Path(b.path("Brand", "voice-samples.md")).read_text(encoding="utf-8")
         self.assertIn("rest is training too. honestly.", text)
         self.assertIn("Ice? Mostly a comfort, not a cure.", text)
-        self.assertIn("pasted on the onboarding page", text)
-        self.assertIn("typed on the onboarding page", text)
+        self.assertIn("pasted during onboarding", text)
+        self.assertIn("typed during onboarding", text)
 
     def test_what_the_settings_cannot_hold_comes_back_to_settle_in_the_chat(self):
         _b, notes = self.build_brand()
@@ -814,7 +814,7 @@ class TestTheOnePageSummary(BrandCase):
         order = ["Stride Physio", "Set up 7 October 2026", "What you do", "Who you reach", "Should I run through it?",
                  "Who speaks", "Sam Okafor", "How you sound", "rest is training too. honestly.", "Colours",
                  "Rules", "Private: don't share this page", "cures arthritis", "Bristol Harriers", "hack",
-                 "What you chose to make", "Still open", "voice samples (skipped or not confirmed on the page)",
+                 "What you chose to make", "Still open", "A few things you&#x27;ve written or said",
                  "Next steps", "Write my first post", "Metricool"]
         at = -1
         for words in order:
@@ -913,6 +913,8 @@ class TestTheEnding(BrandCase):
             self.assertEqual(state, "still looking")
             self.assertEqual(self.client.post(self.url("api/closing"), json={"choice": "first-post"}).status_code, 200)
             self.assertEqual(S.wait(limit=5, poll=0, sleep=lambda s: None)[0], "first-post")
+            kept = self.client.post(self.url("api/closing"), json={"choice": "plan"}).get_json()["closing"]
+            self.assertEqual((kept, S.wait(limit=5, poll=0, sleep=lambda s: None)[0]), ("plan", "done"))    # the agent knows two words
         self.assertEqual(self.client.post(self.url("api/closing"), json={"choice": "publish"}).status_code, 400)
 
     def test_the_closing_question_is_saved_on_this_computer_and_refuses_a_key(self):

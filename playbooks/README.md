@@ -27,9 +27,13 @@ wanting to add one, it belongs in a brand file instead.
 | `hooks.md` | First lines and first seconds, as fill-in patterns | The writer, for every opening |
 | `why-things-spread.md` | The reasons people save, send and reply | The planner, when choosing an angle |
 | `visual-formats.md` | The range of image formats, from polished to raw, and the rotation rule | The planner, when choosing a visual |
+| `full-edit.md` | A clip designed from its first frame to its last, for a brand whose settings ask for it | Whoever designs graphics for a clip |
+| `sound.md` | Music and effects under a voice: when, which and how loud | Whoever makes clips and films |
+| `motion-clips.md` | Designed graphics over a talking clip: which moments, how they move, what they cost | Whoever designs a clip's graphics |
+| `words-to-pictures.md` | The ways of turning an idea into something you can see, the looks, and how to keep a batch from turning into a formula. Craft, so it carries no date | Whoever draws a picture, writes a script's `Show:` lines or plans a moving graphic |
 | `shapes/` | Eight post shapes (structures) plus `index.json` | The writer, once a shape has been picked |
 
-Every rulebook has the same seven sections, in the same order, so you always know where to look:
+Every platform rulebook has the same seven sections, in the same order, so you always know where to look:
 
 1. How reach works there now
 2. First lines that earn the click or the watch
@@ -76,7 +80,8 @@ allowed, what counts as a view, which formats are being pushed.
 So every playbook states its age:
 
 - Each `.md` file opens with `last_researched: YYYY-MM-DD` and an "as of" month.
-- `profiles.json` and `shapes/index.json` carry the same date in `_meta`.
+- `profiles.json` and `shapes/index.json` carry the same date in `_meta`. A platform re-checked on its
+  own carries its own `last_researched` in its block of `profiles.json`, and that date wins for it.
 - A platform fact is always written as something true **as of** that month, never as a law.
 
 The date means "the last time someone checked this against current sources". It is not the
@@ -94,17 +99,18 @@ How much to trust what you read:
 
 ## How to refresh them
 
-Ask Claude:
+Ask your AI assistant:
 
 > refresh the playbooks
 
-Claude will then, for each platform:
+It will then, for each platform:
 
 1. Search the web for the platform's current rules: its own help pages, newsroom and public
    statements first, then recent large studies.
 2. Compare what it finds with the rulebook, line by line.
 3. Change only what has actually changed, and tell you what changed and why.
-4. Update `last_researched` in every file it re-checked, and in `profiles.json`.
+4. Update `last_researched` in every file it re-checked, and in `profiles.json` (in the platform's own
+   block when only some platforms were re-checked).
 5. Leave the structure, the section order and the field names alone, because the tools read them.
 
 You can also ask for one platform: "refresh the Instagram playbook".

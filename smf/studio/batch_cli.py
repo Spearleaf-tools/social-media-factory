@@ -18,6 +18,11 @@ after the caption has been cleared. A draft with problems is refused with the re
 `attach` reads what the Factory recorded about the words drawn INSIDE each picture. A picture
 claim its files cannot confirm makes the whole post unverified, because a reader does not care
 which part of a post a number was written on.
+
+Pictures are also looked at together (smf/studio/render/referee.py). `add` and `attach` refuse a
+first picture that is almost the same as another post's in the same batch, for the same identity
+and platform, and print anything else worth knowing about how alike the batch looks. `check`
+reports it for the whole batch.
 Nothing here sends anything anywhere.
 """
 from __future__ import annotations
@@ -82,7 +87,7 @@ def _new_id(brand, platform, identity, text, existing):
 
 
 def cmd_add(a, brand):
-    from smf.studio import contract, dedup, topics as topics_mod
+    from smf.studio import contract, dedup, links, topics as topics_mod
     text = _read(a.draft)
     thread = [seg.strip() for seg in re.split(r"\n\s*---+\s*\n", _read(a.thread)) if seg.strip()] if a.thread else []
     topic = topics_mod.get_topic(brand, a.run, a.topic) if (a.run and a.topic) else {}
@@ -91,20 +96,26 @@ def cmd_add(a, brand):
     path, posts, meta = _load(brand, a.batch)
     media = _media(brand, a.media)
     pid = _new_id(brand, a.platform, a.identity, text, {p.id for p in posts})
+    comment = P.standing_comment(brand, a.platform, a.media_type or "") if a.first_comment is None else a.first_comment
     report = contract.validate_draft(text, brand, a.identity, a.platform, topic, thread=thread, post_id=pid,
-                                     first_comment=a.first_comment or "", alt_text=a.alt_text or "",
+                                     first_comment=comment, alt_text=a.alt_text or "",
                                      link=a.link or "")
     print(contract.format_report(report))
+    if comment and a.first_comment is None:
+        print("\nIts first comment is the one saved for every %s post: \"%s\"" % (a.platform, comment))
     if not report["ok"] and not a.allow_problems:
         print("\nNot added. Fix the draft and add it again, or use --allow-problems to file it as a draft to fix later.")
         return 1
-    post = P.Post(id=pid, brand=brand.id, identity=a.identity, platform=a.platform, text=text, media_paths=media,
-                  thread=thread, topic_id=(topic.get("id") or a.topic or ""), shape=a.shape or "",
-                  pillar=topic.get("pillar", "") if topic else "", lane=a.lane or (topic.get("lane") if topic else "") or "evergreen",
-                  proof_ids=list(topic.get("proof_ids") or []) if topic else [], alt_text=a.alt_text or "",
-                  first_comment=a.first_comment or "", link=a.link or "", media_type=a.media_type or "")
+    post = P.new_post(brand, id=pid, identity=a.identity, platform=a.platform, text=text, media_paths=media,
+                      thread=thread, topic_id=(topic.get("id") or a.topic or ""), shape=a.shape or "",
+                      pillar=topic.get("pillar", "") if topic else "",
+                      lane=a.lane or (topic.get("lane") if topic else "") or "evergreen",
+                      proof_ids=list(topic.get("proof_ids") or []) if topic else [], alt_text=a.alt_text or "",
+                      first_comment=comment, link=a.link or "", media_type=a.media_type or "")
     contract.apply_to_post(post, report)
-    for line in _fold_in_picture_claims(brand, post):
+    for line in links.tag_post(brand, post):
+        print(line)
+    for line in _fold_in_picture_claims(brand, post) + _referee(brand, a.batch, posts + [post], post):
         print(line)
     posts.append(post)
     P.check_batch(posts, brand)
@@ -137,7 +148,11 @@ def _picture_report(brand, rel):
     if not isinstance(data, dict) or data.get("brand") != brand.id:
         return None
     name = os.path.basename(full)
-    return next((e for e in data.get("picture_claims") or [] if e.get("file") == name), None)
+    claims = data.get("picture_claims") or []
+    if name == data.get("pdf"):                             # the PDF is the slides bound together: their words are its words
+        parts = [e for e in claims if e.get("file") in (data.get("files") or [])]
+        return {"file": name, "texts": [t for e in parts for t in e.get("texts") or []], "parts": parts} if parts else None
+    return next((e for e in claims if e.get("file") == name), None)
 
 
 def _fold_in_picture_claims(brand, post):
@@ -155,17 +170,32 @@ def _fold_in_picture_claims(brand, post):
             continue
         if corpus is None:                                  # only read the brand's files if a picture claims something
             corpus = grounding.build_corpus(brand, post.proof_ids)
-        for claim in grounding.check_drawn_text(brand, entry.get("texts") or [], source=entry.get("source") or "",
-                                                proof_ids=post.proof_ids, corpus=corpus):
-            if not claim["confirmed"]:
-                verdict = "unverified"
-                notes.append("%s shows \"%s\", and nothing in %s's files confirms it. Record the fact with its "
-                             "source, or change the picture."
-                             % (entry.get("slide") or os.path.basename(str(rel)), claim["phrase"], brand.name))
+        for part in entry.get("parts") or [entry]:
+            for claim in grounding.check_drawn_text(brand, part.get("texts") or [], source=part.get("source") or "",
+                                                    proof_ids=post.proof_ids, corpus=corpus):
+                if not claim["confirmed"]:
+                    verdict = "unverified"
+                    notes.append("%s shows \"%s\", and nothing in %s's files confirms it. Record the fact with its "
+                                 "source, or change the picture."
+                                 % (part.get("slide") or os.path.basename(str(rel)), claim["phrase"], brand.name))
     post.facts_check = dict(post.facts_check or {}, pictures=verdict, picture_notes=notes,
                             media=list(post.media_paths))
     P.settle_sourcing(post)
     return notes
+
+
+def _referee(brand, batch, posts, post):
+    """What the picture referee says about `post` among the batch's `posts`, as lines to print.
+    A first picture that is almost the same as another post's stops here, before anything is saved.
+    How much of the batch is in one format is left to `check`: a batch still being put together
+    is not yet a mix to judge."""
+    from smf.studio.render import referee
+    found = referee.judge_batch(brand, batch, posts)
+    mine = lambda key: [f["text"] for f in found[key]
+                        if (post.id in f["posts"] or not f["posts"]) and f["kind"] != "share"]
+    if mine("must_fix"):
+        raise brands.BrandError("Not saved. " + " ".join(mine("must_fix")))
+    return mine("notes") + mine("not_compared")
 
 
 def cmd_attach(a, brand):
@@ -180,7 +210,7 @@ def cmd_attach(a, brand):
     if post.approved_at and not P.approval_is_current(post):
         post.approved_at, post.approved_text_sha, post.status = "", "", "lint_pass"
         print("The pictures changed after it was approved, so it needs approving again.")
-    notes = _fold_in_picture_claims(brand, post)
+    notes = _fold_in_picture_claims(brand, post) + _referee(brand, a.batch, posts, post)
     P.check_batch(posts, brand)
     P.save_batch(posts, path, meta)
     print("%s now has %d picture(s) or video(s)." % (post.id, len(post.media_paths)))
@@ -199,7 +229,17 @@ def cmd_check(a, brand):
     for p in posts:
         for e in p.lint_errors:
             print("  %s (%s/%s): %s" % (p.id, p.identity, p.platform, e))
-    return 0 if not rep["blocked"] else 1
+    from smf.studio.render import referee
+    found = referee.judge_batch(brand, a.batch, posts)
+    if found["compared"] or found["not_compared"]:
+        print("Pictures: the first picture of %d post(s) was compared with the others and with earlier batches."
+              % found["compared"])
+    for title, key in (("Fix before review:", "must_fix"), ("Not compared:", "not_compared"), ("Worth knowing:", "notes")):
+        if found[key]:
+            print(title)
+            for f in found[key]:
+                print("  - " + f["text"])
+    return 0 if not rep["blocked"] and not found["must_fix"] else 1
 
 
 def cmd_schedule(a, brand):
@@ -268,7 +308,8 @@ def main(args):
     add.add_argument("--media", nargs="*", default=[])
     add.add_argument("--media-type", choices=("reel", "story", "video"))
     add.add_argument("--alt-text")
-    add.add_argument("--first-comment")
+    add.add_argument("--first-comment", help="left out, the one saved for that platform is used (factory.py first-comment); "
+                                             "\"\" means none")
     add.add_argument("--link")
     add.add_argument("--allow-problems", action="store_true")
     attach.add_argument("--id", required=True)

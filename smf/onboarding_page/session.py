@@ -14,21 +14,27 @@ The life of a session, as `onboard-page --status` reports it:
     in progress   the page is open and the person is answering
     complete      they clicked Finish (or Finish in chat); the answers are ready for the agent
     finished      the agent handed the page its result
-    stopped       the page server is no longer running
+    stopped       the person can no longer reach the page: it was closed, or Mission Control is not open
+
+The page is shown inside Mission Control (smf/board_all), which passes /setup/<code>/ through to the page
+server. So the address the person has is Mission Control's, and "is it open" is asked at that address.
+The other two layouts are not in Mission Control and keep the page server's own address.
 """
 from __future__ import annotations
 
 import difflib
+import http.client
 import json
 import os
 import re
 import secrets
-import socket
 import tempfile
 import time
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 
 from smf import bootstrap, brands
+from smf.board_all import door
 from smf.onboarding_page import secrets_check
 
 ROOT = bootstrap.ROOT
@@ -44,7 +50,7 @@ CORE_KEYS = ("name", "what_you_do", "audience", "identities", "voice_samples", "
 EXTRA_KEYS = ("business_start", "starter_pack", "topic_ideas", "platform_candidates", "acquisition", "filming",
               "fonts", "provenance", "inventory", "influences")
 ANSWER_KEYS = CORE_KEYS + ("deep",) + EXTRA_KEYS
-# Words a starter pack or Claude (from the owner's short description) suggested, rather than the owner's own.
+# Words a starter pack or the assistant (from the owner's short description) suggested, rather than the owner's own.
 GENERATED_ORIGINS = ("starter-pack", "description")
 # The only page fields such words may fill (N3's allowlist), plus the look, which is only ever suggested.
 GENERATED_FIELDS = ("audience_who", "audience_way", "myths", "mistakes", "rules", "goal_platforms", "colours")
@@ -137,9 +143,32 @@ def save_session(data):
     write_json(session_path(), data)
 
 
+def _drop_unknown_suggestions(intake):
+    """Answers saved before platform names and palette colours were checked may hold one the page now refuses. Only
+    the suggestion goes, never an answer of the owner's, so the file still opens and still builds."""
+    a = intake.get("answers") if isinstance(intake, dict) else None
+    if not isinstance(a, dict):
+        return intake
+
+    def listed(x):
+        return x if isinstance(x, list) else []
+    given = a["starter_pack"].get("suggestions") if isinstance(a.get("starter_pack"), dict) else None
+    if isinstance(given, dict):
+        words = given.get("suggestions")
+        if isinstance(words, dict) and "platforms" in words:
+            words["platforms"] = [p for p in listed(words["platforms"]) if p in brands.PLATFORMS]
+        if "palettes" in given:
+            given["palettes"] = [p for p in listed(given["palettes"]) if isinstance(p, dict) and all(
+                re.match(r"^#[0-9A-Fa-f]{6}$", str(p.get(k) or "")) for k in ("background", "text", "accent"))]
+    if isinstance(a.get("platform_candidates"), list):
+        a["platform_candidates"] = [c for c in a["platform_candidates"] if not isinstance(c, dict)
+                                    or c.get("platform") is None or c["platform"] in brands.PLATFORMS]
+    return intake
+
+
 def load_intake(session):
     try:
-        return read_json(session["intake"])
+        return _drop_unknown_suggestions(read_json(session["intake"]))
     except (OSError, ValueError, KeyError, TypeError):
         raise SessionError("The answers file for this onboarding could not be read.")
 
@@ -173,7 +202,7 @@ def _generated(value):
 
 
 def _generated_problems(key, answer):
-    """Suggested words (a starter pack, or Claude from the owner's short description) may only fill the
+    """Suggested words (a starter pack, or the assistant from the owner's short description) may only fill the
     allowlisted fields (spec rev 12, N3). Anything else must be the owner's own: refused wherever it appears."""
     out = []
     if key == "provenance":
@@ -219,7 +248,7 @@ def quote_problems(v):
     if origin not in QUOTE_GENERATORS:
         out.append("it doesn't come from your own document or website")
     elif v.get("generator") != QUOTE_GENERATORS[origin]:
-        out.append("it doesn't say it was quoted by Claude from that %s" % origin)
+        out.append("it doesn't say it was quoted by the assistant from that %s" % origin)
     refs = v.get("refs")
     if not (isinstance(refs, list) and refs and all(isinstance(r, str) and r.strip() for r in refs)):
         out.append("it doesn't say where it was found (the page)")
@@ -244,7 +273,7 @@ def quote_problems(v):
 
 
 def _unquoted_parts(v):
-    """In a draft from Claude (not yet the owner's), the parts with words that aren't quoted. They must stay empty
+    """In a draft from the assistant (not yet the owner's), the parts with words that aren't quoted. They must stay empty
     (rev 13, M6: the unsupported part stays empty, the item is "partly"); the owner fills them on the page."""
     quoted = v.get("quoted_parts") if "quoted_parts" in v else [p for p in QUOTE_PARTS if v.get(p)]
     return [p for p in QUOTE_PARTS if isinstance(v.get(p), str) and v[p].strip()
@@ -518,6 +547,12 @@ FIELDS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fields.j
 # The two v2 page designs (spec rev 11): A, one long page; B, one question at a time. Without a
 # layout, today's page (index.html) runs, unchanged, until the A/B test picks a default.
 LAYOUTS = {"one-page": "one-page.html", "steps": "steps.html"}
+APP_LAYOUT = "steps"            # the one shown inside Mission Control
+MARK = "X-Factory-Onboarding"   # on every answer of the page server, so Mission Control passes on no other program's
+
+
+def in_app(session):
+    return session.get("layout") == APP_LAYOUT
 
 
 def fields():
@@ -568,6 +603,13 @@ def placeholders(intake, keys=None):
     return [key for key in (asked_keys() if keys is None else keys) if not has_confirmed(answers.get(key))]
 
 
+def nothing_confirmed(intake):
+    """True when no question has a confirmed answer yet. The first screen, the pack and the records aren't questions."""
+    a = intake.get("answers", {})
+    return not any(has_confirmed(a.get(k)) for k in CORE_KEYS + ("deep", "acquisition", "filming", "fonts")) \
+        and not has_confirmed((a.get("influences") or {}).get("items"))
+
+
 # ----------------------------------------------------------------------------- starting
 def new_session(port, intake, brand=None, layout=None):
     """Write a fresh answers file and session file, replacing any earlier session (an earlier page
@@ -578,8 +620,9 @@ def new_session(port, intake, brand=None, layout=None):
     intake_path = os.path.join(tmp_dir(), "onboarding-intake-%s.json" % stamp)
     write_json(intake_path, intake)
     code = secrets.token_urlsafe(18)
+    where = "%d/setup" % door.PORT if layout == APP_LAYOUT else "%d" % port
     session = {"version": 1, "code": code, "port": port,
-               "url": "http://127.0.0.1:%d/%s/" % (port, code),
+               "url": "http://127.0.0.1:%s/%s/" % (where, code),
                "intake": intake_path, "brand": brand, "started_at": now_iso(), "started": time.time(),
                "picked_up": None, "result": None, "finished": None, "stop": False}
     if layout:
@@ -588,18 +631,32 @@ def new_session(port, intake, brand=None, layout=None):
     return session
 
 
+def unfinished_session():
+    """The latest session and its answers file, for `--resume`: only a new brand's, and only while it isn't done."""
+    session = load_session()
+    if session is None:
+        raise SessionError("There's no earlier onboarding page here to resume.")
+    if session.get("brand"):
+        raise SessionError("That page was for an existing brand, so open it with factory.py onboard-page --brand %s; what "
+                           "was confirmed on the stopped page is still in its answers file." % session["brand"])
+    intake = load_intake(session)
+    if intake.get("state") == "complete":
+        raise SessionError("Those answers are already complete, so there's nothing to resume.")
+    return session, intake
+
+
 # ----------------------------------------------------------------------------- what the command asks
-def server_answers(session, timeout=0.3):
-    """Is anything listening on the session's port right now?"""
+def server_answers(session, timeout=5):
+    """Can this very session be reached right now at the address the person was given?"""
     try:
-        with socket.create_connection(("127.0.0.1", int(session.get("port") or 0)), timeout=timeout):
-            return True
-    except (OSError, ValueError):
+        at = urlsplit(session["url"])
+        return door.ask(at.path + "api/open", at.port, at.hostname, timeout).get("open") is True
+    except (OSError, ValueError, KeyError, http.client.HTTPException):
         return False
 
 
 def state_of(session, intake=None):
-    """in progress / complete / finished / stopped, from the two files (and the port)."""
+    """in progress / complete / finished / stopped, from the two files (and the page's address)."""
     if session is None:
         return "no page"
     if session.get("stop") or not server_answers(session):
@@ -627,6 +684,11 @@ def status():
     return out
 
 
+# The last tap, as the page keeps it, and what `--wait` says. Planning is a sentence they paste in the chat themselves,
+# so the agent hears "done"; the page keeps which one it was, to show the sentence again.
+LAST_TAPS = {"first-post": "first-post", "plan": "done", "done": "done"}
+
+
 def wait(limit=WAIT_LIMIT, poll=0.5, clock=time.monotonic, sleep=time.sleep):
     """Block until the person does the next thing. Before the result: ("complete", session) when they
     finish, or ("still answering", session) on the time limit. After the result: ("first-post" or
@@ -642,8 +704,8 @@ def wait(limit=WAIT_LIMIT, poll=0.5, clock=time.monotonic, sleep=time.sleep):
         intake = load_intake(session)
         if session.get("finished"):
             # The result is on the page; now wait for their last tap (write my first post / I'm done).
-            if intake.get("closing") in ("first-post", "done"):
-                return intake["closing"], session
+            if intake.get("closing") in LAST_TAPS:
+                return LAST_TAPS[intake["closing"]], session
             if session.get("stop") or not server_answers(session):
                 return "stopped", session
             if clock() >= end:
@@ -1096,7 +1158,7 @@ def reopen_intake(brand, draft=None):
     intake = None
     if os.path.exists(path):
         try:
-            intake = read_json(path)
+            intake = _drop_unknown_suggestions(read_json(path))
         except (OSError, ValueError):
             raise SessionError("This brand's saved answers (%s) can't be read, so the page didn't open. Nothing was "
                                "changed. Restore the file from a backup, or move it aside to start the page from the "

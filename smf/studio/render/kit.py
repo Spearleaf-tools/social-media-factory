@@ -15,7 +15,7 @@ of the open-licence fonts that ship inside this folder.
 FONTS
 Three families ship with the Factory (licence text beside each, see fonts/): a sans for
 headlines, body and big numbers, a mono for small labels, and a condensed poster face for bold
-text cards. Where each file came from, with its checksum, is recorded in BINARIES.lock. A brand can use its own: drop the files into Brand/brand-kit/fonts/ and name the family
+text cards. Where each file came from, with its checksum, is recorded in smf/BINARIES.lock. A brand can use its own: drop the files into Brand/brand-kit/fonts/ and name the family
 (or one exact file) in brand-master.json under visual.fonts, for the roles `display`, `body`,
 `mono` and `poster`. A named font that is not in that folder is never looked for anywhere
 else, never downloaded: the built-in face is used and the report says so.
@@ -302,7 +302,7 @@ def _built_in_face(role, key=None):
     path = FONTS_DIR / spec["file"]
     if not path.is_file():
         raise BrandError("a font that ships with the Factory is missing (%s). Download the Factory again, "
-                         "or ask Claude to restore the fonts folder." % spec["file"])
+                         "or ask your AI assistant to restore the fonts folder." % spec["file"])
     return FontFace(role, path, spec["weight"], "normal", "built-in")
 
 

@@ -21,7 +21,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from smf import brands                                                    # noqa: E402
+from smf import brands, cli                                               # noqa: E402
 from smf.posting import accounts as A                                     # noqa: E402
 from smf.posting import posting_cli                                       # noqa: E402
 from smf.posting import promote as PR                                     # noqa: E402
@@ -85,9 +85,17 @@ class TestOffMeansOff(LoopCase):
                        PR.status(self.clinic)):
             self.assertIs(answer["enabled"], False)
             self.assertIn("test_and_promote", answer["message"])
+            self.assertIn("Metricool", answer["message"])                # what it needs, said before turning it on
         self.assertEqual(os.listdir(self.clinic.path("Output", "batches")), [])
         self.assertFalse(os.path.exists(PR.state_file(self.clinic).path))
         self.assertEqual(self.service.requests, [])
+
+    def test_a_test_step_with_no_versions_says_how_to_name_them(self):
+        brands.update("stride-physio", {"video": {"test_and_promote": True}})
+        out = io.StringIO()
+        with redirect_stdout(out):
+            cli.main(["promote", "--brand", "stride-physio", "--step", "test"])
+        self.assertIn("seat__a.mp4", out.getvalue())
 
     def test_it_will_not_even_send_a_batch_someone_prepared_by_hand(self):
         path = self.batch(self.clinic, [self.post(self.clinic, "test-abc-def-person-tiktok", platform="tiktok")])

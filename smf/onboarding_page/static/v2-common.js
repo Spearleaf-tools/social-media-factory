@@ -212,7 +212,7 @@
     return best;
   }
   function packById(id) { return ((P && P.packs) || []).filter(function (p) { return p.id === id; })[0]; }
-  // The pack in use: a bundled one, or "custom" (Claude's suggestions from the owner's own description).
+  // The pack in use: a bundled one, or "custom" (the assistant's suggestions from the owner's own description).
   function pack() {
     var sp = answer("starter_pack");
     if (!sp || !sp.id || sp.status === "skipped") { return null; }
@@ -265,13 +265,13 @@
       return '<button type="button" class="packcard" data-pack="' + esc(p.id) + '" aria-pressed="' + (cur && cur.id === p.id) + '"><b>' + esc(p.name) + "</b>" +
         '<span class="small">' + esc((p.video_ideas || [])[0] || "") + "</span></button>";
     }).join("") + '<button type="button" class="packcard" data-pack="none" aria-pressed="' + (!cur) + '"><b>Something else</b><span class="small">' +
-      (cur && cur.custom ? "Keeping Claude's suggestions from what you told us" : "No suggestions; Claude can suggest some in the chat") + "</span></button></div>";
+      (cur && cur.custom ? "Keeping the suggestions made from what you told us" : "No suggestions; you can ask for some in the chat") + "</span></button></div>";
   }
   function wirePackPicker(root, done) {
     root.querySelectorAll("[data-pack]").forEach(function (b) {
       b.onclick = function () {
         var id = b.getAttribute("data-pack"), sp = answer("starter_pack") || {};
-        if (id === "none" && sp.id === "custom") { return done && done(); }      // keep Claude's own suggestions
+        if (id === "none" && sp.id === "custom") { return done && done(); }      // keep the assistant's own suggestions
         choosePack(id, "picked").then(function () { if (done) { done(); } });
       };
     });
@@ -280,6 +280,7 @@
   // ------------------------------------------------------------------ drawing a field
   function fid(field, part) { return "f-" + field.id + (part ? "-" + part : ""); }
   function textInput(id, label, value, type) {
+    id = esc(id);               // a speaker's id or kind can be part of it
     if (type === "longtext" || type === "lines") {
       var v = Array.isArray(value) ? value.join("\n") : (value || "");
       return '<label class="f" for="' + id + '">' + esc(label) + '</label><textarea id="' + id + '" rows="' + (type === "lines" ? 3 : 3) + '" data-talk>' + esc(v) + "</textarea>";
@@ -291,7 +292,7 @@
   }
   function choiceRow(id, label, options, value, multi) {
     var vals = multi ? (value || []) : [value];
-    return '<div class="f">' + esc(label) + '</div><div class="choices" role="group" aria-label="' + esc(label) + '" id="' + id + '" data-multi="' + (multi ? "1" : "") + '">' +
+    return '<div class="f">' + esc(label) + '</div><div class="choices" role="group" aria-label="' + esc(label) + '" id="' + esc(id) + '" data-multi="' + (multi ? "1" : "") + '">' +
       options.map(function (o) {
         return '<button type="button" class="choice" data-val="' + esc(o.id) + '" aria-pressed="' + (vals.indexOf(o.id) >= 0) + '">' + esc(o.label) +
           (o.hint ? ' <span class="hint">(' + esc(o.hint) + ")</span>" : "") + "</button>";
@@ -315,7 +316,7 @@
     switch (field.kind) {
       case "name":
         return textInput(fid(field, "value"), "Brand name", h.value) +
-          '<p class="spelled" id="' + fid(field, "spelled") + '" aria-live="polite">' + spell(h.value) + "</p>";
+          '<p class="spelled" id="' + fid(field, "spelled") + '" aria-live="polite">' + esc(spell(h.value)) + "</p>";
       case "object":
         var marked = false;
         return field.parts.map(function (p) {
@@ -331,7 +332,7 @@
         return itemRows(field, itemsOf(field), [{ name: "others", label: "What others do" }, { name: "us", label: "What you do instead" }], field.max);
       case "beliefs":
         var p = a || {}, cb = p.core_belief || {};
-        return (quotesIn(field).length ? "" : '<p class="own">In your own words, or quoted from your own writing. Claude never makes these up for you.</p>') +
+        return (quotesIn(field).length ? "" : '<p class="own">In your own words, or quoted from your own writing. These are never made up for you.</p>') +
           textInput(fid(field, "core"), "Your belief, in one sentence", cb.value, "longtext") +
           (cb.quoted && cb.status === "unconfirmed" ? '<div id="' + fid(field, "core-quote") + '">' + quoteLine(cb) + "</div>" : "") +
           textInput(fid(field, "core-exp"), EXP.label, cb.experience, "longtext") +
@@ -376,7 +377,7 @@
         var pk = pack(), packPal = pk && pk.palettes && pk.palettes.length ? '<div class="f">' + esc(pk.custom ? "Palettes suggested from what you told us" : "Palettes suggested for " + pk.name) + "</div>" +
             '<div class="palettes" id="' + fid(field, "packpal") + '">' + pk.palettes.map(function (pl, i) {
               return '<button type="button" class="palette" data-i="' + i + '" aria-label="Use suggested palette ' + (i + 1) + '">' +
-                ["background", "text", "accent"].map(function (k) { return '<span style="background:' + esc(pl[k]) + '"></span>'; }).join("") + "</button>";
+                ["background", "text", "accent"].map(function (k) { return '<span style="background:' + (hexOk(pl[k]) ? pl[k] : "none") + '"></span>'; }).join("") + "</button>";
             }).join("") + "</div>" : "";
         // A mood word steers the generator (design review, Oct 10: "type in what you want, like, bold"). All on this computer.
         var mood = '<div class="row"><label class="f" for="' + fid(field, "mood") + '" style="margin:0">Mood</label>' +
@@ -414,7 +415,7 @@
       case "samples":
         var ss = Array.isArray(a) && a.length ? a : [{ text: "", source: "typed" }];
         return '<div class="items" id="' + fid(field, "items") + '">' + ss.map(function (s, i) {
-          return '<div class="item" data-source="' + esc(s.source || "typed") + '">' + textInput(fid(field, "s" + i), "Sample " + (i + 1) + (s.source === "spoken" ? " (spoken)" : ""), s.text, "longtext") +
+          return '<div class="item" data-source="' + esc(s.source || "typed") + '">' + textInput(fid(field, "s" + i + "-text"), "Sample " + (i + 1) + (s.source === "spoken" ? " (spoken)" : ""), s.text, "longtext") +
             '<button type="button" class="link small" data-remove>Remove</button></div>';
         }).join("") + '</div><button type="button" class="link" data-add>Add another sample</button>';
       case "story_card":
@@ -427,7 +428,7 @@
         return (ppl.length ? ppl.map(function (sp) {
           var cur = byId(fm.speakers, sp.id || sp.kind) || {};
           return choiceRow(fid(field, "mode-" + (sp.id || sp.kind)), sp.name, MODES, cur.mode);
-        }).join("") : '<p class="small">Add who speaks (question 8) first, or skip this for now.</p>') +
+        }).join("") : '<p class="small">Answer ' + esc(askOf(fieldById("identities"))) + " first, or skip this for now.</p>") +
           textInput(fid(field, "where"), "Where would you film? (optional)", fm.where);
       case "proof":
         var pr = live((a && a.proof) || []);
@@ -437,7 +438,7 @@
     }
     return "";
   }
-  // One piece of proof, as Caleb Ralston's Credibility Bank (six short parts), or the Interest Bank for people
+  // One piece of proof, as a Credibility Bank (six short parts), or the Interest Bank for people
   // without big wins yet: what they're learning or testing, recorded the same way, never passed off as expertise.
   var PROOF_PARTS = [["title", "In a few words, what is it?", "text"], ["context", "Who and what was going on", "longtext"],
     ["problem", "The real problem (not the symptom)", "longtext"], ["insight", "What changed your thinking", "longtext"],
@@ -462,7 +463,7 @@
       var cur = f[part] || "";
       return '<div class="fontpick"><label class="f" for="' + fid(field, "font-" + part) + '">' + label + '</label><select id="' + fid(field, "font-" + part) + '">' +
         '<option value="">No preference</option>' + (cur && FONTS.indexOf(cur) < 0 ? "<option selected>" + esc(cur) + "</option>" : "") + FONTS.map(function (n) { return "<option" + (n === cur ? " selected" : "") + ">" + esc(n) + "</option>"; }).join("") +
-        '</select><p class="fontsample" id="' + fid(field, "font-" + part + "-sample") + '"' + (cur ? ' style="font-family:\'' + esc(cur) + '\'"' : "") + ">The quick brown fox jumps over the lazy dog</p></div>";
+        '</select><p class="fontsample" id="' + fid(field, "font-" + part + "-sample") + '"' + (cur ? ' style="font-family:\'' + esc(cur.replace(/['\\\n\r\f]/g, "")) + '\'"' : "") + ">The quick brown fox jumps over the lazy dog</p></div>";
     }
     return '<details class="fonts"' + (f.heading || f.body ? " open" : "") + '><summary>Fonts (optional)</summary>' +
       (fp ? '<p class="small">' + esc(pk.custom ? "Suggested" : "Suggested for " + pk.name) + ": " + esc(fp.heading) + " for headings, " + esc(fp.body) + ' for text. <button type="button" class="link" id="' + fid(field, "font-use") + '">Use these</button></p>' : "") +
@@ -474,7 +475,7 @@
     var pk = pack(), pl = (pk && pk.suggestions && pk.suggestions.platforms) || [];
     if (!pl.length) { return ""; }
     var names = { linkedin: "LinkedIn", instagram: "Instagram", facebook: "Facebook", tiktok: "TikTok", youtube: "YouTube", twitter: "X" };
-    return '<div class="suggest"><p class="small"><b>' + esc(suggestedLabel(pk)) + "</b> " + pl.map(function (x) { return names[x] || x; }).join(", ") + "</p>" +
+    return '<div class="suggest"><p class="small"><b>' + esc(suggestedLabel(pk)) + "</b> " + pl.map(function (x) { return esc(names[x] || x); }).join(", ") + "</p>" +
       '<div class="row">' + speakers.map(function (sp) {
         var sid = sp.id || sp.kind;
         return '<button type="button" data-plat-apply="' + esc(sid) + '">' + (sid === "you" ? "Tap these in for me" : "Tap these in for " + esc(sp.name)) + "</button>";
@@ -611,9 +612,9 @@
   }
   function identityRow(field, x) {
     var k = x.kind, label = { person: "The person", company: "The company", other: "Something else" }[k];
-    return '<div class="item identity" data-kind="' + k + '"><div class="f sub">' + label + "</div>" +
+    return '<div class="item identity" data-kind="' + esc(k) + '"><div class="f sub">' + esc(label) + "</div>" +
       textInput(fid(field, k + "-name"), k === "person" ? "Name, spelled exactly" : "Name, spelled exactly", x.name) +
-      '<p class="spelled" id="' + fid(field, k + "-spelled") + '">' + spell(x.name) + "</p>" +
+      '<p class="spelled" id="' + esc(fid(field, k + "-spelled")) + '">' + esc(spell(x.name)) + "</p>" +
       (k === "person" ? textInput(fid(field, k + "-role"), "Role (optional)", x.role) + textInput(fid(field, k + "-video"), "Line under their name in videos (optional)", x.video_line) : "") +
       textInput(fid(field, k + "-handle"), "Handle (optional)", x.handle) + "</div>";
   }
@@ -738,7 +739,7 @@
       '<h2 class="ask" id="' + fid(field, "ask") + '" tabindex="-1">' + esc(field.ask) + "</h2>" +
       (field.why ? '<p class="why">' + esc(field.why) + "</p>" : "") +
       (draftNote(field) ? '<p class="draft">' + esc(draftNote(field)) + "</p>" : "") +
-      // One prepared follow-up per answer, from Claude's draft: a quiet line, never a pop-up, never an answer.
+      // One prepared follow-up per answer, from the assistant's draft: a quiet line, never a pop-up, never an answer.
       (S && S.followups && S.followups[field.id] && s !== "ok" ? '<p class="followup"><b>To make this sharper:</b> ' + esc(S.followups[field.id]) + "</p>" : "") +
       alternativesHTML(field) +
       (S && S.brand_changed && s === "ok" ? '<p class="note">Your brand was changed in the chat since these answers were saved. Check this one still matches before you change it.</p>' : "") +
@@ -1107,7 +1108,7 @@
         stamp(target, old, C, text, oldText);
         if (C === "confirmed") { carryProposal(field, target, proposalText(field, target)); }   // the owner chose the new words
         if (field.key === "name" && C === "confirmed") {
-          if (!(a && a.status === "confirmed")) { throw new Error("Confirm your brand name first (question 1)."); }
+          if (!(a && a.status === "confirmed")) { throw new Error("First confirm your answer to " + askOf(fieldById("name"))); }
           target.tapped = true; target.status = "confirmed";
         }
         if (field.path) { root = clone(root); root[field.path] = target; put(field.key, root); } else { put(field.key, target); }
@@ -1354,7 +1355,7 @@
     if (pv) { put("provenance", pv); }
     return out;
   }
-  // Where this question's words came from (N3): a pack or Claude's suggestion the owner put in the box, or an
+  // Where this question's words came from (N3): a pack or the assistant's suggestion the owner put in the box, or an
   // idea that prompted their own words. Kept by question id, so it survives editing and reopening.
   function provenanceFor(field, C) {
     var box = document.querySelector('[data-field="' + field.id + '"]');
@@ -1588,7 +1589,7 @@
     if (status !== "skipped") {
       var sib = uncheckedSiblings(field);
       if (sib.length && !field._sibOk) {
-        err(field, "Confirming this also confirms the drafted answer to: " + sib.map(function (f) { return "question " + f.n; }).join(", ") + ". Check it first, or tap Confirm again to confirm both.");
+        err(field, "Confirming this also confirms the drafted answer to: " + sib.map(askOf).join(", ") + " Check it first, or tap Confirm again to confirm both.");
         field._sibOk = true; return Promise.resolve(false);
       }
     }
@@ -1807,6 +1808,8 @@
     };
     $(fid(field, "consent-no")).onclick = function () { heard.innerHTML = ""; };
   }
+  // A question is named by its own words: its number is never on the screen.
+  function askOf(f) { return "\u201c" + f.ask + "\u201d"; }
   function fieldById(id) { return F.core.concat(F.extra || [], F.deep).filter(function (f) { return f.id === id; })[0]; }
   // The core in page order, with rev 12's optional questions placed right after the one they follow.
   function coreOrder() {
@@ -1815,7 +1818,7 @@
     return out;
   }
 
-  /* Rev 13 (M3, M4): what Claude read from the owner's material, and what it gave each question. With an
+  /* Rev 13 (M3, M4): what the assistant read from the owner's material, and what it gave each question. With an
      inventory, design B asks what's missing first, then what needs the owner's own words, then the partly
      answered, then the drafts to check; inside each group, the core order. "Check the drafts first" flips it. */
   function inventory() { var i = answer("inventory"); return i && typeof i === "object" ? i : null; }
@@ -1997,7 +2000,8 @@
       (name || (id && !src && !/^src-/.test(id) ? String(ref).trim() : "your document"));
     return where + (page ? ", page " + page[1] : "");
   }
-  // "What we found" (M4): the first screen when Claude has read the owner's material.
+  // "What we found" (M4): the first screen when the assistant has read the owner's material.
+  var ADD_MORE = "Add more material (opens a folder on this computer)";
   function foundHTML() {
     var inv = inventory(), srcs = inv.sources || [], n = counts(), left = n.missing + n.unchecked + n["your words needed"] + n.partly;
     var nread = srcs.filter(function (x) { return !x.dont_use && (x.status === "read" || x.status === "partly read"); }).length;
@@ -2011,7 +2015,7 @@
         return "<li><b>" + esc(x.name) + "</b><span class=\"small\">" + (x.dont_use ? "Not used: you marked it \u201cdon\u2019t use\u201d" : esc(stat[x.status] || x.status) + (x.covered ? ": " + esc(x.covered) : "")) + (x.note ? " · " + esc(x.note) : "") + "</span></li>";
       }).join("") + "</ul>" +
       '<div class="row"><button type="button" class="main big" id="found-start">Review your five steps</button>' +
-        '<button type="button" class="link" id="found-more" aria-expanded="false">Add more material</button></div>' +
+        '<button type="button" class="link" id="found-more" aria-expanded="false">' + ADD_MORE + '</button></div>' +
       '<div class="suggest" id="found-more-panel" hidden><p class="small">Put the new files in your material folder, then copy this into the chat:</p>' +
         '<p class="candidate" id="found-ask">I\u2019ve added material for my brand; please read it.</p><div class="row"><button type="button" id="found-copy">Copy</button>' +
         '<span class="small">You can carry on here meanwhile; new drafts show up next time the page opens.</span></div></div>' +
@@ -2019,20 +2023,33 @@
   }
   function wireFound(onStart) {
     var go = function (drafts) { draftsFirst = !!drafts; onStart(); };
-    $("found-start").onclick = function () { var c = counts(); go(!(c.missing + c.unchecked + c["your words needed"] + c.partly)); };
+    $("found-start").onclick = function () {
+      var c = counts(), old = answer("business_start") || {}, on = function () { go(!(c.missing + c.unchecked + c["your words needed"] + c.partly)); };
+      // Their business, town and website: what they told the chat, or typed under "Your business details", is kept.
+      // A guess from their website that they never touched stays a guess.
+      var told = old.status !== "confirmed" && (old.origin === "chat" || old.origin === "person");
+      var typedHere = [["what", "start-what"], ["where", "start-where"], ["website", "start-web"]].some(function (x) { return val(x[1]).trim() !== (old[x[0]] || ""); });
+      if (!told && !typedHere) { return on(); }
+      $("found-start").disabled = true;
+      saveStart().then(on, function (e) { $("found-start").disabled = false; alert(e.message); });
+    };
     $("found-more").onclick = function () {
       var p = $("found-more-panel"); p.hidden = !p.hidden; $("found-more").setAttribute("aria-expanded", String(!p.hidden));
+      $("found-more").textContent = p.hidden ? ADD_MORE : "Close this";      // closing it opens nothing
       if (!p.hidden) {                          // the folder opens on this computer; the copy line stays as a fallback
         api("open-material", {}).then(function (r) {
           if (r && r.opened) { p.querySelector("p.small").textContent = "Your material folder is open. Put the new files in it, then copy this into the chat:"; }
         }, function () {});
       }
     };
-    $("found-copy").onclick = function () {
-      var t = $("found-ask").textContent, b = $("found-copy");
+    wireCopy("found-copy", "found-ask");
+  }
+  function wireCopy(button, words) {
+    $(button).onclick = function () {
+      var t = $(words).textContent, b = $(button);
       var ok = function () { b.textContent = "Copied"; };
       try { navigator.clipboard.writeText(t).then(ok, function () { selectText(); }); } catch (e) { selectText(); }
-      function selectText() { var r = document.createRange(); r.selectNodeContents($("found-ask")); var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r); b.textContent = "Selected: press Ctrl+C"; }
+      function selectText() { var r = document.createRange(); r.selectNodeContents($(words)); var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r); b.textContent = "Selected: press Ctrl+C"; }
     };
   }
 
@@ -2061,50 +2078,68 @@
       box.textContent = e.message; box.hidden = false;
     });
   }
-  var polling = null;
+  var polling = null;                       // until the brand is ready: after "not ready yet" the assistant puts it right and says so here
   function poll() {
     if (polling) { return; }
-    polling = setInterval(function () { api("session").then(function (s) { S = s; if (UI.handoff) { UI.handoff(); } if (s.handoff === "finished") { clearInterval(polling); polling = null; } }).catch(function () {}); }, 1500);
+    polling = setInterval(function () { api("session").then(function (s) { S = s; if (UI.handoff) { UI.handoff(); } if (s.handoff === "finished" && s.result && s.result.ok) { clearInterval(polling); polling = null; } }).catch(function () {}); }, 1500);
   }
-  // The last screen, once Claude has built and checked the brand: the result, the summary, and the person's last tap
-  // (Claude's second wait in the chat needs it). A failed build shows what to do instead, never the success buttons.
+  // The last screen, once the assistant has built and checked the brand: the result, the summary, and the person's last tap
+  // (the assistant's second wait in the chat needs it). A failed build shows what to do instead, never the success buttons.
+  // One finished thing first (look over a post that really waits, or write one); planning is second and quieter.
+  function sayHTML(words) {
+    return words ? '<p class="candidate" id="close-ask">' + esc(words) + '</p><div class="row"><button type="button" id="close-copy">Copy</button></div>' : "";
+  }
   function closingHTML() {
-    var r = S && S.result;
+    var r = S && S.result, say = (r && r.say) || {};
     if (!(S && S.handoff === "finished" && r)) { return ""; }
-    if (!r.ok) { return '<p class="small">Go back to the chat: Claude will sort it out with you. Your answers are safe.</p>'; }
-    if (S.closing === "first-post") { return '<p class="lead">Go back to the chat: Claude is ready to write your first post with you.</p>'; }
+    if (!r.ok) { return '<p class="small">Go back to the chat to sort it out. Your answers are safe.</p>'; }
+    if (S.closing === "first-post") { return '<p class="lead">Go back to the chat: your AI assistant is ready to write your first post with you.</p>' + sayHTML(say.first); }
+    if (S.closing === "plan") { return '<p class="lead">Go back to the chat and paste this:</p>' + sayHTML(say.month); }
     if (S.closing === "done") { return '<p class="lead">All done. You can close this page.</p>'; }
     return (r.has_summary ? '<p><a href="summary" target="_blank" rel="noopener">See your brand summary</a></p>' : "") +
-      '<div class="row"><button type="button" class="main" id="close-first">Write my first post</button>' +
+      '<div class="row">' + (r.look_over ? '<a class="main" id="close-look" href="/b/' + esc(r.brand) + '/" target="_blank" rel="noopener">' + esc(r.look_over) + "</a>"
+        : '<button type="button" class="main" id="close-first">Write my first post</button>') +
+      '<button type="button" id="close-plan">Plan my next 30 days</button>' +
       '<button type="button" id="close-done">I\u2019m done</button></div><p class="error" id="close-error" role="alert" hidden></p>';
   }
   function wireClosing(redraw) {
-    ["first", "done"].forEach(function (k) {
+    var all = ["first", "plan", "done"], lock = function (on) { all.forEach(function (k) { if ($("close-" + k)) { $("close-" + k).disabled = on; } }); };
+    if ($("close-copy")) { wireCopy("close-copy", "close-ask"); }
+    all.forEach(function (k) {
       var b = $("close-" + k); if (!b) { return; }
       b.onclick = function () {
         var e = $("close-error"); e.hidden = true;
-        $("close-first").disabled = $("close-done").disabled = true; b.classList.add("busy");
-        api("closing", { choice: k === "first" ? "first-post" : "done" }).then(function (s) { S = s; redraw(); }, function (x) {
-          b.classList.remove("busy"); $("close-first").disabled = $("close-done").disabled = false;
+        lock(true); b.classList.add("busy");
+        api("closing", { choice: k === "first" ? "first-post" : k }).then(function (s) { S = s; redraw(); }, function (x) {
+          b.classList.remove("busy"); lock(false);
           e.textContent = x.message + " Try again."; e.hidden = false;
         });
       };
     });
   }
+  function noneYet() { return !!(S && S.nothing_confirmed && !(S.handoff === "finished" && S.result)); }
+  function doneTitle() {
+    if (S && S.handoff === "finished" && S.result) { return S.result.ok ? "Your brand is set up" : "Your brand isn\u2019t ready yet"; }
+    return noneYet() ? "You haven\u2019t confirmed any answers yet" : "Your answers are with your AI assistant";
+  }
   function handoffText() {
     var h = S && S.handoff;
-    if (h === "finished" && S.result) { return S.result.message || "Your brand is built. Go back to the chat to see it."; }
-    if (h === "building") { return "Claude is building your brand from your answers. This takes a minute or two."; }
+    if (h === "finished" && S.result) { return S.result.message || (S.result.ok ? "Your brand is built. Go back to the chat to see it." : ""); }
+    if (noneYet()) {
+      return "Nothing from this page has been added to your brand. Go back to the chat, and your AI assistant will ask you the questions there." +
+        (h === "backstop" ? " If it doesn\u2019t, say \u201cI\u2019m done with the page\u201d." : "");
+    }
+    if (h === "building") { return "Your AI assistant is building your brand from your answers. This takes a minute or two."; }
     if (h === "trouble") { return "This is taking longer than it should. Go back to the chat; your answers are safe."; }
     if (h === "backstop") { return "Your answers are saved. Go back to the chat and say “I'm done with the page”."; }
-    return "Your answers are with Claude. Go back to the chat; it picks them up from here.";
+    return "Go back to the chat; your AI assistant picks your answers up from here.";
   }
 
   // ------------------------------------------------------------------ first screen
   // One warm line, one screen, one button (rev 12, N2; design review, Oct 16: "First simple step and a call to action").
   // Through the chat these come filled in; opened on its own, the page only suggests by type of business.
   function viaChat() {
-    // Opened from the chat when Claude prepared something: the first screen, or a draft from the website, a
+    // Opened from the chat when the assistant prepared something: the first screen, or a draft from the website, a
     // document or the chat. A pack suggestion the owner kept on the page doesn't count.
     var a = (S && S.answers) || {}, chat = ["website", "document", "chat"];
     function drafted(v) { return v && typeof v === "object" && v.source === "draft" && chat.indexOf(v.origin) >= 0; }
@@ -2125,7 +2160,7 @@
       settingsHTML() + "</div>";
   }
   function settingsHTML() {
-    return '<details class="settings"><summary>Settings</summary>' +
+    return '<details class="settings"><summary>Reading aloud</summary>' +
       '<label class="check"><input type="checkbox" id="sw-read"' + (prefs.read ? " checked" : "") + "> Read the questions aloud</label>" +
       '<p class="small">Off is best in a shared space. To answer by talking, use the <b>Talk</b> button on any question.</p></details>';
   }
@@ -2133,20 +2168,24 @@
     var r = $("sw-read");
     if (r) { r.onchange = function () { prefs.read = r.checked; savePrefs(); if (!r.checked && window.speechSynthesis) { window.speechSynthesis.cancel(); } }; }
   }
+  // Saves the first screen as the owner's own answer. False when there is nothing on it.
+  function saveStart() {
+    var what = val("start-what").trim(), where = val("start-where").trim(), web = val("start-web").trim(), old = answer("business_start") || {};
+    if (!what && !where && !web && !old.what) { return Promise.resolve(false); }
+    var bs = { status: "confirmed", source: old.source === "draft" && (old.what || "") === what && (old.where || "") === where && (old.website || "") === web ? "draft" : (old.source ? "draft-edited" : "typed"),
+               origin: old.origin || "person" };
+    if (what) { bs.what = what; } if (where) { bs.where = where; } if (web) { bs.website = web; }
+    return api("answer", { key: "business_start", answer: bs }).then(function (s) { S = s; return true; });
+  }
   function wireFirstScreen(onStart) {
     wireSettings();
     $("start").onclick = function () {
-      var what = val("start-what").trim(), where = val("start-where").trim(), web = val("start-web").trim(), old = answer("business_start") || {};
-      var go = function () { prefs.voice = voiceAvailable; onStart(); };
-      if (!what && !where && !web && !old.what) { return go(); }
-      var bs = { status: "confirmed", source: old.source === "draft" && old.what === what && old.where === where && old.website === web ? "draft" : (old.source ? "draft-edited" : "typed"),
-                 origin: old.origin || "person" };
-      if (what) { bs.what = what; } if (where) { bs.where = where; } if (web) { bs.website = web; }
+      var what = val("start-what").trim(), go = function () { prefs.voice = voiceAvailable; onStart(); };
       $("start").disabled = true; $("start").textContent = "Starting…";
-      api("answer", { key: "business_start", answer: bs }).then(function (s) {
-        S = s;
+      saveStart().then(function (saved) {
+        if (!saved) { return; }
         var sp = answer("starter_pack");
-        if (sp && sp.id && (sp.status === "confirmed" || sp.id === "custom")) { return; }      // the owner's or Claude's choice stands
+        if (sp && sp.id && (sp.status === "confirmed" || sp.id === "custom")) { return; }      // the owner's or the assistant's choice stands
         var m = matchPack(what);
         return m ? choosePack(m.id, "matched") : null;
       }).then(go).catch(function (e) { $("start").disabled = false; $("start").textContent = "Start"; alert(e.message); });
@@ -2170,7 +2209,10 @@
       Object.keys(kept).forEach(function (k) { if (kept[k] && typeof kept[k] === "object") { unsaved[k] = kept[k]; unsaved[k].dirty = true; checkedTyping[k] = clone(kept[k]); } });
       saveLocalTyped();
       consented = !!(S && S.consented);
+      // Reloaded after Finish: straight to the ending, and keep asking for the result, as Finish does.
+      if (S && S.state === "complete") { UI.finished(); poll(); return; }
       UI.mount();
+      if (!S.reopened) { api("clock", { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }).catch(function () {}); }
     }).catch(function (e) {
       document.body.innerHTML = '<main class="wrap"><h1>The onboarding page could not load</h1><p>' + esc(e.message) + "</p><p>Go back to the chat; your confirmed answers are safe.</p></main>";
     });
@@ -2179,7 +2221,7 @@
   window.V2 = {
     start: start, fields: function () { return F; }, session: function () { return S; },
     stateOf: stateOf, chip: chip, LABEL: LABEL, fieldHTML: fieldHTML, wire: wire, save: save, act: act,
-    confirmed: confirmedCount, skippedCount: skippedCount, open: open, finish: finish, handoffText: handoffText,
+    confirmed: confirmedCount, skippedCount: skippedCount, open: open, finish: finish, handoffText: handoffText, doneTitle: doneTitle,
     parkStrategy: parkStrategy, firstScreenHTML: firstScreenHTML, wireFirstScreen: wireFirstScreen,
     settingsHTML: settingsHTML, wireSettings: wireSettings, chipKey: chipKey, coreOrder: coreOrder,
     flowOrder: flowOrder, inventory: inventory, isQuote: isQuote, hasCandidate: hasCandidate, reopened: function () { return !!(S && S.reopened); }, foundHTML: foundHTML, wireFound: wireFound, coverageTag: coverageTag,

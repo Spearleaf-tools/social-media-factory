@@ -275,7 +275,7 @@ def render(brand, terms, reading):
                   ", ".join("\"%s\" (%d)" % (p["phrase"], p["posts"]) for p in r["phrases"]), ""]
     lines += ["## Next", "",
               "Run the demand report on this to turn the themes into a list of what people are asking for, then go "
-              "through it with Claude to choose topics. Their wording tells you what to CALL things. It is not text "
+              "through it with your AI assistant to choose topics. Their wording tells you what to CALL things. It is not text "
               "to reuse.", ""]
     return "\n".join(lines)
 

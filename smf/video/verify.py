@@ -19,6 +19,8 @@ finished file, and says how much it looked at.
                  their pixels, from the first second to the last. When the brand keeps the
                  disclaimer off the picture there is no band to look for; the words under the
                  video carry it, and the description check and delivery enforce that
+    graphics     on a clip with designed graphics, each one is looked for in the picture at its own
+                 moment, and has to be the design that stands today
 
 A CHECK THAT EXAMINED NOTHING HAS FAILED. No files found, a speech model that would not load, no
 frames that could be read, a transcript that cannot say who spoke while the brand keeps someone
@@ -156,6 +158,17 @@ def judge_frames(path, facts, length, shape):
     return (["the disclaimer is not on screen all the way through: " + "; ".join(problems)] if problems else []), looked
 
 
+def judge_graphics(brand, path, clip, made, shape):
+    """(problems, graphics looked for) for a clip that was planned with designed graphics."""
+    planned, held = clip["motion"], made.get("graphics") or []
+    if made.get("design") != planned["seal"] or [g["n"] for g in held] != [b["n"] for b in planned["beats"]]:
+        return ["it does not carry the graphics that are planned for it now. Make it again"], 0
+    if [e["name"] for e in made.get("effects") or []] != [e["name"] for b in planned["beats"] for e in b.get("sounds") or []]:
+        return ["it was not made with the sounds that are planned for its graphics. Make it again"], 0
+    looked, problems = V.graphics_in_pixels(brand, path, held, shape)
+    return problems or ([] if looked else ["none of its graphics could be looked for"]), looked
+
+
 def verify(brand, recording, only=None, hear=None, say=None):
     """Check every finished (not preview) version. Returns the report, also written beside them.
     `hear(path)` -> [(start, end, word)] replaces the speech model so the judging can be tested."""
@@ -190,6 +203,7 @@ def verify(brand, recording, only=None, hear=None, say=None):
         hi = (max(p[1] for p in pieces) - offset + NEARBY_SECONDS) if pieces else 0.0
         off_turns = [t for t in gate.off_camera_turns(turns, policy) if lo <= t["start"] <= hi] \
             if policy.labelled and not policy.everyone_on_camera else []
+        not_standing = V._graphics().standing(brand, recording, clip, report)
         for v in clip["versions"]:
             made = logged.get((clip["id"], v["version"]))
             if not made:
@@ -222,6 +236,10 @@ def verify(brand, recording, only=None, hear=None, say=None):
             head = recipe["trim_seconds"] if recipe["trim"] == "head" else 0.0
             expected = V.retimed(words, head, recipe["speed"], length)
             problems, looks, facts = judge_words(expected, hear(path), length, off_turns)
+            if not transcript.word_level and not facts["expected_words"]:
+                # Still a fail: nothing was checked. But there is no fault to hunt for, so say what to do.
+                problems = ["the words came from a subtitle file, which has no word times, so they cannot be checked "
+                            "by machine. Have a person watch it, then deliver with --watched-by \"Their Name\""]
             row["checks"]["words"] = facts
             row["problems"] += problems
             row["looks"] += looks
@@ -249,6 +267,12 @@ def verify(brand, recording, only=None, hear=None, say=None):
                     problems, looked = judge_frames(path, band, length, shape)
                     row["checks"]["disclaimer"] = {"frames": looked}
                     row["problems"] += problems
+            if not_standing:
+                row["problems"].append(not_standing)
+            elif clip.get("motion"):
+                problems, looked = judge_graphics(brand, path, clip, made, shape)
+                row["checks"]["graphics"] = {"looked_for": looked}
+                row["problems"] += problems
             row["pass"] = not row["problems"]
             say("%s  %s %s%s" % ("ok  " if row["pass"] else "FAIL", clip["id"], v["version"],
                                  "" if row["pass"] else "  " + "; ".join(row["problems"])))

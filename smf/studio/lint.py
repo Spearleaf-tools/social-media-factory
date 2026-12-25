@@ -98,6 +98,26 @@ class Finding:
         return "[%s] %s: %s%s" % (self.severity, self.rule, self.detail, loc)
 
 
+# How a person starts a claim when they list it ("That every piano can be saved"). A single word left over is
+# not taken as the claim: "We guarantee" must not stop "There is no guarantee".
+_LEAD_IN = re.compile(r"^(?:(?:that|we|i)\s+)+(?=\S+\s+\S)")
+_STRAIGHT = str.maketrans("\u2018\u2019\u201c\u201d", "''\"\"")
+
+
+def straight_quotes(text):
+    return text.translate(_STRAIGHT)
+
+
+def claim_words(term):
+    """The part of a listed claim to look for: lower case, straight quotes, without its lead-in, the quotes around it
+    or the punctuation that ends it. The settings keep it as typed."""
+    words = " ".join(straight_quotes(term).lower().split())
+    bare = words.lstrip("\"' ").rstrip(" .,;:!?\u2026\"'")
+    if len(bare) < 4:                                       # "Dr." without its stop would also be in "hundred"
+        bare = words
+    return _LEAD_IN.sub("", bare)
+
+
 @dataclass
 class Rules:
     """Everything brand-specific the checker needs. Build it from a Brand; never from a default."""
@@ -113,6 +133,9 @@ class Rules:
     own_brands: list = field(default_factory=list)
     drop_terms: list = field(default_factory=list)      # regulated: must never publish
     hold_terms: list = field(default_factory=list)      # regulated: needs disclaimer + sign-off
+    disclaimer: str = ""
+    claim_pack: str = "generic"                         # the field's own claim patterns (video/gate.py PACKS)
+    doses_with_disclaimer: bool = False                 # an exact dose is held for the disclaimer, not refused
     _never_patterns: list = field(default_factory=list, repr=False)
 
     @classmethod
@@ -128,14 +151,19 @@ class Rules:
                 banned_phrases=[p.lower() for p in s["banned_phrases"]],
                 never_mention=list(brand.data.get("never_mention", [])),
                 own_brands=list(brand.data.get("own_brands", [])) + [brand.name],
-                drop_terms=[t.lower() for t in comp.get("drop_terms", [])],
-                hold_terms=[t.lower() for t in comp.get("hold_terms", [])])
+                drop_terms=[claim_words(t) for t in comp.get("drop_terms", [])],
+                hold_terms=[claim_words(t) for t in comp.get("hold_terms", [])],
+                disclaimer=(comp.get("disclaimer") or "").strip(),
+                claim_pack="health" if (brand.data.get("business") or {}).get("regulated") == "health"
+                else comp.get("pack") or "generic",
+                doses_with_disclaimer=comp.get("doses_with_disclaimer") is True)
         r.compile()
         return r
 
     def compile(self):
         """Name patterns: the full name, plus a distinctive first word so 'Harbour Street' alone
-        is still caught. Never a pattern under 5 letters, never a generic word, never an own brand."""
+        is still caught. Never a pattern under 5 letters, never a generic word, never an own brand.
+        The patterns hold straight quotes, so the text they are tried on goes through straight_quotes first."""
         own = {o.lower() for o in self.own_brands}
         seen, out = set(), []
 
@@ -147,12 +175,12 @@ class Rules:
         for name in sorted(self.never_mention):
             if not name.strip() or name.lower() in own:
                 continue
-            add(r"(?<!\w)" + re.escape(name.strip()) + r"(?!\w)", name)
+            add(r"(?<!\w)" + re.escape(straight_quotes(name.strip())) + r"(?!\w)", name)
             parts = name.split()
             if len(parts) >= 2:
                 lead = parts[0]
                 if len(lead) >= 5 and lead.lower() not in _GENERIC_LEAD_WORDS and lead.lower() not in own:
-                    add(r"(?<!\w)" + re.escape(lead) + r"(?!\w)", name)
+                    add(r"(?<!\w)" + re.escape(straight_quotes(lead)) + r"(?!\w)", name)
         self._never_patterns = out
         return self
 
@@ -217,13 +245,14 @@ def lint_caption(text, platform, rules):
                 findings.append(Finding("WARN", "sentence-words", "Sentence is %d words (aim for %d or fewer)."
                                         % (_words(s), rules.max_sentence_words), s[:60]))
 
+    straight = straight_quotes(low)                           # a curly apostrophe hides no banned word
     words = list(rules.banned_words) + (PLAIN_LANGUAGE_WORDS if rules.plain_language_pack else [])
     for w in words:
-        if re.search(r"(?<!\w)" + re.escape(w) + r"(?!\w)", low):
+        if re.search(r"(?<!\w)" + re.escape(straight_quotes(w)) + r"(?!\w)", straight):
             findings.append(Finding("ERROR", "banned-word", "Banned word: '%s'." % w, w))
     phrases = list(rules.banned_phrases) + (PLAIN_LANGUAGE_PHRASES if rules.plain_language_pack else [])
     for p in phrases:
-        if p in low:
+        if straight_quotes(p) in straight:
             findings.append(Finding("ERROR", "banned-phrase", "Banned phrase: '%s'." % p, p))
 
     if rules.plain_language_pack:
@@ -241,20 +270,21 @@ def lint_caption(text, platform, rules):
         if m:
             findings.append(Finding("WARN", "overpromise", suggestion, m.group(0)))
 
+    plain = " ".join(straight_quotes(low).split())            # a curly quote or a line break hides no claim
     for term in rules.drop_terms:
-        if term and term in low:
+        if term and term in plain:
             findings.append(Finding("ERROR", "never-publish", "This brand's rules say '%s' must never publish." % term, term))
     for term in rules.hold_terms:
-        if term and term in low:
+        if term and term in plain:
             findings.append(Finding("WARN", "needs-sign-off",
                                     "'%s' needs the brand's disclaimer and a named sign-off before it ships." % term, term))
 
     for pattern, canonical in rules._never_patterns:
-        m = pattern.search(text)
+        m = pattern.search(straight_quotes(text))
         if m:
             findings.append(Finding("ERROR", "never-mention",
                                     "'%s' is on this brand's never-mention list. Describe them by industry instead."
-                                    % canonical, m.group(0)))
+                                    % canonical, text[m.start():m.end()]))
     return findings
 
 
