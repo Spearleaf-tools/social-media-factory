@@ -28,6 +28,9 @@ A feature is a skill plus a command: the plain-English instructions your AI read
 `smf/features.json`. The start menu, the status screen and `GUIDE.md` are all built from that table.
 After changing a skill's name or description, or that table, run `factory.py guide`.
 
+By sending a change you give Spearleaf permanent permission to use, change, license and sell it, under any
+terms, without payment (section 3 of the [LICENSE](../LICENSE)).
+
 ## Reporting a bug
 
 Open an issue that says what you asked for, what happened and what you expected. Say "check my setup" to

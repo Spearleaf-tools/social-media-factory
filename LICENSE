@@ -1,51 +1,69 @@
-Social Media Factory License (free to use, not to resell)
-Version 1.0, 2026
+Social Media Factory License (free to use, not to share, reuse or resell)
+Version 2.0, December 2026
 
-Copyright (c) 2026 Spearleaf
+Copyright (c) 2026 Aurawave Inc., doing business as Spearleaf. All rights reserved.
 
 Built by Spearleaf. https://spearleaf.com
 
-These are the terms. They are written in plain English on purpose: use it for anything,
-including work you charge clients for, but do not sell the software itself.
+These are the terms. They are written in plain English on purpose: use the app and change it
+however you like for your own work, but do not pass it on, reuse it in something else, or sell it.
+
+In these terms, "Spearleaf" means Aurawave Inc., doing business as Spearleaf. "The software" means
+the Social Media Factory and everything that comes with it: its code, instructions, skills,
+rulebooks, pages, designs and guides, in whole or in part, modified or not. "You" means the person
+using it and, if you use it for a business, that business.
+
+By downloading, installing, copying, modifying or using the software, you agree to these terms. If
+you do not agree, do not use it, and delete your copies. If you agree for a business, you confirm
+that you are allowed to.
 
 
 1. What you may do
 
-You may use, copy and modify this software, free of charge, for any purpose, including
-commercial purposes. In particular:
+Spearleaf gives you permission to use this version of the software free of charge, including for
+business. In particular:
 
-  a. a business may use it to create and publish its own content;
-  b. an agency, freelancer or consultant may use it to do paid work for their own clients,
-     and may charge those clients for that work;
-  c. you may change it to suit yourself and keep your changes private.
+  a. you may use it to create and publish your own content;
+  b. an agency, freelancer or consultant may use it to do paid work for their own clients;
+  c. you may modify it as you see fit, for your own use;
+  d. you may make the copies you need for that use, such as backups and copies on your own
+     computers. People who work for you may use them for your work, under these terms, and you are
+     responsible for what they do with them.
+
+This permission is yours alone. It is not exclusive, and you may not transfer it or pass it to
+anyone else. The software is licensed to you, not sold. Spearleaf keeps every right not given here.
 
 
 2. What you may not do
 
-You may not sell the software. That means you may not, for a fee or other payment:
+Whether or not money is involved, you may not, and may not help anyone else to:
 
-  a. sell, rent, lease or license this software, or a modified version of it, to anyone;
-  b. offer this software, or a modified version of it, to others as a product or as a hosted
-     or managed service whose value comes mainly from the software itself;
-  c. bundle it into a paid course, template pack, membership or product as the thing being
-     sold.
+  a. sell, resell, rent, lease, lend or license the software;
+  b. give away, publish, upload for others or otherwise pass on the software;
+  c. reuse the software in another product, service, course, template pack or membership, or use it
+     to build one. That includes translating or rewriting it, by hand or with an AI tool;
+  d. offer the software to others as a hosted or managed service that they use themselves;
+  e. put your own terms, conditions, fees or restrictions on the software, or present it as your own;
+  f. remove or change this licence, a copyright notice or the "Built by Spearleaf" credit in any copy.
 
-Charging for your own services (writing, editing, strategy, managing someone's accounts) while
-using the software is not selling the software, and is allowed under section 1.b.
+What you make with the software (your posts, scripts, pictures and videos) is not part of the
+software. You may sell it or share it freely.
 
 
-3. Sharing
+3. Sending changes to Spearleaf
 
-You may share unmodified or modified copies free of charge, provided that every copy keeps this
-licence file and the "Built by Spearleaf" attribution intact, and that you do not suggest that
-Spearleaf endorses your version.
+You may offer Spearleaf a change through its official GitHub repository, and make the copy on GitHub
+that this needs, for that purpose only. By sending a change, you confirm that you have the right to
+send it, and you give Spearleaf permanent, worldwide permission, which cannot be withdrawn, to use,
+change, publish, license and sell it, under any terms, without payment.
 
 
 4. Other people's work
 
 This software downloads and uses other software and files that have their own licences (see
-guides/THIRD-PARTY-NOTICES.md). Those licences govern those parts. Nothing here grants rights to the
-Spearleaf name or marks beyond the attribution above.
+guides/THIRD-PARTY-NOTICES.md). Those licences govern those parts, and nothing here takes away a
+right they give you. Nothing here gives you rights to the Spearleaf or Social Media Factory names or
+logos, beyond keeping the credit above in place.
 
 
 5. Your content and your accounts are yours
@@ -58,19 +76,40 @@ and for using any researched or scraped material lawfully.
 
 6. No warranty
 
-The software is provided "as is", without warranty of any kind, express or implied, including
-but not limited to the warranties of merchantability, fitness for a particular purpose and
-non-infringement.
+The software is provided "as is" and "as available", without warranty of any kind, express or
+implied, including but not limited to the warranties of merchantability, fitness for a particular
+purpose, title and non-infringement. Spearleaf does not promise support, updates or that any version
+will stay available or free.
 
 
 7. Limit of liability
 
-In no event shall the authors or copyright holders be liable for any claim, damages or other
-liability, whether in an action of contract, tort or otherwise, arising from, out of or in
-connection with the software or its use, including anything published, scheduled or sent with it.
+To the fullest extent the law allows, in no event shall Spearleaf, the authors or the copyright
+holders be liable for any claim, damages or other liability, whether in an action of contract, tort
+or otherwise, arising from, out of or in connection with the software or its use, including anything
+published, scheduled or sent with it, and including lost profits, lost data and lost accounts. Where
+the law does not allow that, their total liability is limited to 100 US dollars, or to the least the
+law allows if that is more.
 
 
 8. Ending
 
-If you break section 2 or 3, your rights under this licence end. If you stop and put it right
-within 30 days of finding out, they are restored.
+If you break these terms, your rights under this licence end at once, without notice. You must then
+stop using the software and delete every copy. The first time only, if you stop and put it right
+within 30 days of breaking them, your rights are restored. After that, only Spearleaf can restore
+them, in writing.
+
+Breaking section 2 can cause harm that money does not repair, so Spearleaf may ask a court to order
+it to stop, as well as asking for any other remedy the law gives. Sections 2 to 9 continue after your
+rights end.
+
+
+9. The law that applies, and the rest
+
+The law of the US state where Aurawave Inc. is incorporated applies to these terms, together with US
+federal law, and disputes go to the courts of that state. Neither takes away protection that the law
+where you live says cannot be given up.
+
+If a court finds part of these terms invalid, the rest still applies. If Spearleaf does not enforce
+something once, it can still enforce it later. Only Spearleaf can change these terms or grant an
+exception, and only in writing. New versions of the software may come with different terms.

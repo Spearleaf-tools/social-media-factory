@@ -8,7 +8,8 @@ You tell it about your brand once. After that you ask for things in plain words:
 recording into clips", "schedule the approved ones". It writes in **your** voice from **your**
 material, shows you everything before anything goes out, and never makes up a fact.
 
-Built by Spearleaf. Free to use. Not to be resold. Agencies may use it for their own clients.
+Built by Spearleaf. Free to use, and yours to modify for your own work. Not to be shared, reused in another
+product or resold. Agencies may use it for their own clients' work.
 
 **New here? Start with the setup guide: in your Social Media Factory folder, open `guides`, then
 double-click `start-here.html`.** Every step comes with the words to type, from installing to your first
@@ -64,6 +65,8 @@ tried. Install it and sign in. An ordinary chat website can't run the Social Med
 find, such as your Documents folder.
 *On Windows, keep it near the top of your drive (for example `Documents\social-media-factory`).
 Very long folder paths cause trouble on Windows.*
+
+By downloading or using it, you agree to the [LICENSE](LICENSE).
 
 **3. Open the folder in your AI.** Choose **Open folder** and pick the folder you just unzipped (in the
 Claude app, that's in the **Code** tab). If it asks whether you trust the folder, say yes. If it asks you
@@ -173,7 +176,8 @@ no second copy of your keys.
 
 ## Licence and credit
 
-Free to use, including for client work. Not to be sold, rented or repackaged as a product.
-See [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES.md](guides/THIRD-PARTY-NOTICES.md).
+Free to use, including for client work, and you may modify your copy as you see fit. You may not pass it on,
+reuse any part of it in something else, sell it or put your own terms on it. What you make with it is yours.
+By downloading or using it, you agree to these terms. See [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES.md](guides/THIRD-PARTY-NOTICES.md).
 
 Built by Spearleaf.
