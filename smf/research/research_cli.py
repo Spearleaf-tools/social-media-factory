@@ -4,10 +4,10 @@ Every job needs --brand: research is saved inside one brand's folder and there i
 
 Anything that costs money shows its estimate FIRST and then stops, unless --confirm is given.
 So the way to use a paid job is always two steps: run it once to see the price, tell the person,
-and run it again with --confirm only after they say yes. Six jobs are free and take no
+and run it again with --confirm only after they say yes. The free jobs take no
 --confirm, because they spend nothing: `actors` and `estimate` only look things up, `demand` and
-`questions` re-read what is already saved, `video` runs on this computer, and `papers` uses free
-services.
+`questions` re-read what is already saved, `video` runs on this computer, `papers` uses free
+services, and `watch-add`, `watch-remove` and `watch-list` keep the list that `watch-round` pulls.
 
 What this prints is read by the assistant, who then tells the person in plain words. Results are named
 by where they sit inside the brand's folder.
@@ -19,6 +19,7 @@ import argparse
 from smf import brands
 from smf.research import store
 from smf.research.apify import Apify, ApifyError, REGISTRY_NAME
+from smf.studio.files import StudioError
 
 PAID = "Costs a little on Apify. Shows the price and stops, unless --confirm is given."
 FREE = "Free."
@@ -34,7 +35,8 @@ def _parser():
         p.add_argument("--brand", required=True, help="which brand this research is for (there is no default)")
         if paid:
             p.add_argument("--confirm", action="store_true", help="the person has seen the price and said yes")
-            p.add_argument("--limit", type=int, help="the most to collect in this run")
+            if name != "watch-round":                  # several runs: its limit is --each
+                p.add_argument("--limit", type=int, help="the most to collect in this run")
         return p
 
     add("actors", "Check that every research tool still exists and still costs about what we expect.", False)
@@ -52,6 +54,25 @@ def _parser():
     p.add_argument("--keyword", action="append", help="check whether a topic is alive; repeat for more")
     p.add_argument("--channel", action="append", help="find a channel's outliers; repeat for more")
     p.add_argument("--within-days", type=int, help="with --keyword: only videos this recent")
+
+    add("watch-list", "The accounts this brand watches, and names in its own file that could join them.", False)
+
+    p = add("watch-add", "Put ONE account on the watch list, after the person said yes to that account.", False)
+    p.add_argument("--handle", required=True, help="the account's name, not a link")
+    p.add_argument("--platform", required=True, help="instagram, tiktok or youtube")
+    p.add_argument("--why", required=True, help="why it is worth watching, in a few words")
+    p.add_argument("--same", required=True, choices=["buyer", "style"],
+                   help="buyer: the same people would buy from this brand. style: only the way of making videos is close")
+    p.add_argument("--videos", choices=["shorts", "long"], help="needed for YouTube, where a channel can have both")
+    p.add_argument("--size", help="how many followers, as the person said it, for example 12K")
+
+    p = add("watch-remove", "Take an account off the watch list.", False)
+    p.add_argument("--handle", required=True)
+    p.add_argument("--platform", help="needed when the same name is on the list twice")
+    p.add_argument("--videos", choices=["shorts", "long"], help="the same, for a YouTube channel listed twice")
+
+    p = add("watch-round", "Pull every account on the watch list and rank all their videos in one list.", True)
+    p.add_argument("--each", type=int, help="videos per account (default 30; fewer than 8 cannot be scored)")
 
     p = add("listen", "What an audience says in its own words on Reddit and X.", True)
     p.add_argument("--term", action="append", required=True, help="what to search for; repeat for more")
@@ -156,6 +177,19 @@ def _comments(brand, a, limit, confirm):
     return _finish(comment_targets.find(brand, a.term, a.platform, limit, a.check, confirm))
 
 
+def _watch(brand, a, confirm):
+    from smf.research import watch_list
+    if a.verb == "watch-round":
+        return _finish(watch_list.pull(brand, a.each, confirm))
+    if a.verb == "watch-add":
+        print("Added %s." % watch_list.label(watch_list.add(brand, a.handle, a.platform, a.why, a.same, a.videos,
+                                                            a.size)))
+    elif a.verb == "watch-remove":
+        print("Removed %s." % watch_list.label(watch_list.remove(brand, a.handle, a.platform, a.videos)))
+    print(watch_list.show(brand))
+    return 0
+
+
 def cli_research(args):
     ap = _parser()
     if not args or args[0] in ("-h", "--help", "help"):
@@ -184,6 +218,8 @@ def cli_research(args):
             if a.keyword:
                 return _finish(youtube_now.search(brand, a.keyword, limit, a.within_days, confirm))
             return _finish(youtube_now.channels(brand, a.channel, limit, confirm))
+        if a.verb.startswith("watch-"):
+            return _watch(brand, a, confirm)
         if a.verb == "listen":
             from smf.research import listen
             return _finish(listen.listen(brand, a.term, a.source or ("reddit", "x"), limit, a.community, a.since,
@@ -209,7 +245,7 @@ def cli_research(args):
         if a.verb == "papers":
             from smf.research import literature
             return _finish(literature.search(brand, a.query, a.limit, a.since_year, a.contact_email))
-    except (brands.BrandError, store.ResearchError, ApifyError) as e:
+    except (brands.BrandError, store.ResearchError, StudioError, ApifyError) as e:
         print(str(e))
         return 1
     ap.print_help()

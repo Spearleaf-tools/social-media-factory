@@ -18,6 +18,7 @@ from smf.posting.send import text_sha
 # state -> the words on the page
 SAYS = {"failed": "Did not go out", "unsure": "Not sure it went out", "out": "Went out",
         "due": "Booked, its time has passed", "booked": "Booked", "by-hand": "To post by hand"}
+PLANNED = "Approved, not booked yet"                        # planned on this computer only, so it is in no record below
 WAITING = "waiting for confirmation"
 START = 80                                                  # the posting record and the saved calendar keep this much of a caption
 
@@ -136,8 +137,13 @@ def entries(brand, now):
             bad.append("Some of the record of earlier posts could not be read.")
         def key(r):
             return (r["platform"], r["identity"], r["day"], PAST.words_key(r["text"])[:60])
-        seen = {key(r) for r in rows}
+        seen, once = {key(r) for r in rows}, set()
         for r in found:
+            words = PAST.words_key(r.get("text") or r.get("title") or "")
+            same = (r.get("platform"), r.get("identity"), r.get("when"), words)
+            if words and same in once:
+                continue                                # one post, saved twice: the same page, minute and words
+            once.add(same)
             before = len(rows)
             add(r.get("when"), r.get("platform"), r.get("identity"), r.get("text"), "out", "earlier")
             if len(rows) > before and key(rows[-1]) in seen:
@@ -154,7 +160,10 @@ def entries(brand, now):
             near = [(datetime.strptime(day, "%Y-%m-%d") + timedelta(days=d)).strftime("%Y-%m-%d") for d in (-1, 0, 1)]
             return {(platform, d, k) for d in near for k in (PAST.words_key(t)[:40] for t in texts) if k}
         known, seen, used = [r for r in rows if r["state"] in ("out", "due")], {}, set()
+        same_words = {}                                     # every row by its account and all its words, so none is read twice
         for row in known:
+            if row["whole"]:
+                same_words.setdefault((row["platform"], row["identity"], PAST.words_key(row["caption"])), []).append(row)
             for k in keys(row["platform"], row["day"], row["text"], row["title"]):
                 seen.setdefault(k, []).append(row)
 
@@ -167,15 +176,15 @@ def entries(brand, now):
             return row if row and row["state"] in ("out", "due") and row["identity"] == (r.get("identity") or "") and id(row) not in used else None
 
         def by_its_words(r, when, text, same_day):
-            same = [x for x in known if when and id(x) not in used and x["whole"] and x["platform"] == r.get("platform") and x["identity"] == (r.get("identity") or "")
-                    and PAST.words_key(text) and PAST.words_key(x["caption"]) == PAST.words_key(text) and not too_early(x, when)
+            words = PAST.words_key(text)
+            same = [x for x in same_words.get((r.get("platform"), r.get("identity") or "", words), ()) if when and words and id(x) not in used and not too_early(x, when)
                     and (x["day"] == when[:10] if same_day else (x["platform"], when[:10], PAST.words_key(text)[:40]) in keys(x["platform"], x["day"], x["caption"]))]
             return same[0] if len(same) == 1 else None
-        archive, unreadable = R.load_archive(brand)
+        archive, unreadable, _ids = R.latest_saved(brand)
         if unreadable:
             bad.append("Some of the saved results could not be read.")
         # Typed results are for posts recorded as put up by hand, so those are listed above. The surest matches come first.
-        left = sorted(((r, local(r.get("published_at")), r.get("text") or "") for r in R.latest_by_post(archive) if r.get("source") != "typed"), key=lambda x: x[1])
+        left = sorted(((r, local(r.get("published_at")), r.get("text") or "") for r in archive if r.get("source") != "typed"), key=lambda x: x[1])
         for its_own in (by_its_id, lambda *a: by_its_words(*a, True), lambda *a: by_its_words(*a, False)):
             rest = []
             for one in left:

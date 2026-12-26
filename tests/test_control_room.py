@@ -6,11 +6,14 @@ computer's date.
 """
 from __future__ import annotations
 
+import json
 import os
+import plistlib
 import sys
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -145,9 +148,10 @@ class TestTheApp(BoardCase):
 
         def runner(command):
             ran.append(command)
-            os.makedirs(os.path.dirname(info))
-            with open(info, "wb") as f:
-                f.write(b"info")
+            if command[0] == "osacompile":
+                os.makedirs(os.path.dirname(info))
+                with open(info, "wb") as f:
+                    plistlib.dump({"CFBundleIconName": "applet", "CFBundleIconFile": "applet"}, f)
             return 0
         said = appicon.add(False, "Darwin", folder, "/py thon", runner, state)
         self.assertEqual((os.path.exists(folder), ran), (False, []))
@@ -155,11 +159,46 @@ class TestTheApp(BoardCase):
         appicon.add(True, "Darwin", folder, "/py thon", runner, state)
         self.assertEqual((ran[0][0], ran[0][3]), ("osacompile", app))
         self.assertIn("'/py thon' factory.py boards --no-browser", ran[0][-1])
+        with open(info, "rb") as f:                                         # the Factory's own mark, and signed after it
+            self.assertEqual(plistlib.load(f), {"CFBundleIconFile": "applet"})
+        self.assertEqual((ran[1][0], ran[1][-1], appicon.there(state)), ("codesign", app, app))
+        mark = os.path.join(app, "Contents", "Resources", "applet.icns")
+        record = os.path.join(state, "boards-app.json")
+        with open(mark, "wb") as f:                                         # one from before the mark is made again
+            f.write(b"scroll")
+        with open(record, encoding="utf-8") as f:
+            saved = json.load(f)
+        saved["made"]["Contents/Resources/applet.icns"] = b"scroll".hex()
+        with open(record, "w", encoding="utf-8") as f:
+            json.dump(saved, f)
+        self.assertEqual(appicon.there(state), "")
+        appicon.add(True, "Darwin", folder, "/py thon", runner, state)
+        self.assertEqual(appicon.there(state), app)
         open(extra, "w").close()
         appicon.remove(False, state_dir=state)
         self.assertTrue(os.path.isfile(info))
         appicon.remove(True, state_dir=state)
         self.assertEqual((os.path.isfile(extra), os.path.isfile(info)), (True, False))
+
+    def test_the_dock_gets_the_icon_once_the_mac_really_took_it(self):
+        path, ran = "/Users/a b/Applications/Social Media Factory.app", []
+        address = "file:///Users/a%20b/Applications/Social%20Media%20Factory.app/"
+        dock = lambda *kept: mock.patch.object(appicon.subprocess, "run", return_value=mock.Mock(stdout=plistlib.dumps(
+            {"persistent-apps": [{"tile-data": {"file-data": {"_CFURLString": a}}} for a in kept]})))
+        with dock("file:///Applications/Safari.app/"):
+            self.assertFalse(appicon.in_dock(path))
+            with self.assertRaises(appicon.AppError):
+                appicon.put_in_dock(path, lambda command: ran.append(command) or 0)
+        self.assertEqual([c[0] for c in ran], ["defaults", "killall"])
+        self.assertIn(address, ran[0][-1])
+        plistlib.loads(("<plist>%s</plist>" % ran[0][-1]).encode("utf-8"))
+        with dock(address):
+            appicon.put_in_dock(path, lambda command: 0)
+        with dock("file:///Applications/Safari.app/", address, address) as asked:         # only ours goes, every time it is there
+            asked.return_value.returncode = 0
+            self.assertTrue(appicon._out_of_dock(path))
+            left = plistlib.loads(asked.call_args[1]["input"])["persistent-apps"]
+            self.assertEqual([t["tile-data"]["file-data"]["_CFURLString"] for t in left], ["file:///Applications/Safari.app/"])
 
     def test_someone_elses_app_of_that_name_is_left_alone(self):
         folder = os.path.join(self.tmp.name, "Apps")

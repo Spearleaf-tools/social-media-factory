@@ -26,13 +26,16 @@ THE MATHS, which is deliberately simple enough to explain to anyone
 THE SINGLE-VARIABLE RULE
 An audit ends in exactly one thing to change, never a list. If two things change at once and the
 numbers move, nobody can say which one did it, and the next batch teaches nothing.
-  * When one script clearly broke out, the test is to repeat its shape on new subjects: the
-    subject is the one variable.
+  * When one script clearly broke out, the test is to make it again, with the same topic and the
+    same shape: the example is the one variable.
   * Otherwise the scripts are grouped by each thing that was recorded about them (opening
     pattern, kind of first picture, format, speaker, length, pillar, ending). The grouping with the
     widest gap between its best and worst typical result becomes the test. Everything else is listed under "hold still".
   * When two things always changed together in this batch, the numbers cannot tell them apart.
     That is said plainly, and the one that acts earlier in the video is tested first.
+
+WHAT IT LEAVES BEHIND, in the batch's folder: `audit.md`, the page a person reads, and `audit.json`,
+the one test as data, which the next plan opens with (`newest`). A re-run replaces both.
 """
 from __future__ import annotations
 
@@ -43,17 +46,19 @@ import re
 import statistics
 import time
 from collections import OrderedDict, defaultdict
+from datetime import datetime
 
 from smf.scripts import ScriptsError
 from smf.scripts import brief as B
 from smf.scripts import manifest as M
 from smf.scripts import paths as P
-from smf.studio.files import as_brand
+from smf.studio.files import StudioError, as_brand, read_json, write_json
 
 MIN_SCRIPTS = 4
 DEFAULT_TIMES = 3.0
 MIN_GAP = 1.5                       # a gap smaller than this is noise in a small batch
 METRICS_DIR = ("_state", "metrics")
+DATA_NAME = "audit.json"
 
 COUNTS = ("views", "saves", "sends", "comments", "follows", "profile_visits", "leads")
 PERCENTS = ("held_3s", "watched")
@@ -338,12 +343,12 @@ def propose_test(rows, measure, standouts):
     everything = list(VARIABLES.values())
     if standouts["high"]:
         sid, ratio = standouts["high"][0]
-        return {"variable": "subject", "kind": "repeat",
-                "change": "Make two or three more scripts in exactly the shape of script %s, on new subjects." % sid,
+        return {"variable": "example", "kind": "repeat",
+                "change": "Make script %s again on purpose: the same topic and the same shape, with a new example." % sid,
                 "because": "Script %s did %s times the typical %s for this batch." % (sid, _times(ratio), words),
-                "hold_still": everything, "judge_by": measure, "moved_together_with": [], "also_noticed": [],
-                "success_looks_like": "At least one of the new scripts also does well above typical. If none do, "
-                                      "the first one was luck or its subject, not its shape."}, ""
+                "hold_still": ["the topic"] + everything, "judge_by": measure, "moved_together_with": [], "also_noticed": [],
+                "success_looks_like": "The new one also does well above typical. If it does, change the topic or the "
+                                      "shape next, never both at once. If it does not, the first one was its example, or luck."}, ""
     found = [c for c in compare_groups(rows) if c["gap"] >= MIN_GAP]
     if not found:
         return None, ("Nothing recorded about these scripts separates the better ones from the rest by a clear "
@@ -474,8 +479,9 @@ def _recommend(rows, standouts, test, why_not, measure, missing):
     if test is None:
         return "Keep going as you are. %s" % why_not
     if test["kind"] == "repeat":
-        return ("You have a clear winner. %s %s Change only the subject, so that if the new ones also do well you "
-                "know the shape is what works." % (test["because"], test["change"]))
+        return ("You have a clear winner. %s Before you repeat it, ask two things: did it bring the right people, and do "
+                "you want to be known for it? A no to either, and it stays a one-off. With two yeses, %s"
+                % (test["because"], test["change"][0].lower() + test["change"][1:]))
     return ("Change one thing, and only one. %s %s Keep everything else the way it was, publish the batch, and "
             "compare the same number." % (test["because"], test["change"]))
 
@@ -557,4 +563,31 @@ def write(brand, batch, result):
     brand = as_brand(brand)
     path = os.path.join(P.batch_dir(brand, batch), P.AUDIT_NAME)
     P.write_text(path, report_text(result))
+    test = result["test"]
+    write_json(os.path.join(os.path.dirname(path), DATA_NAME),
+               {"brand": result["brand"], "batch": result["batch"], "made_at": M._now(), "test": test["change"] if test else "",
+                "why": test["because"] if test else result["no_test_because"]})
     return path
+
+
+def newest(brand):
+    """(the newest saved review among this brand's batches or None, a sentence for each one that could not be used).
+    `test` is "" when that review proposed none, and `why` then says why not."""
+    brand = as_brand(brand)
+    found, notes = [], []
+    for batch in P.list_batches(brand):
+        path = os.path.join(P.scripts_home(brand), batch, DATA_NAME)
+        if not os.path.isfile(path):
+            continue
+        try:
+            row = read_json(path, "The review")
+            when = datetime.strptime(row["made_at"], "%Y-%m-%d %H:%M:%S")
+            if (row["brand"], row["batch"]) != (brand.id, batch) or not isinstance(row["test"], str) or not isinstance(row["why"], str):
+                raise ValueError
+        except (StudioError, KeyError, TypeError, ValueError, RecursionError):
+            notes.append("The saved review of the batch '%s' is damaged or belongs to another brand or batch, so it is "
+                         "not used here. It may be newer than any review shown. Nothing was changed. Running the audit for that "
+                         "batch again replaces it." % batch)
+            continue
+        found.append((when, batch, {"batch": batch, "made_at": row["made_at"], "test": row["test"], "why": row["why"]}))
+    return (max(found, key=lambda f: f[:2])[2] if found else None), notes

@@ -75,9 +75,9 @@ import tempfile
 import time
 
 from smf import keys
-from smf.video.common import (SQUARE_PIXELS, VideoError, as_brand, concat_line, fmt_ts, is_number_token,
+from smf.video.common import (SAVING_AT_ONCE, SQUARE_PIXELS, VideoError, as_brand, concat_line, fmt_ts, is_number_token,
                               join_parts, own_or_outside, probe_duration, to_ordinary_colour,
-                              programs, read_json, run, safe_name, tokens_of, write_json_atomic, write_text_atomic)
+                              programs, read_json, run, safe_name, several, tokens_of, write_json_atomic, write_text_atomic)
 from smf.video import sounds
 from smf.brands import replace_patiently
 
@@ -1626,7 +1626,7 @@ def render(brand, film, dry_run=False, say=print):
     ff, _fp = programs()
     try:
         # ---- picture: one part per shot, each exactly its frames
-        parts = []
+        jobs = []
         for k, s in enumerate(tl["shots"], 1):
             out = os.path.join(work, "v%03d.mp4" % k)
             if s.get("card"):
@@ -1648,13 +1648,18 @@ def render(brand, film, dry_run=False, say=print):
                        "-frames:v", str(s["frames"]), "-an", "-vf",
                        _picture_filter(plan, src, s.get("crop") or src.get("crop"), s.get("speed", 1.0),
                                        to_ordinary_colour(sources[s["source"]]["path"]))]
-            _run_twice(cmd + _encode_args(plan) + [out], "make shot %d" % k)
+            jobs.append((k, s, cmd + _encode_args(plan) + [out], out))
+
+        def make(job):
+            k, s, cmd, out = job
+            _run_twice(cmd, "make shot %d" % k)
             got = probe_duration(out)
             if abs(got - s["frames"] / float(fps)) > 1.5 / fps:
                 raise VideoError("Shot %d came out %.2fs long instead of %.2fs. Its source may end early or be damaged; "
                                  "nothing after it would line up, so the film was not finished."
                                  % (k, got, s["frames"] / float(fps)))
-            parts.append(out)
+            return out
+        parts = several(make, jobs, SAVING_AT_ONCE)
         picture = os.path.join(work, "picture.mp4")
         join_parts(parts, picture, "join the shots")
 

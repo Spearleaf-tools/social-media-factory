@@ -128,6 +128,42 @@ def is_filled(value):
     return bool(value and value.strip()) and not _PLACEHOLDER.search(value)
 
 
+# The lines a writer is given beside the pitch (or a long video's plan), in the order they are read.
+PACKET = (("made_again", "Made again on purpose"),
+          ("take", "Their take, in their own words"),
+          ("questions", "What viewers will be asking, the most important first"),
+          ("promise_list", "What must be true by the end"),
+          ("learn_from", "Videos that did well, to learn from"),
+          ("testing", "The one thing this one tests"),
+          ("surprises", "Facts that beat what people expect"),
+          ("proof_ids", "Proof to use"),
+          ("leftovers", "Good material that did not fit"))
+EMPTY = "NOT ANSWERED YET"
+
+
+def packet(entry):
+    """[(label, text)] for the lines of PACKET a record holds. A line nobody answered is there by name, as EMPTY.
+    Nothing at all for a pitch saved before there were such lines."""
+    out = []
+    for key, label in PACKET if "take_ref" in entry else ():
+        if key not in entry:
+            continue
+        value = entry[key]
+        if key == "take":
+            where = entry["take_ref"]
+            value = '"%s" (said in %s)' % (value, where) if value else "their words are in %s" % where if where else ""
+        elif not isinstance(value, str):
+            value = "; ".join("%s (%s)" % (x["fact"], x["source"]) if isinstance(x, dict) else str(x) for x in value)
+        out.append((label, value or EMPTY))
+    return out
+
+
+def as_lines(value):
+    """A list of short lines, from a list or from a single line."""
+    rows = value if isinstance(value, (list, tuple)) else [value]
+    return [" ".join(str(x).split()) for x in rows if str(x or "").strip()]
+
+
 def normalise_job(text):
     """'leads', 'lead gen' and 'lead_gen' all mean the same job. Anything else returns None."""
     return _JOB_WORDS.get(re.sub(r"\s+", " ", str(text or "").strip().lower()))
@@ -522,7 +558,8 @@ check gives you the exact line.
 
 
 def starter(title, brand_id, batch, script_id, speaker, job, pillar="", comes_from="", hook="", angle="",
-            length=45, cta=None, platforms="", script_type="", opening_picture="", style=""):
+            length=45, cta=None, platforms="", script_type="", opening_picture="", style="", pillar_says=(),
+            packet=(), proof_ids=()):
     """A script file with the header filled in from an approved pitch and every section waiting to
     be written. The labels are already in place, so a writer fills blanks instead of inventing a layout."""
     cta = cta or {}
@@ -545,8 +582,15 @@ def starter(title, brand_id, batch, script_id, speaker, job, pillar="", comes_fr
         head.append("- Platforms: %s" % platforms)
     if comes_from:
         head.append("- Comes from: %s" % comes_from)
+    if proof_ids:
+        head.append("- Proof: %s" % ", ".join(proof_ids))
     tag = ["Style: %s" % style] if style else []
-    out = head + ["", STARTER_GUIDE, ""] + ([STYLE_GUIDE, ""] if style else []) + ["## The one idea", ""]
+    says = ["<!--", "HOW THEY TALK ABOUT THIS PILLAR. Follow it, except where it is about another topic."] + [
+        "  %s: %s" % (label, " / ".join(text.replace("--", "-").splitlines())) for label, text in pillar_says] + ["-->", ""] if pillar_says else []
+    if packet:                                                  # "-->" in somebody's words would end the note early
+        says += ["<!--", "WHAT YOU WRITE FROM. A line that says %s is reported, never guessed." % EMPTY] + [
+            "  %s: %s" % (label, re.sub(r"-{2,}>", "->", " / ".join(text.splitlines()))) for label, text in packet] + ["-->", ""]
+    out = head + ["", STARTER_GUIDE, ""] + says + ([STYLE_GUIDE, ""] if style else []) + ["## The one idea", ""]
     out.append("TODO: the single point this video makes, in one sentence.%s" % ((" Angle agreed in the pitch: " + angle) if angle else ""))
     out += ["", "## Opening", "", "Promise: TODO what the viewer will get, in a few plain words"] + tag
     out += ["On screen: %s" % (hook or "TODO"),

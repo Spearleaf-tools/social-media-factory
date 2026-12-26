@@ -711,15 +711,15 @@ def open_welcome():
         if who == "older":
             return say("\n" + door.TAKEN[who])
         if who in ("copy", "other"):                    # that address shows somebody else's page: it is not given
-            return say("\nMission Control did not open, because %s on this computer is using its page. Close that one "
-                       "first." % ("another copy of the Social Media Factory" if who == "copy" else "another program"))
+            return say("\nThe Social Media Factory did not open, because %s on this computer is using its page. Close "
+                       "that one first." % ("another copy of the Social Media Factory" if who == "copy" else "another program"))
         # Without a screen, Linux would start a browser made of text here and wait for it to be closed.
         screen = not sys.platform.startswith("linux") or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
         if who == "us" and screen and webbrowser.open(door.URL):
-            return say("\nMission Control is open in the browser: %s" % door.URL)
+            return say("\nThe Social Media Factory is open in the browser: %s" % door.URL)
     except Exception as e:                              # noqa: BLE001  (never a reason for setup to fail)
         log("opening Mission Control: %r" % e)
-    say("\nMission Control could not be opened in a browser from here. Its address is %s" % door.URL)
+    say("\nThe Social Media Factory could not be opened in a browser from here. Its address is %s" % door.URL)
 
 
 # ----------------------------------------------------------------------------- the verb
@@ -800,6 +800,14 @@ def setup(args):
             "  - on a Mac: System Settings, Privacy & Security, Files and Folders, and allow the app you are using\n"
             "  - on Windows: Windows Security, Ransomware protection, and allow the app, or move the folder out of Documents")
         return 1
+
+    if tier == "core" and not opts.get("--no-open"):
+        try:                                            # after an update: the morning pull, when an account is connected
+            said = run([py, os.path.join(ROOT, "factory.py"), "results", "--all", "--daily", "auto"], what="the morning pull")
+            if (said or "").strip():
+                say("\n" + said.strip())
+        except (StepFailed, OSError) as e:
+            log("the morning pull: %s" % e)
 
     state = load_state()
     if tier == "core" and state.get("welcome") == "due":

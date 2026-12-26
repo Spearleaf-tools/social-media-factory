@@ -34,11 +34,9 @@ SCREENS.scripts = () => {
   let it = all.find(i => i.client + '|' + i.id === rvSel) || vis[0] || all[0];
   if (it) rvSel = it.client + '|' + it.id;
   const title = srBatch ? esc(srBatch) : 'Every script';
-  const head = `<div class="crumbs"><a href="#home">Home</a> / <a href="#pipeline">Pipeline</a> / Script review${srBatch ? ' / ' + esc(srBatch) : ''}</div><div class="eyebrow">${esc(scopeName())} · script review</div>`;
-  const hero = `<section class="hero" style="padding-bottom:24px"><div class="hero-in"><div>${head}<h1 style="max-width:26ch">${title}: <em>${counts.waiting}</em> waiting</h1>
-      <p class="sub">${counts.approved} approved${counts.back ? ` · ${counts.back} sent back` : ''} · ${counts.all} in all${srBatch ? ' · <a href="#scripts" data-rv-allbatches style="color:inherit">see every batch</a>' : ''}</p></div>
-    ${counts.waiting ? `<div class="timebox"><span class="label">Approve the rest</span><button class="btn sm" type="button" id="rvAll">Approve all ${counts.waiting} waiting</button><span style="font-size:12px;color:var(--muted)">Each one stays in the list and can be undone.</span></div>` : ''}</div></section>`;
-  if (!all.length) return hero + subnav2('scripts') + `<div class="wrap">${emptyHTML('No scripts here yet.', 'Your AI shows you ideas first and writes the ones you like. Each script then waits here for you to read, change and approve.', SNAP.asks.scripts)}</div>`;
+  const head = hero(`${title}: <em>${counts.waiting}</em> waiting`, srBatch ? '<a href="#scripts" data-rv-allbatches style="color:inherit">See every batch</a>' : '',
+    counts.waiting ? `<button class="btn sm" type="button" id="rvAll" title="Each one stays in the list and can be undone">Approve all ${counts.waiting} waiting</button>` : '');
+  if (!all.length) return head + subnav2('scripts') + `<div class="wrap">${emptyHTML('No scripts here yet.', 'Your AI shows you ideas first and writes the ones you like. Each script then waits here for you to read, change and approve.', SNAP.asks.scripts)}</div>`;
   const chips = [['waiting', 'Waiting', counts.waiting], ['approved', 'Approved', counts.approved], ...(counts.back ? [['back', 'Sent back', counts.back]] : []), ['all', 'All', counts.all]]
     .map(([k, l, n]) => `<button class="fchip" type="button" data-rvfilter="${k}" aria-pressed="${rvFilter === k}">${l} ${n}</button>`).join('');
   const list = vis.map(i => { const [l, cls] = RV_STATUS(i); return `<button type="button" class="rvrow ${i.client + '|' + i.id === rvSel ? 'sel' : ''}" data-rvsel="${esc(i.client + '|' + i.id)}"><span class="rvt">${esc(i.title)}</span><span class="rvs ${cls}">${l}${!srBatch ? ' · ' + esc(i.batch) : ''}</span></button>`; }).join('')
@@ -47,7 +45,7 @@ SCREENS.scripts = () => {
   if (it && !data) getItem(it.client, it.id).then(render).catch(tryAgain);
   const s = data ? data.script : null, d = data ? data.detail : {};
   const [stLabel, st] = it ? RV_STATUS(it) : ['', ''];
-  const doc = !it ? '' : data && d.pitch ? docHTML(s.text, 'para', 'class="docbody para"') : !data ? '<p class="lead">Loading the script…</p>' : !s.text ? `<p class="lead">This script's text isn't in a file Mission Control can read yet. Source: ${esc(it.source)}</p>`
+  const doc = !it ? '' : data && d.pitch ? docHTML(s.text, 'para', 'class="docbody para"') : !data ? '<p class="lead">Loading the script…</p>' : !s.text ? `<p class="lead">This script's text isn't in a file the Social Media Factory can read yet. Source: ${esc(it.source)}</p>`
     : `${s.visual ? `<div class="showfirst"><span class="label">Show first, before you speak</span><p contenteditable="true" spellcheck="true" data-doc="reviewvis">${esc(s.visual)}</p></div>` : ''}${docHTML(s.text, srView, `class="docbody ${srView}" contenteditable="true" spellcheck="true" data-doc="review"`)}`;
   const words = s ? s.text.split(/\s+/).filter(Boolean).length : 0;
   const pitch = d.pitch;
@@ -59,7 +57,7 @@ SCREENS.scripts = () => {
     : st === 'ok' ? `<div class="rec"><span class="pill">Approved</span><p style="margin:0">It goes to ${MADE_D[it.made] && FILMABLE.includes(it.made) ? 'Shoot day' : esc(theAI()) + ' to render'} next.</p><div style="display:flex;flex-wrap:wrap;gap:8px"><button class="btn" type="button" id="rvReopen">Undo approval</button><button class="btn ghost" type="button" id="rvNext">Next</button></div><button class="btn sm ink" type="button" id="rvSaveEdit" style="align-self:flex-start"${srEdited ? '' : ' hidden'}>Save my edits</button></div>`
     : st === 'back' ? `<div class="rec"><span class="pill">Sent back</span><p style="margin:0">${esc(d.reason || `With ${theAI()} for changes.`)}</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ink" type="button" id="rvApprove">Approve anyway</button><button class="btn ghost" type="button" id="rvNext">Next</button></div></div>`
     : `<div class="rec"><span class="pill">${esc(stLabel)}</span><p style="margin:0">${st === 'done' && it.flags.includes('being written') ? `${esc(AI())} is writing or checking this one.` : `Already past review (${esc(it.stage)}).`}</p><button class="btn sm ink" type="button" id="rvSaveEdit" style="align-self:flex-start"${srEdited ? '' : ' hidden'}>Save my edits</button></div>`;
-  return hero + subnav2('scripts') + `<div class="wrap wide" style="max-width:1400px"><div class="rvgrid">
+  return head + subnav2('scripts') + `<div class="wrap mid"><div class="rvgrid">
     <aside class="rvlist"><div class="filters" role="group" aria-label="Show">${chips}</div><div class="rvrows">${list}</div></aside>
     <article class="doc">${it ? `${scope === 'all' ? `<span class="fmt2">${esc(clientOf(it.client).name)}</span>` : ''}${madeBar(it)}
       <h2 style="margin:6px 0 4px">${esc(it.title)}</h2>
@@ -146,7 +144,7 @@ document.addEventListener('click', async e => {
     const go = leaveClose(); let saved = false;
     await rvDecide(async () => {
       try { await rvSaveEdits(); saved = true; } catch (err) { toast('Your edit didn\'t save: ' + err.message); return; }
-      await load(true); toast('Edits saved. The before and after is in History.');
+      await load('changed'); toast('Edits saved. The before and after is in History.');
     });
     if (saved && go) go();
     return;
@@ -182,7 +180,7 @@ document.addEventListener('click', async e => {
       if (!same) {
         rvHold[k] = box.dataset.rvgen;
         toast('Nothing was approved: the saved script does not read back as what you typed. The version now on screen is the saved one: read it, then approve.');
-        render(); await load(true);   // approval stays off until that version has rendered (its fingerprint is on the screen)
+        render(); await load(it.client);   // approval stays off until that version has rendered (its fingerprint is on the screen)
         return;
       }
       digest = back.digest;          // the words on screen are the ones typed, and they read back exactly
@@ -198,7 +196,7 @@ document.addEventListener('click', async e => {
   });
   if (t.id === 'rvDrop') return rvDecide(async () => { const was = rvSel; if (await act(it.client, 'drop', [it.id], '', null, `Not this one: ${it.title}`) && rvSel === was) { rvNextWaiting(was); render(); } });
   if (t.id === 'rvReopen') return rvDecide(() => act(it.client, 'reopen', [it.id], 'Approval undone', null, `Back to waiting: ${it.title}`));
-  if (t.id === 'rvSaveEdit') return rvDecide(async () => { try { await rvSaveEdits(); await load(true); toast('Edits saved. The before and after is in History.'); } catch (err) { toast('Your edit didn\'t save: ' + err.message); } });
+  if (t.id === 'rvSaveEdit') return rvDecide(async () => { try { await rvSaveEdits(); await load(it.client); toast('Edits saved. The before and after is in History.'); } catch (err) { toast('Your edit didn\'t save: ' + err.message); } });
   if (t.dataset.rvreason) return leaveEdit(() => rvDecide(async () => {
     const was = rvSel;
     const ev = await act(it.client, 'changes', [it.id], t.dataset.rvreason, null, `Sent back to ${theAI()}: ${t.dataset.rvreason}.`);

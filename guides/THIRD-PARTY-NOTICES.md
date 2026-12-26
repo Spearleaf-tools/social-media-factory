@@ -6,8 +6,8 @@ This page says what, under which licence, and whether it is **inside this reposi
 
 ## Inside this repository
 
-Only a few third-party files ship in the repository: fonts and one small face-finder
-model, each with its licence text in the same folder, and six very short sound effects. Every binary file in the repository is listed with its checksum and origin in
+Only a few third-party files ship in the repository: fonts, one small face-finder model and the 3D
+drawing library the Map uses, each with its licence text in the same folder, and six very short sound effects. Every binary file in the repository is listed with its checksum and origin in
 [`smf/BINARIES.lock`](../smf/BINARIES.lock).
 
 | Font | Copyright | Licence | Where |
@@ -28,6 +28,10 @@ with them.
 The model is unmodified. It is used on your own computer only, to find where the speaker is in a
 frame so that a tall or square version of a wide video is centred on them. It identifies nobody,
 stores nothing, and no picture leaves your computer.
+
+| Page library | Copyright | Licence | Where |
+|---|---|---|---|
+| three.js 0.180.0 (https://threejs.org), only the parts Explore uses, joined into one file | Copyright 2010-2025 three.js authors | MIT | `smf/board_all/web/three.min.js` |
 
 | Sound effects | Author | Licence | Where |
 |---|---|---|---|

@@ -108,6 +108,7 @@ def cli_accounts(args):
             return 0
         A.link(brand, entries)
         print("Saved.")
+        daily.first_pull(brand.id)
         return 0
 
     return _run(work)

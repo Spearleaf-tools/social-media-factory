@@ -33,7 +33,7 @@ const ICON = {
   cut:'<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12"/></svg>',
   post:'<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>'
 };
-const VIEW_OF = {help: 'help', make: 'help', styles: 'help', skills: 'help', videos: 'help', settings: 'settings'};     // address -> the box that draws itself (help.js, settings.js)
+const VIEW_OF = {help: 'help', make: 'help', styles: 'help', skills: 'help', pillars: 'pillars', videos: 'help', settings: 'settings', explore: 'explore', map: 'explore', 'going-out': 'explore'};     // address -> the box that draws itself (help.js, settings.js, explore.js)
 const COLS = [
   {k:'idea', l:'Ideas', o:'{ai} writes'},
   {k:'draft', l:'Scripts', o:'You approve'},
@@ -69,11 +69,12 @@ let toastT;
 function toast(m) { const t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 4200); }
 
 /* ---------- data ---------- */
+// `force` is true to read every brand's files again, or the brand a press was for: then the others are read only if they changed too.
 async function load(force) {
   if (TOUR) return;
   try {
     await flushShoot();
-    const r = await fetch('api/snapshot' + (force ? '?refresh=1' : ''));
+    const r = await fetch('api/snapshot' + (force ? '?refresh=' + (force === true ? 1 : encodeURIComponent(force)) : ''));
     const j = await r.json();
     if (j.error) throw new Error(j.error);
     if (TOUR || (SNAP && !force && busy())) return;      // it opened, or somebody began to type or to watch, while this was on its way
@@ -175,27 +176,28 @@ function flowHTML(c) {
 }
 
 /* ---------- screens ---------- */
-function hero(eyebrow, h1, sub, side = '') {
-  return `<section class="hero"><div class="hero-in"><div><div class="eyebrow">${eyebrow}</div><h1>${h1}</h1>${sub ? `<p class="sub">${sub}</p>` : ''}</div>${side}</div></section>`;
+// The top of every screen: one line that says where you are and what waits, with its buttons beside it. The bar above already
+// names the screen and the brand, so nothing here says them again, except that a made-up brand is made up.
+function hero(h1, sub = '', side = '') {
+  const c = SNAP && current(), madeUp = c && (SNAP.examples || []).includes(c.key) ? ` <span class="chip line">${esc(c.name)}</span>` : '';
+  return `<section class="hero"><div class="hero-in"><div><h1>${h1}</h1>${madeUp}${sub ? `<p class="sub">${sub}</p>` : ''}</div>${side ? `<div class="hero-side">${side}</div>` : ''}</div></section>`;
 }
 function home() {
   if (noBrandYet()) return welcome();
-  const today = new Date().toLocaleDateString('en-US', {weekday:'long', month:'long', day:'numeric'});
   const c = current();
   if (c && !c.connected) return notConnected(c);
   const cs = inScope();
   const waiting = waitingOnYou(cs), steps = stepsOnYou(cs);
   const alerts = cs.flatMap(x => x.tasks.alerts.map(a => ({...a, c: x}))), wrong = alerts.filter(a => a.wrong), quiet = alerts.filter(a => !a.wrong);
   const minutes = cs.reduce((a, x) => a + x.tasks.you.reduce((m, t) => m + t.minutes, 0), 0);
-  const goal = c && c.mission && c.mission.headline;            // the count is said once: in the headline, or beside a headline of their own
-  const side = waiting ? `<div class="timebox"><span class="label">${goal ? 'Waiting on you' : 'What that is'}</span>${goal ? `<span class="big num">${fmt(waiting)} <small>item${waiting === 1 ? '' : 's'}</small></span>` : ''}<b>${waitingFor(cs)}</b><span class="note-sm">about ${howLong(minutes)} of review and filming</span></div>` : '';
-  const title = goal ? esc(goal) : `${c ? esc(c.name) + ': ' : ''}<em>${waiting ? fmt(waiting) : steps ? nSteps(steps) : c ? 'nothing' : 'Nothing'}</em> waiting on you`;
-  const sub = c ? (c.mission && c.mission.purpose ? 'Mission: ' + esc(c.mission.purpose) : `No mission card yet. ${esc(AI())} can draft one from the brand files.`)
-                : `${live().length} of ${SNAP.clients.length} clients connected so far. Read from your files ${ago(SNAP.generated)}.`;
-  let html = hero(`${today} · ${esc(scopeName())}`, title, sub, side) + '<div class="wrap">';
+  const goal = c && c.mission && c.mission.headline;            // the count is said once: in the headline, or under a headline of their own
+  const title = goal ? esc(goal) : `<em>${waiting ? fmt(waiting) : steps ? nSteps(steps) : 'Nothing'}</em> waiting on you`;
+  const sub = [!c && live().length < SNAP.clients.length ? `${live().length} of ${SNAP.clients.length} clients connected so far.` : '', c && c.mission && c.mission.purpose ? 'Mission: ' + esc(c.mission.purpose) : '',
+    waiting ? `${goal ? `<b>${fmt(waiting)} waiting on you:</b> ` : ''}${waitingFor(cs)}, about ${howLong(minutes)} of review and filming` : ''].filter(Boolean).join('<br>');
+  let html = hero(title, sub) + '<div class="wrap">';
   if (inApp && !tourSeen()) html += '<div class="note-box2 btnrow"><span>New here? See what is where, on your own screens. It takes about a minute.</span><button class="btn sm" type="button" data-tour>Show me around</button><button class="linkbtn" type="button" data-tour-no>No thanks</button></div>';
   const banner = wrong.length ? `<div class="banner"><svg viewBox="0 0 64 64" aria-hidden="true"><rect x="8" y="12" width="48" height="44" rx="6" fill="none" stroke="#1B1714" stroke-width="5"/><path d="M8 24 H56" stroke="#1B1714" stroke-width="5"/><path d="M22 40 L42 40" stroke="#1B1714" stroke-width="5" stroke-linecap="round"/></svg>
-      <div><h3>${esc(wrong.map(a => a.text.replace(a.c.plain, () => a.c.name)).join(' · '))}</h3><p>Ask ${esc(theAI())}: “${esc(wrong[0].say)}”</p></div><button class="btn" type="button" data-say="${esc(wrong[0].say)}">Copy</button></div>` : '';
+      <div><h3>${esc(wrong.map(a => a.text.replace(a.c.plain, () => a.c.name)).join(' · '))}</h3><p>Ask ${esc(theAI())}: “${sayWords(wrong[0].say)}”</p>${sayAll(wrong[0].say)}</div><button class="btn" type="button" data-say="${esc(wrong[0].say)}">Copy</button></div>` : '';
   html += banner + failedHTML(cs) + nextUp(cs);       // with a banner nothing under it can be trusted, so it comes first
   if (cs.some(x => x.tasks.you.length)) html += `<section class="sec"><div class="sec-h"><span class="label">Your tasks</span><span class="label" style="color:var(--cobalt)">Oldest first</span></div><div class="tasks">${taskRows(cs)}</div></section>`;
   html += (quiet.length ? `<section class="sec" id="booked"><span class="label">What is booked</span>${scope === 'all'
@@ -227,7 +229,7 @@ function brandCard(c) {
     <button class="btn sm" type="button" data-scope-go="${esc(c.key)}" style="align-self:flex-start">Open ${esc(c.name)}</button></div>`;
 }
 function notConnected(c) {
-  return hero(esc(c.kind), `${esc(c.name)}: <em>could not be read</em>`, esc(c.error));
+  return hero(`${esc(c.name)}: <em>could not be read</em>`, esc(c.error));
 }
 function pipeline() {
   const c = current();
@@ -249,10 +251,7 @@ function pipeline() {
     }).join('');
     return `<div class="lane-h">${mb(k)}<span class="d">${esc(MADE_D[k])}</span><span class="n num">${fmt(tot)}</span></div>${cells}`;
   }).join('');
-  return hero(`${esc(scopeName())} · every script and video, by how it's made`,
-      waiting ? `<em>${fmt(waiting)}</em> waiting on you in the pipeline` : 'Nothing in the pipeline <em>needs you</em>',
-      'One row for each way a video gets made. Open a card to see every item in it.',
-      waiting ? `<div class="timebox"><span class="label">What that is</span><b>${waitingFor(cs)}</b><div style="display:flex;gap:8px;flex-wrap:wrap">${waitingButtons(cs)}</div></div>` : '') +
+  return hero(waiting ? `<em>${fmt(waiting)}</em> waiting on you in the pipeline` : 'Nothing in the pipeline <em>needs you</em>', waitingFor(cs), waiting ? waitingButtons(cs) : '') +
     (typeof subnav2 === 'function' ? subnav2('pipeline') : '') +
     (all.length ? '' : `<div class="wrap">${emptyHTML('Nothing in the pipeline yet.', 'Every script, clip and post shows up here as your AI makes it, and moves from left to right until it is out.')}</div>`) +
     (!all.length ? '' : `<div class="wrap wide"><div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
@@ -306,17 +305,17 @@ function itemAction(x, i) {
 function results() {
   const c = current();
   if (c && !c.connected) return notConnected(c);
-  const cs = inScope();
-  return hero(`${esc(scopeName())} · from the saved results`, 'What <em>actually went out</em>', '') + `<div class="wrap">${cs.map(x => {
+  const cs = inScope(), door = typeof MCExplore !== 'undefined' ? MCExplore.door('going-out') : '';
+  return hero('What <em>actually went out</em>') + `<div class="wrap">${cs.map(x => {
     const r = x.results;
     if (!r.posted_total) return `<section class="sec"><span class="label">${esc(x.name)}</span>${emptyHTML('Nothing has gone out yet', 'Once posts are out, this shows how many, and which ones did far better than your usual. Your AI saves the numbers when you ask it how last week did.', x.next.say)}</section>`;
     return `<section class="sec"><span class="label">${esc(x.name)}</span><div class="grid4">
       <div class="tile"><span class="k">Posted this month</span><span class="big num">${fmt(r.posted_this_month)}</span></div>
       <div class="tile"><span class="k">Last 30 days</span><span class="big num">${fmt(r.posted_30d)}</span></div>
       <div class="tile"><span class="k">All time</span><span class="big num">${fmt(r.posted_total)}</span></div>
-      <div class="tile"><span class="k">Median views, ${r.window_days} days</span><span class="big num">${fmt(r.median_views)}</span><p>${fmt(r.window_posts)} posts</p></div></div>
+      <div class="tile"><span class="k">Median views, ${r.window_days} days</span><span class="big num">${fmt(r.median_views)}</span><p>${fmt(r.window_posts)} posts</p></div></div>${c ? door : ''}
       <span class="label" style="margin-top:8px">Winners · 3x the median or more</span><div class="grid3">${winnersHTML(x, 3)}</div></section>`;
-  }).join('')}</div>`;
+  }).join('')}${c ? '' : door}</div>`;
 }
 /* ---------- shell ---------- */
 function render() {
@@ -328,14 +327,18 @@ function render() {
   main.hidden = !!view;
   $('#view-help').hidden = view !== 'help';             // the Help tab
   $('#view-settings').hidden = view !== 'settings';     // Settings, behind the gear
+  $('#view-pillars').hidden = view !== 'pillars';       // Pillars, under Plan
+  if (typeof MCPillars !== 'undefined') view === 'pillars' ? MCPillars.show() : MCPillars.close();
+  $('#view-explore').hidden = view !== 'explore';       // Explore, and its tabs
+  if (typeof MCExplore !== 'undefined') view === 'explore' ? MCExplore.show(id) : MCExplore.close();
   const S = typeof SCREENS !== 'undefined' ? SCREENS : {};
   main.innerHTML = view ? '<p></p>' : id === 'home' ? home() : id === 'pipeline' ? pipeline() : id === 'results' ? results() : S[id]();
   rvPutBack();
   // Home and Calendar say so themselves; the other screens must not look complete when a file could not be read.
   const short = ['pipeline', 'scripts', 'final', 'shoot', 'results', 'history'].includes(id) ? (scope === 'all' ? SNAP.clients : inScope()).filter(c => !c.connected || (c.sources || []).some(s => !s.ok)) : [];
   if (short.length) { const h = main.querySelector('.hero'); h && h.insertAdjacentHTML('afterend', `<div class="wrap" style="padding-bottom:16px"><div class="box" style="padding:14px 18px"><b>Not the whole picture.</b> Some files of ${esc(short.map(c => c.name).join(', '))} could not be read. <a href="#home">Home says which.</a></div></div>`); }
-  const top = id === 'scripts' || id === 'final' ? 'pipeline' : ['plan', 'make', 'styles', 'skills'].includes(id) && inApp ? 'make' : view || id;
-  document.querySelectorAll('#appnav a').forEach(a => a.hidden = (fresh() && !('early' in a.dataset)) || (!inApp && a.getAttribute('href') === '#help'));      // nothing to see in the rest yet
+  const top = id === 'scripts' || id === 'final' ? 'pipeline' : ['plan', 'make', 'styles', 'skills', 'pillars'].includes(id) && inApp ? 'make' : view || id;
+  document.querySelectorAll('#appnav a').forEach(a => a.hidden = (fresh() && !('early' in a.dataset)) || (!inApp && ['#help', '#explore'].includes(a.getAttribute('href'))));      // nothing to see in the rest yet
   $('#switch').hidden = fresh();
   $('#gear').setAttribute('aria-current', view === 'settings' ? 'page' : 'false');
   document.querySelectorAll('#appnav a').forEach(a => a.setAttribute('aria-current', a.getAttribute('href') === '#' + top ? 'page' : 'false'));
@@ -404,7 +407,7 @@ fetch('mc-logo').then(r => r.status === 200 ? r.text() : '').then(t => {        
 if (!inApp) $('#appnav a[href="#make"]').setAttribute('href', '#plan');      // by itself, a board has the saved topics and no Help to draw the rest
 $('#gear').hidden = !inApp;                             // Help and Settings belong to the whole app
 document.addEventListener('DOMContentLoaded', () => load());      // every script is in by then
-const typing = () => !!TOUR || (typeof srEdited !== 'undefined' && (srEdited || !!shootEdit)) || !!(document.activeElement && document.activeElement.isContentEditable);   // redrawing now would wipe the words being typed
+const typing = () => !!TOUR || !!(document.activeElement && document.activeElement.type === 'time') || (typeof srEdited !== 'undefined' && (srEdited || !!shootEdit)) || !!(document.activeElement && document.activeElement.isContentEditable);   // redrawing now would wipe the words being typed
 // A video that was started and is not finished: drawing the page again would put it back to the start.
 const watching = () => [...document.querySelectorAll('#main video')].some(v => (v.paused === false || v.currentTime > 0) && !v.ended);
 const busy = () => typing() || watching();

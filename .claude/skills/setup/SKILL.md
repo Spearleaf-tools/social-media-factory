@@ -81,6 +81,10 @@ Tell them the result in one sentence. If something shows PROBLEM, fix it before 
 (re-run setup with `--force`, and with `--tier video` too when the problem is the video packages, the video
 program or the title renderer; then doctor again).
 
+Then offer, once: "Shall I install it on this computer? It stays open by itself, even when you close this chat, with an
+icon in your Dock (Windows: in your Start menu)." On a yes, follow "Install it on their computer" in the **review** skill's
+all-brands.md. On a no, leave it: the same button is in Settings.
+
 ## Step 4. What do they want to make? Then, and only then, keys.
 
 Run `factory.py status`. Do not read the list to them. Ask what they want to do, then tell them
@@ -109,7 +113,8 @@ that service from `smf/services.json` and go **one step at a time**, waiting for
 4. Each of the `steps`, in order. Say what they should see after it. Screens change: if what they
    see doesn't match, ask for a screenshot with nothing private showing.
 5. Adding the key (below), then checking it. For Metricool, the key alone does not switch scheduling on. Do
-   that for each brand that will use it: the **post** skill, "First time only".
+   that for each brand that will use it: the **post** skill, "First time only". That step also switches on the
+   morning pull, which keeps their numbers and bookings up to date.
 6. Tell them `remove`: how to take the access away later.
 The `always` rules hold throughout. If they're setting it up for someone else, the business owns the
 account; a helper gets their own login where the service has one, never the owner's password.

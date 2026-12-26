@@ -36,6 +36,7 @@ from smf.brands import replace_patiently
 ALLOWED_STATUSES = frozenset({"draft", "lint_pass", "approved", "rejected", "regen_queued", "blocked",
                               "scheduled", "posted", "exported"})
 DECIDED = frozenset({"approved", "rejected", "regen_queued", "blocked", "scheduled", "posted", "exported"})
+NOT_GOING_OUT = frozenset({"rejected", "regen_queued", "blocked"})      # as it stands, so its day is free for another post
 MEDIA_REQUIRED = frozenset({"instagram", "tiktok", "youtube", "pinterest"})
 X_MAX_MEDIA = 4
 SLOT_STAGGER_MIN = 4
@@ -84,6 +85,7 @@ class Post:
     youtube: dict = field(default_factory=dict)
     # what the fact check found, and what it looked at (see settle_sourcing)
     facts_check: dict = field(default_factory=dict)
+    chosen_day: bool = False    # a person gave this one post its day, so planning the batch again leaves it there
     # filled by posting/
     provider_post_id: str = ""
 

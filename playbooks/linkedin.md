@@ -144,6 +144,8 @@ Keep paragraphs to three lines or fewer.
 [TAKEAWAY: the one thing to do about it]
 ```
 Video: captions burned in or uploaded, because most of it plays silently. For length, see section 5.
+Write the words beside it so they work without pressing play: who is in it, what they did, what was
+found and what it means for the reader.
 
 ## 4. Length, links, hashtags and calls to action
 
@@ -188,6 +190,17 @@ lift the next post, so do it for the readers. Under your own posts, answer every
 found posts do better when the author replies, another found no gain from replying within the hour.
 **Never post automated comments.** LinkedIn forbids them and can hide them.
 
+**A commenting routine.** *Opinion* (common advice, and nobody has shown it): leave one useful comment,
+then answer three other people in the same thread. A new account gains more from this than from
+posting, so give it the larger share of the time at first. If your buyers never post, comment where
+they read: under the people they follow, on their company's page, under their colleagues' posts.
+
+**Your own follow-up comments.** Before a post goes out, prepare about three to add under it over the
+next day or two: a detail you left out, an answer to the likely objection, one more question.
+*Opinion,* with one report behind it whose figures we have not re-checked: a link in your own pinned
+comment was seen by fewer of the post's readers than a comment that added a fact or asked a question.
+So use those comments for substance. When the link is the point, the rule under Links still holds.
+
 ## 5. Formats that work
 
 **Choose by the size of the account.** *Measured*, late 2025 to 2026:
@@ -208,7 +221,25 @@ found posts do better when the author replies, another found no gain from replyi
    *Open test:* length. Two studies favour two minutes or more over clips under a minute, but that
    does not settle it for your account. Post some at 30 to 60 seconds and some at two to three
    minutes, note which is which, and let your own numbers decide.
+   *Measured* (one study of about 37,000 videos from people's profiles, March 2025 to February 2026):
+   videos with 20 or more sentences beside them reached about an eighth more than the typical video,
+   and those with under five about a quarter less. The two go together. Nobody has shown one causes
+   the other.
 5. **Avoid polls and plain reshares.** Polls are shown widely and get little response. Reshares do worst of all.
+
+**Newsletters.** The Factory does not make these. This is advice for a person who is thinking of one.
+
+- **Why:** subscribers are told about each issue, so it does not depend on the feed. *Opinion:* several
+  people who teach LinkedIn report more views this way. Their tests are small, one account each.
+- **When:** the subject needs more room than a post, and they can keep it up at least once a month.
+- **The first issue matters most.** LinkedIn's own help page says their connections and followers are
+  invited to subscribe once the first issue is published. Everyone they know gets that invitation
+  once, so have a strong issue ready before switching it on.
+- **Shape** (*opinion*): one problem an issue, in 800 to 1,500 words. The name says who it is for and
+  what they get.
+- **The catch:** LinkedIn keeps the subscribers' email addresses. Offer a way onto the person's own
+  list too.
+- **Check first:** sources disagree on who is allowed to start one, so look at the account.
 
 ## 6. What to avoid
 

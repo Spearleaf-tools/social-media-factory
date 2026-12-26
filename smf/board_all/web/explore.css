@@ -1,0 +1,53 @@
+/* Explore: its tabs, the two doors to it, and Going out. A night sky in dark mode and white paper in light mode: the
+   colours of both are the first two rules. The Map's own rules are in map.css. */
+#view-explore{--ink:#1B1714;--soft:#6E6658;--bg:#FFFFFF;--line:#DDD6C8;--btn:#FFFFFFE8;--btn2:#F4EFE4;--on:#1B1714;--on2:#FFFFFF;--lit:#8A5A00;--edge:#A39B8B;--fade:#FFFFFFD0}
+:root.mc-dark #view-explore{--ink:#F2F0EA;--soft:#A9B3B4;--bg:#05080B;--line:#2A3438;--btn:#0B1013E0;--btn2:#151C20;--on:#F2F0EA;--on2:#0B1013;--lit:#FFE09E;--edge:#56656B;--fade:#05080BD0}
+.exdoor .ex-dark,:root.mc-dark .exdoor .ex-light{display:none}:root.mc-dark .exdoor .ex-dark{display:block}
+.ex-tabs{display:flex;justify-content:center;gap:10px;padding:14px 16px;background:var(--bg);font-size:14px}
+.ex-tabs nav{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.ex-tabs a,.ex-tabs button{background:var(--btn);color:var(--soft);font-weight:600;padding:10px 18px;text-decoration:none;border:0;white-space:nowrap}
+.ex-tabs a[aria-current="page"]{background:var(--on);color:var(--on2)}
+.ex-tabs button{border:1px solid var(--line);border-radius:8px;color:var(--ink)}.ex-tabs a:not([aria-current="page"]):hover,.ex-tabs button:hover{color:var(--ink);background:var(--btn2)}
+.ex-tabs :focus-visible{outline:2px solid #5BB8F0;outline-offset:-3px}
+#view-explore{position:relative}#view-explore:fullscreen{background:var(--bg)}
+/* on a wide screen the tabs float over the picture; everywhere else they are a bar above it */
+@media (min-width:1101px){#view-explore:has(.cm,.go) .ex-tabs{position:absolute;left:50%;top:20px;transform:translateX(-50%);z-index:4;padding:0;background:none}}
+
+.exdoor{display:grid;grid-template-columns:240px minmax(0,1fr) auto;gap:24px;align-items:center;border:1px solid var(--line);border-radius:var(--r);padding:14px;text-decoration:none}
+.exdoor:hover{border-color:var(--ink)}
+.exdoor img{width:100%;height:auto;aspect-ratio:2/1;object-fit:cover;border-radius:7px;background:var(--sand)}
+.exdoor b{display:block;font-size:18px;margin-bottom:4px}.exdoor span span{color:var(--ink2)}
+@media (max-width:700px){.exdoor{grid-template-columns:1fr;gap:14px}.exdoor .btn{justify-self:start}}
+
+.go{position:relative;min-height:520px;overflow:hidden;background:var(--bg);color:var(--ink);font-size:14px}
+.go button{font:inherit;font-weight:600;border:1px solid var(--line);border-radius:8px;background:var(--btn);color:var(--ink);padding:11px 15px;cursor:pointer}
+.go :focus-visible{outline:2px solid #5BB8F0;outline-offset:2px}
+.go-stage,.go-labels{position:absolute;inset:0;overflow:hidden}.go-labels{pointer-events:none}
+.go-stage canvas{display:block;cursor:grab;touch-action:none;outline-offset:-3px}.go-stage canvas:active{cursor:grabbing}
+.go-head{position:absolute;left:28px;top:22px;max-width:330px;pointer-events:none}
+.go-head p{color:var(--soft)}
+.go .go-follow{position:absolute;right:28px;top:20px}
+.go-lb{position:absolute;left:0;top:0;text-align:center;white-space:nowrap;text-shadow:0 0 8px var(--bg),0 0 4px var(--bg),0 0 2px var(--bg);visibility:hidden}
+.go-lb span{display:block;color:var(--soft);font-size:12.5px;font-weight:400;font-variant-numeric:tabular-nums}
+.go button.go-lb{border:0;background:none;padding:4px 12px 8px;pointer-events:auto;line-height:1.3}.go button.go-lb:hover b{text-decoration:underline}
+.go-is-net b{font-size:15px}.go .go-is-me{font-size:16px;font-weight:700}
+.go-is-hit b{display:block;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-variant-numeric:tabular-nums}.go-is-hit span{color:var(--ink);font-size:14px}
+.go-is-next b{display:block;font-size:11.5px;line-height:1.2;color:var(--lit)}.go-is-next span{color:var(--ink);font-size:12px}
+.go-card{position:absolute;right:28px;top:80px;width:310px;background:var(--bg);border:1px solid var(--line);border-top:3px solid var(--hue);border-radius:8px;padding:14px 16px}
+.go-card .go-words{font-size:15px;font-weight:600;padding-right:34px;overflow-wrap:anywhere}.go-card .go-seen{font-size:21px;font-weight:700;color:var(--hue);margin-top:9px;font-variant-numeric:tabular-nums}
+.go-card .go-meta{color:var(--soft)}.go-card .go-also:not(:empty){margin-top:7px;color:var(--lit)}
+.go .go-shut{position:absolute;right:2px;top:2px;border:0;background:none;padding:10px 14px;color:var(--soft);font-size:17px;line-height:1}
+.go-foot{position:absolute;left:0;right:0;bottom:0;padding:26px 28px 18px;background:linear-gradient(transparent,var(--fade) 30%,var(--bg));pointer-events:none}.go-foot button,.go-foot input{pointer-events:auto}
+.go-nets{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.go .go-nets button{display:flex;align-items:center;gap:8px;padding:10px 13px}.go-nets i{width:10px;height:10px;border-radius:50%;border:2px solid var(--hue)}
+.go .go-nets [aria-pressed=true]{border-color:var(--edge)}.go-nets [aria-pressed=true] i{background:var(--hue)}.go .go-nets [aria-pressed=false]{color:var(--soft);text-decoration:line-through}
+.go-fresh{margin-left:auto;align-self:end;color:var(--soft);font-size:12.5px;text-align:right;font-variant-numeric:tabular-nums}.go-fresh span{display:block}
+.go-bar{display:flex;align-items:center;gap:16px}.go .go-play{width:92px}.go-when{width:104px;font-weight:600;font-variant-numeric:tabular-nums}
+.go-time{position:relative;flex:1;height:44px;min-width:0}.go-bars{position:absolute;inset:0 0 10px;width:100%;height:34px}
+.go-track{position:absolute;left:0;right:0;bottom:5px;height:3px;background:var(--line);border-radius:2px}.go-track div{height:100%;width:0;background:var(--ink);border-radius:2px}
+.go-time input{position:absolute;inset:0;width:100%;height:100%;margin:0;background:none;-webkit-appearance:none;appearance:none;cursor:pointer}
+.go-time input::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:var(--ink);margin-top:30px}
+.go-time input::-moz-range-thumb{width:14px;height:14px;border:0;border-radius:50%;background:var(--ink);transform:translateY(15px)}
+@media (max-width:760px){.go-head{left:18px;right:18px;top:14px;max-width:none}.go .go-follow{right:18px;top:auto;bottom:190px;padding:10px 13px}
+.go-card{left:18px;right:18px;width:auto;top:72px}.go-is-hit b{font-size:20px}.go-is-hit span{font-size:12px}.go-is-net b{font-size:13px}.go-lb span{font-size:11.5px}
+.go-foot{padding:20px 18px 16px}.go-nets{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.go-fresh{grid-column:1/-1;margin:0;display:flex;justify-content:space-between}.go .go-nets button{padding:10px 8px;font-size:13px}.go-bar{gap:10px}.go .go-play{width:76px;padding:11px 6px}.go-when{width:92px;font-size:13px}}

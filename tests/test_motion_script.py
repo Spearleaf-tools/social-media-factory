@@ -66,7 +66,9 @@ class PlanCase(VT.VariantCase):
         super().setUp()
         M.create_batch(self.bakery, BATCH)
         M.add_pitches(self.bakery, BATCH, [{"title": "Why loaves come out dense", "job": "trust", "speaker": "person",
-                                            "source_ref": "what Ava says at the counter"}])
+                                            "source_ref": "what Ava says at the counter",
+                                            "take": "Watch the dough, not the clock.",
+                                            "take_ref": "Inputs/Recordings/%s/Transcriptions/transcript.json" % VT.REC}])
         M.set_status(self.bakery, BATCH, ["01"], "approved")
         self.script = Path(P.file_in_batch(self.bakery, BATCH, M.load(self.bakery, BATCH)["scripts"][0]["script_file"]))
         self.script.write_text(SCRIPT, encoding="utf-8")

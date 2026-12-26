@@ -110,12 +110,43 @@ class TestAdding(TimerCase):
         self.assertIn("channels --all", root.find(".//%sArguments" % NS).text)
         self.assertEqual(root.find(".//%sRunLevel" % NS).text, "LeastPrivilege")
         T.remove("channels", None, confirm=True, pc=pc)
-        self.assertEqual((self.system.jobs, os.listdir(pc.jobs_dir)), (set(), []))
+        self.assertEqual((self.system.jobs, os.listdir(pc.jobs_dir)), (set(), ["channels-all.off"]))
         T.add("channels", None, None, confirm=True, pc=pc)
         root = ET.fromstring(Path(pc.jobs_dir, "channels-all.xml").read_bytes())
         self.assertIsNotNone(root.find(".//%sLogonTrigger" % NS))
         self.assertIsNotNone(root.find(".//%sRestartOnFailure" % NS))
         self.assertIn("/Run", [c[1] for c in self.system.asked])
+
+    def test_a_computer_is_the_same_computer_in_every_run(self):
+        said = (0, '    "IOPlatformUUID" = "AAAA-1111"\n')
+        with mock.patch.object(T, "_run", return_value=said) as asked:
+            with mock.patch.object(T.uuid, "getnode", side_effect=[0xbb07c053819d, 0xc5eab04bb881]):     # made up, each time anew
+                self.assertEqual(T.Computer(system="Darwin").id, T.Computer(system="Darwin").id)
+            asked.reset_mock()
+            with mock.patch.object(T.uuid, "getnode", return_value=0xa483e7000001):                      # a real one is used as before
+                self.assertEqual(T._machine("Darwin"), str(0xa483e7000001))
+            self.assertFalse(asked.called)
+
+    def test_every_computer_may_keep_its_own_page_open(self):
+        two = self.computer("mac-two", runner=FakeSystem())
+        for pc in (self.pc, two):
+            T.add("boards", None, None, confirm=True, pc=pc)
+            self.assertTrue(T.is_on("boards", pc))
+        self.assertIn("on mac-one", T.show("boards", pc=self.pc)[0])
+        self.assertIn("on mac-two", T.show("boards", pc=two)[0])
+        T.remove("boards", confirm=True, pc=two)
+        self.assertEqual((T.is_on("boards", two), T.is_on("boards", self.pc)), (False, True))
+        self.assertIn("on mac-one", T.show("boards", pc=self.pc)[0])
+
+    def test_a_note_from_before_each_computer_had_its_own_still_counts_here_and_only_here(self):
+        T.add("boards", None, None, confirm=True, pc=self.pc)
+        for brand in (self.bakery, self.clinic):
+            with T._notes(brand).edit() as data:
+                data["jobs"] = {"boards": data["jobs"].popitem()[1]}
+        self.assertIn("all the time", T.show("boards", pc=self.pc)[0])
+        self.assertTrue(T.show("boards", pc=self.computer("mac-two"))[0].endswith(": off."))
+        T.remove("boards", confirm=True, pc=self.pc)
+        self.assertEqual(T._notes(self.bakery).read()["jobs"], {})
 
     def test_only_what_is_on_the_list_may_run(self):
         for verb in ("schedule", "shorts", "promote", "nonsense"):

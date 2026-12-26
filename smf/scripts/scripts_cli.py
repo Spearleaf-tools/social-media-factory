@@ -1,7 +1,8 @@
 """scripts_cli.py - `factory.py scripts <step> --brand <id> ...`
 
     menu          how a script can be filmed, laid out and used, and the brand's usual mix
-    phrases       what the brand's own person has already said about a subject, word for word
+    phrases       what the brand's own person has already said about a subject, word for word, and what they
+                  changed in earlier drafts
     hooks         a trial, off by default: example first lines to borrow a shape from, for one idea
     new-batch     start an empty batch of scripts for a brand, from a chosen mix or the usual one
     pitch         record pitches (one per topic, or one per body of a recording's cut list)
@@ -37,6 +38,7 @@ from smf.scripts import validate as V
 from smf.scripts import words as W
 from smf.scripts import ScriptsError
 from smf.studio import cta as cta_lib
+from smf.studio import edits
 from smf.studio import topics
 from smf.studio.files import StudioError, inside
 
@@ -88,10 +90,13 @@ def do_menu(brand, a):
 
 def do_phrases(brand, a):
     result = PH.find(brand, about=a.about, exact=a.exact)
+    changes = [] if a.exact else edits.latest(brand)      # asking whether one phrase was said is not writing
     if a.json:
-        print(json.dumps(dict(result, brand=brand.id), indent=2, ensure_ascii=False))
+        print(json.dumps(dict(result, brand=brand.id, their_changes=changes), indent=2, ensure_ascii=False))
     else:
         print(PH.explain(result, brand, about=a.about, exact=a.exact))
+        if changes:
+            print("\n".join(["", edits.TITLE + ":"] + edits.lines(changes)))
     return 0 if result["passages"] else 1                 # nothing found is never mistaken for done
 
 
@@ -154,16 +159,21 @@ def do_pitch(brand, a):
             p.setdefault("title", topic.get("title", ""))
             p.setdefault("pillar", topic.get("pillar", ""))
             p.setdefault("source_ref", topic.get("source_ref", ""))
+            p.setdefault("proof_ids", topic.get("proof_ids") or [])
+            p.setdefault("repeat_of", topic.get("repeat_of", ""))
         if data.get("track") == "recording":
             p.setdefault("source_ref", data.get("source", ""))
         prepared.append(p)
-    added, skipped = M.add_pitches(brand, a.batch, prepared, allow_repeat=a.allow_repeat)
+    added, skipped = M.add_pitches(brand, a.batch, prepared)
     I.pitch_sheet(brand, a.batch)
     I.write(brand, a.batch)
     print("Recorded %d pitch(es) for %s, batch '%s'. Nothing is written until a person says yes to them."
           % (len(added), brand.name, a.batch))
     for e in added:
         print("  %s  %s  [%s]" % (e["id"], e["title"], B.JOB_NAMES[e["job"]]))
+        empty = [label for label, text in B.packet(e) if text == B.EMPTY]
+        if empty:
+            print("      still empty: %s" % "; ".join(empty))
     for title, why in skipped:
         print("  left out: '%s' (%s)" % (title, why))
     notes = [e for e in added if not e["source_is_checkable"]]
@@ -202,7 +212,9 @@ def do_approve(brand, a):
                                          pillar=e.get("pillar", ""), comes_from=e.get("source_ref", ""),
                                          hook=e.get("hook", ""), angle=e.get("angle", ""), length=e.get("length") or 45,
                                          cta=cta, script_type=e.get("type", ""),
-                                         opening_picture=e.get("opening_picture", ""), style=e.get("style", "")))
+                                         opening_picture=e.get("opening_picture", ""), style=e.get("style", ""),
+                                         pillar_says=topics.pillar_says(brand, e.get("pillar")),
+                                         packet=B.packet(e), proof_ids=e.get("proof_ids") or ()))
     I.pitch_sheet(brand, a.batch)
     I.write(brand, a.batch)
     print("Approved %d, cut %d. Each approved script now has a starter file with its header and its call to "
@@ -437,7 +449,6 @@ def cli_scripts(args):
     p = step("pitch", "record pitches from a JSON file")
     p.add_argument("--from", dest="from_file", required=True)
     p.add_argument("--run", default="", help="only pitch topics approved in this planning run")
-    p.add_argument("--allow-repeat", action="store_true", help="allow a subject an earlier batch already covered")
 
     p = step("approve", "record a person's yes or no to pitches")
     p.add_argument("--scripts", nargs="*")

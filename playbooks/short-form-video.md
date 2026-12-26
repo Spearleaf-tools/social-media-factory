@@ -180,6 +180,24 @@ short text cards of 3 to 7 words. Never a paragraph on screen: text-heavy frames
 - **One master cut for all four platforms**, with the caption and hashtags written per platform.
   The platforms weigh the same signals differently. They do not want different videos.
 
+**Which way to tell it.** Start from what the person has. The last column uses the names on the script menu and in
+section 3.
+
+| What they have | Tell it as | Built with |
+|---|---|---|
+| Steps that depend on each other and lead to one result | A how-to | Steps |
+| Points that each stand alone | A list | Ranking, if there is an honest order. If not, one video for each point |
+| One idea that needs explaining | A breakdown. It fits the most subjects | One point |
+| A problem the viewer already feels | The problem, then the fix | One point, or question and answer |
+| A real result, with permission to show it | A case | Result, Reason, Your Turn |
+| Several options to choose between | A comparison | Side by side for two. Ranking or tier list for more |
+| A view that goes against the usual advice | A belief corrected | The Held Answer |
+| A claim that can be tried on camera | A test | Watch Me Try It |
+| Work that is interesting to watch | Behind the scenes | Voice and cutaways |
+| A popular video they can add something to | A reaction, with permission to show the clip | React |
+
+Two that fit? Take the one that makes this subject easier to understand, then the one they could film again next week.
+
 ## 6. What to avoid
 
 - **Reach from the wrong people.** A broad, sensational opening pulls viewers who will never be
@@ -217,6 +235,25 @@ Decisions to make per brand:
   inside. Viewers learn to recognise it, and it is quicker to make.
 - **Regulated brand?** A demonstration is not a promise. Say what you are showing, avoid outcome
   claims, and include any standing disclaimer the brand uses.
+
+**The order of work:** topic, format, their take, the evidence, then the script. The format comes before the points
+are collected, because it decides how many are needed and in what order. A ranking of five needs all five. One point
+may need one good demonstration.
+
+**Before a script is started,** all seven exist. If one is missing, the writer is guessing:
+
+1. One buyer it is for.
+2. One topic, with the proof that people want it, or a plain note that nobody has checked.
+3. One format.
+4. Their take, in their own words.
+5. Three or four pieces of evidence. How to get this and the take: `topics-and-pillars.md`, section 6.
+6. One next step that fits the job and the subject. For a trust video that can be no ask at all.
+7. One thing being tested this time.
+
+**The first three videos, for someone new.** Find three strong videos from small accounts a step or two ahead of
+them, each told in a different way. Work out why each held people. Then make three of their own: the topic may carry
+over, and so may the way of telling it. The take, the examples, the proof and every line are theirs. Post each one
+when it is clear and complete, not perfect. Filming them is in `short-form-scripts.md`, section 7.
 
 **How to tell a video worked** (yardsticks, check against your own history):
 

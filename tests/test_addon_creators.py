@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from smf import checks                                                              # noqa: E402
-from smf.addons.creator_study import handover, pattern, study                       # noqa: E402
+from smf.addons.creator_study import cards, handover, pattern, study                # noqa: E402
 from smf.addons.creator_study.cli import cli_study                                  # noqa: E402
 from smf.research import store, video_miner                                         # noqa: E402
 from smf.research.apify import Apify, Transport                                     # noqa: E402
@@ -36,6 +36,8 @@ from tests.test_scripts import ScriptsCase, script                              
 PAGE = "https://www.instagram.com/invented.baker/reels/"
 WORDS = ("Nobody tells you a cold kitchen ruins the second rise. I sold 340 trays from a horsebox in Tenby. "
          "Put the bowl beside the kettle and wait. Follow for more.")
+CARD = {"topic": "why sourdough comes out flat", "angle": "Blames the room, not the recipe",
+        "sound": "A voice all the way through. Music was not heard", "missed": "How cold is too cold"}
 try:
     import PIL                                                                      # noqa: F401
     IMAGING = True
@@ -296,6 +298,97 @@ class TestTheNotesAreChecked(StudyCase):
 
     def test_nothing_laid_out_is_not_a_pass(self):
         self.assertFalse(pattern.check(self.bakery, self.begun())["ok"])
+
+
+    def test_notes_from_before_the_four_new_parts_pass_as_they_did(self):
+        name = self.begun()
+        folder = self.lay_out(name, ["v01"])
+        note = store.read_json(self.bakery, folder, "videos/v01/breakdown.json")
+        for key in list(pattern.EXTRAS) + ["_extras"]:
+            del note[key]
+        store.write_json(self.bakery, os.path.join(folder, "videos", "v01", "breakdown.json"), note)
+        self.assertEqual(pattern.check(self.bakery, name), {"ok": True, "checked": ["v01"], "problems": [], "hints": []})
+
+    def test_the_four_new_parts_are_kept_when_real_and_named_when_not_written(self):
+        name = self.begun()
+        self.lay_out(name, ["v01"], **CARD)
+        self.assertEqual(pattern.check(self.bakery, name), {"ok": True, "checked": ["v01"], "problems": [], "hints": []})
+        self.lay_out(name, ["v01"], **dict(CARD, missed=study.FILL))
+        self.assertEqual(pattern.check(self.bakery, name)["hints"], ["v01 does not say what it missed yet."])
+        for note, says in (({"topic": "bread"}, "is a category"), ({"topic": "why the second rise of bread fails"}, "three to five"),
+                           ({"sound": " "}, "what the sound does is empty"), ({"missed": 4}, "what it missed is empty")):
+            self.lay_out(name, ["v01"], **dict(CARD, **note))
+            self.assertIn(says, " ".join(pattern.check(self.bakery, name)["problems"]), note)
+
+
+class TestCardsAcrossStudies(StudyCase):
+    def two_studies(self):
+        """The baker: scores 4.62 (v01), 1.69 (v02) and 0.15 (v12). The miller: 4.62 (v01) and 1.69 (v02)."""
+        self.service.items = [reel(n, 1000 * n) for n in range(1, 12)] + [reel(12, 30000)]
+        self.first = self.begun()
+        self.lay_out(self.first, ["v01"], **CARD)
+        self.lay_out(self.first, ["v02"], opens_on="the result", **dict(CARD, topic="cold kitchens and rising"))
+        self.lay_out(self.first, ["v12"], camera="stays still", opens_on="the result")            # no topic: an older note
+        self.service.items = [dict(reel(n, 1000 * n, owner="invented.miller"), url="https://example.com/mill/%d" % n)
+                              for n in range(1, 12)]
+        self.service.items.append(dict(reel(12, 30000, owner="invented.miller"), url="https://example.com/mill/12"))
+        self.second = os.path.basename(self.start("https://www.instagram.com/invented.miller/")["folder"])
+        self.lay_out(self.second, ["v01"], made_as="side by side", **dict(CARD, missed="Which flour to buy first"))
+        self.lay_out(self.second, ["v02"], **CARD)
+
+    def cards(self, *more):
+        code, out = self.cli("cards", "--brand", "maple-and-main", *more)
+        self.assertEqual(code, 0)
+        return out
+
+    def test_the_counts_are_right_and_say_what_was_looked_at(self):
+        self.two_studies()
+        out = self.cards()
+        for words in ("Looked at 5 video(s) from 2 account(s). 2 of them were winners (2 times", "TOO FEW TO SEE A PATTERN: 5",
+                      "| How it opens: a claim | 2 of 2 | 1 of 3 |", "| How it opens: the result | 0 of 2 | 2 of 3 |",
+                      "| What kind of video it is: side by side | 1 of 2 | 0 of 3 |",
+                      "| What the camera does: held in the hand | 2 of 2 | 2 of 3 |", "counts, not rates",
+                      "- %s/v01: 4.62x WINNER, invented.miller, https://example.com/mill/12" % self.second,
+                      "missed: Which flour to buy first", "missed: not written"):
+            self.assertIn(words, out)
+        with mock.patch.object(cards, "ENOUGH", 5):
+            self.assertNotIn("TOO FEW", self.cards())
+
+    def test_kept_to_a_topic_or_a_layout(self):
+        self.two_studies()
+        out = self.cards("--topic", "Kitchen cold")
+        self.assertIn("Looked at 1 video(s) from 1 account(s). 0 of them were winners", out)
+        self.assertIn("out of 5 studied in all", out)
+        self.assertIn("1 have no topic written", out)
+        self.assertIn("%s/v02" % self.first, out)
+        self.assertIn("Looked at 1 video(s)", self.cards("--layout", "side by side"))
+        self.assertIn("Looked at 1 video(s)", self.cards("--layout", "stays still"))
+        self.assertIn("Looked at 0 video(s)", self.cards("--topic", "pastry"))
+        said = io.StringIO()
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(said):
+            self.cards("--layout", "something nice")
+        self.assertIn("side by side", said.getvalue())
+
+    def test_what_is_left_out_is_said(self):
+        self.two_studies()
+        study.aside(self.bakery, self.first, ["v02"], "needs three actors")
+        self.lay_out(self.first, ["v12"], needs="")
+        again = os.path.basename(self.start("https://www.instagram.com/invented.miller/")["folder"])
+        self.lay_out(again, ["v01"], **CARD)
+        out = self.cards()
+        for words in ("Looked at 3 video(s) from 2 account(s). 2 of them", "1 left out: their notes are not finished",
+                      "1 left out: set aside", "1 left out: the same video"):
+            self.assertIn(words, out)
+        Path(store.research_root(self.bakery, study.JOB), self.first, "choices.json").write_text("[]", encoding="utf-8")
+        self.assertIn("could not be read, so nothing in them is counted: %s" % self.first, self.cards())
+
+    def test_a_video_that_could_not_be_scored_is_in_neither_column(self):
+        self.service.items = self.service.items[:3]
+        self.lay_out(self.begun(), ["v01"])
+        out = self.cards()
+        self.assertIn("1 could not be scored", out)
+        self.assertIn("v01: no score, invented.baker", out)
+        self.assertIn("Looked at 0 video(s)", self.cli("cards", "--brand", self.clinic.id)[1])        # never another brand's
 
 
 class TestTheFormulaPage(StudyCase):

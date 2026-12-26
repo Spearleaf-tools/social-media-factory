@@ -142,7 +142,7 @@ def render_search(brand, reading):
 
 def analyse_channels(items, now=None):
     videos, groups = numbers.score_against_own_normal(items, "channel", now=now, when_key="published_at",
-                                                      when_text_key="published_text")
+                                                      when_text_key="published_text", **numbers.LONG)
     for v in videos:
         v["title_facts"] = _title_facts(v.get("title"))
     ranked = sorted((v for v in videos if v["outlier_score"] is not None),
@@ -166,10 +166,11 @@ def render_channels(brand, reading):
     heads = ["Score", "Views", "Days old", "Title", "Channel", "Link", "Note"]
 
     def row(v):
-        return ["%sx" % v["outlier_score"], store.fmt_int(v["views"]), v["age_days"], v.get("title"),
-                v.get("channel"), v.get("url"), v["score_note"] or ""]
+        return ["%sx%s" % (v["outlier_score"], ", strong" if v["strong"] else ""), store.fmt_int(v["views"]), v["age_days"],
+                v.get("title"), v.get("channel"), v.get("url"), v["score_note"] or ""]
     if reading["outliers"]:
         lines += ["## Videos that beat their channel's normal (2x or more)", "",
+                  "2x is worth a look. %gx or more is strong." % numbers.LONG["strong_at"], "",
                   store.md_table(heads, [row(v) for v in reading["outliers"][:TABLE_ROWS * 2]]), ""]
     else:
         lines += ["## No outliers found", "",

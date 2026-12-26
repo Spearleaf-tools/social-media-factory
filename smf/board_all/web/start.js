@@ -10,9 +10,14 @@ const fresh = () => noBrandYet() && !SNAP.clients.some(c => c.items_total);     
 const brandName = c => (c = c || current()) ? c.plain || c.name : noBrandYet() ? 'my brand' : 'one of my brands (ask me which)';
 const forBrand = (sentence, c) => sentence.replaceAll('[brand]', () => noBrandYet() ? 'my brand' : brandName(c));
 const ask = (name, c) => forBrand(SNAP.asks[name], c);
+/* A long sentence shows its opening, and Copy still gives all of it. Its first full stop is looked for from the 60th letter on,
+   so one inside a brand's name ("Dr. Lee Dental") does not end it. sayCut is 0 when all of it is shown. */
+const sayCut = s => { if (s.length <= 220) return 0; const end = s.slice(60, 170).search(/[.?](?=\s)/); return end < 0 ? s.lastIndexOf(' ', 150) : 61 + end; };
+const sayWords = (s, cut = sayCut(s)) => cut ? `${esc(s.slice(0, cut))}<span class="say-dots"></span><span class="say-rest" hidden>${esc(s.slice(cut))}</span>` : esc(s);
+const sayAll = s => sayCut(s) ? '<button class="linkbtn" type="button" data-say-all aria-expanded="false">Show all of it</button>' : '';
 function sayBox(sentence, quiet) {
   sentence = forBrand(sentence);
-  return `<div class="say"><span class="label">Say this to ${esc(theAI())}</span><div class="say-row"><p class="say-line">${esc(sentence)}</p><button class="btn ${quiet ? '' : 'ink'}" type="button" data-say="${esc(sentence)}">Copy</button></div></div>`;
+  return `<div class="say"><span class="label">Say this to ${esc(theAI())}</span><div class="say-row"><p class="say-line">${sayWords(sentence)}</p>${sayAll(sentence)}<button class="btn ${quiet ? '' : 'ink'}" type="button" data-say="${esc(sentence)}">Copy</button></div></div>`;
 }
 function stayToast(m) {                     // stays until it is closed: it says what to do next, in another window
   toast(m); clearTimeout(toastT);
@@ -23,6 +28,11 @@ function stayToast(m) {                     // stays until it is closed: it says
 }
 const copySay = text => copyText(text, COPIED, TOUR ? tourSay : stayToast);        // the one helper for every sentence to say to the AI
 document.addEventListener('click', e => { const t = e.target.closest('[data-say]'); if (t) copySay(t.dataset.say); });
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-say-all]'), rest = t && t.closest('.say, .banner').querySelector('.say-rest');
+  if (!rest) return;
+  rest.hidden = !rest.hidden; t.setAttribute('aria-expanded', String(!rest.hidden)); t.textContent = rest.hidden ? 'Show all of it' : 'Show less';
+});
 
 /* ---------- an empty screen: what will be here and who makes it, then the one next step ---------- */
 const nextSay = () => { const cs = inScope(); return noBrandYet() ? SNAP.asks.setup : cs.length === 1 ? cs[0].next.say : ask('next'); };
@@ -56,7 +66,7 @@ function pathHTML(cs) {                     // where that brand stands; with sev
 }
 
 /* ---------- a new brand, from the brand menu: the setup the chat opens, on an empty page. Several can be unfinished ---------- */
-const addNote = () => { const n = (SNAP.setups || []).length; return n ? (n === 1 ? 'One setup is' : n + ' setups are') + ' not finished yet' : 'Five short steps, right here'; };
+const addNote = () => { const n = (SNAP.setups || []).length; return n ? (n === 1 ? 'One setup is' : n + ' setups are') + ' not finished yet' : 'Six short steps, right here'; };
 async function openSetup(mark) {
   if (openSetup.busy) return;
   openSetup.busy = true; toast('Opening the setup…');
@@ -91,7 +101,7 @@ document.addEventListener('click', e => { if (e.target.closest('[data-add-brand]
 /* ---------- the welcome: one job, so one main button. Everything else on it is quiet ---------- */
 function welcome() {
   const open = SNAP.setup_open, kept = !open && (SNAP.setups || []).length;
-  return hero('Welcome to the Social Media Factory', 'Your next 30 days of content, <em>in your words</em>', 'Nothing goes out until you say yes.') + `<div class="wrap">
+  return hero('Your next 30 days of content, <em>in your words</em>', 'Welcome to the Social Media Factory. Nothing goes out until you say yes.') + `<div class="wrap">
     <section class="sec" style="max-width:760px"><h2>${open ? 'Your brand setup is open' : kept ? 'Your brand setup is not finished' : 'Set up your brand'}</h2>
       <p class="lead">${open || kept ? 'Carry on where you left off. What you typed is kept.' : 'Your AI reads your website first, if you have one, so there is less to type. Then a few short steps open in this app for you to correct.'}</p>
       ${open ? '<a class="btn ink" href="onboarding" style="align-self:flex-start">Carry on with setup</a>' : kept ? '<button class="btn ink" type="button" data-add-brand style="align-self:flex-start">Carry on with setup</button>' : sayBox(SNAP.asks.setup) + '<p class="note-sm">Paste it into the chat with your AI, the one that has your Social Media Factory folder open.</p>'}

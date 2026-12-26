@@ -49,8 +49,8 @@ from smf.studio.render.spec import _Check
 from smf.video import edit_rules, gate, overlays, sounds
 from smf.video import motion_plan as M
 from smf.video import variants as V
-from smf.video.common import (Transcript, VideoError, as_brand, fmt_ts, locate, probe_duration, programs, read_json, run,
-                              safe_name, tokens_of, usable_part, write_json_atomic)
+from smf.video.common import (SAVING_AT_ONCE, Transcript, VideoError, as_brand, fmt_ts, locate, probe_duration, programs, read_json, run,
+                              safe_name, several, tokens_of, usable_part, write_json_atomic)
 from smf.video.describe import spoken_numbers
 
 NOT_READY = "its graphics are not ready: %s. Put that right, or plan with --plain if the person wants it without them"
@@ -507,7 +507,7 @@ def film(brand, recording, clip, report, say=None):
     design = read(brand, recording, report, clip["id"])
     kit, wanted = edit_rules.kit(brand), {b["n"]: b for b in design["beats"]}
     folder, stem = M.motion_dir(brand, recording, "films"), safe_name(str(clip["id"]), "clip")
-    out, missing = [], []
+    out, missing, twins = [], [], {}
     for row in clip["motion"]["beats"]:
         beat = wanted[row["n"]]
         page, pictures = _page(brand, kit, beat)
@@ -521,17 +521,27 @@ def film(brand, recording, clip, report, say=None):
         kept = _kept_film(base, row["seconds"])
         if kept:
             ready.update(texts=kept["texts"], drawing=kept.get("drawing"), at_once=kept.get("at_once") or [])
+        elif base in twins:
+            twins[base].append(ready)
         else:
+            twins[base] = [ready]
             missing.append((beat, ready, base, page, free.lock_for(kit, filming.BEAT_SIZE, pictures)["allow"]))
     if missing:
         if say:
             say("%s  drawing %d graphic(s)" % (clip["id"], len(missing)))
-        try:
+        def draw(some):                                     # each with a browser of its own: one browser draws one graphic at a time
             with Renderer() as renderer:
-                for beat, row, base, page, allow in missing:
+                for beat, row, base, page, allow in some:
                     row["texts"] = _film_one(renderer, brand, design, beat, row, base, page, allow)
+
+        hands = min(SAVING_AT_ONCE, len(missing))
+        try:
+            several(draw, [missing[n::hands] for n in range(hands)], hands)
         except RenderError as e:
             raise M.MotionError(str(e))
+        for first, *others in twins.values():
+            for row in others:
+                row.update({k: first.get(k) for k in ("texts", "drawing", "at_once")})
     if design["full"]:
         title = str(clip.get("on_screen_text") or "")
         if not set(tokens_of(title, keep_numbers=True)) <= set(tokens_of(" ".join(out[0]["at_once"]), keep_numbers=True)):
@@ -733,9 +743,8 @@ def preview(brand, recording, clip_ids=None, say=None):
             clean = os.path.join(scratch, "clean.mp4")
             video, sheet = (_kept_file(brand, recording, "previews", cid, end) for end in (".preview.mp4", ".storyboard.png"))
             # Once without the stamp: it proves the graphics are in the pixels, and the picture sheet comes from it.
-            for path, stamped in ((clean, False), (video, True)):
-                made = V._render_one(brand, ff, clip, v, *footage, look=look, final=path, as_preview=stamped, signed="",
-                                     keep_scratch=False, graphics=graphics)
+            for made in several(lambda one: V._render_one(brand, ff, clip, v, *footage, look=look, final=one[0], as_preview=one[1], signed="",
+                                                          keep_scratch=False, graphics=graphics), ((clean, False), (video, True)), SAVING_AT_ONCE):
                 if made["status"] != "ok":
                     raise M.MotionError("The preview could not be made: %s." % made["why"].rstrip("."))
             if design["full"]:

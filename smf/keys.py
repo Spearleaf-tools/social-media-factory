@@ -76,7 +76,8 @@ def parse_env_file(path):
 
 
 def _from_doppler():
-    exe = shutil.which("doppler")
+    # A job the computer starts by itself does not get the folders a terminal looks in.
+    exe = shutil.which("doppler") or shutil.which("doppler", path=os.pathsep.join(("/opt/homebrew/bin", "/usr/local/bin")))
     if not exe:
         _problems.append("FACTORY_USE_DOPPLER is on, but the doppler program is not installed")
         return {}
@@ -126,6 +127,17 @@ def load(force=False):
             del record[name]
     _loaded = True
     return dict(_sources)
+
+
+def for_a_job(names):
+    """Which of these keys a job that starts by itself could NOT get. It sees the keys file, and Doppler when that file
+    turns it on, but never what a terminal was set up with."""
+    in_file = parse_env_file(KEYS_FILE)[0]
+    missing = [n for n in names if not in_file.get(n)]
+    if missing and in_file.get("FACTORY_USE_DOPPLER", "").strip() in ("1", "true", "yes"):
+        there = _from_doppler()
+        missing = [n for n in missing if not there.get(n)]
+    return missing
 
 
 def has(name):

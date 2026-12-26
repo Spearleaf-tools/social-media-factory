@@ -76,6 +76,7 @@ def _topic(brand, t, shapes, made, sure):
     if not stand and status == "approved" and made is not None and sure:
         stand = {"words": "Ready to write", "go": ""}
     return {"title": str(t.get("title") or t.get("topic_id") or "(no title)"), "status": status, "from": _came_from(t.get("source_ref")),
+            "again": str(t.get("made_again") or ""),
             "for": list(dict.fromkeys(FOR[p["job"]] for _i, p in plans if p.get("job") in FOR)),
             "looks": list(dict.fromkeys(p["visual_format"].get("name", "") for _i, p in plans if p.get("visual_format"))),
             "where": where, "note": str(t.get("note") or "") if status == "revise" else "", "stand": stand}

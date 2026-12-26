@@ -36,7 +36,7 @@ from smf.studio.review.store import Refusal                               # noqa
 from smf.youtube import video as Y                                        # noqa: E402
 from tests.posting_fakes import SendCase                                  # noqa: E402
 from tests.test_overview import snapshot                                  # noqa: E402
-from tests.test_scripts import script as script_text                      # noqa: E402
+from tests.test_scripts import script as script_text, their_take          # noqa: E402
 
 HAVE_FLASK = importlib.util.find_spec("flask") is not None
 needs_flask = unittest.skipUnless(HAVE_FLASK, "Flask is installed by `python factory.py setup`")
@@ -72,10 +72,11 @@ class BoardCase(SendCase):
     def pitches(self, titles, brand=None, batch=WEEK):
         brand = brand or self.bakery
         M.create_batch(brand, batch)
+        take = their_take(brand)
         added, _skipped = M.add_pitches(brand, batch, [
             {"title": t, "job": "trust", "speaker": "person", "topic_id": "topic-%d" % n,
              "source_ref": "What people ask us at the counter", "hook": "Dense loaf? Check the proof",
-             "opening_picture": "Two cut loaves, one dense, one open"}
+             "opening_picture": "Two cut loaves, one dense, one open", **take}
             for n, t in enumerate(titles)])
         return [e["id"] for e in added]
 

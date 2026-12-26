@@ -6,6 +6,7 @@ topic, a shape and a job), everything the writer is allowed to use:
     who is speaking      the identity, the brand's voice with that identity's overrides, and the
                          brand's OWN words read from the files it listed as voice sources (from
                          the thinking journal, only the owner's own public entries)
+    what they changed    the person's latest changes to earlier drafts, before and after (edits.py)
     who inspires them    the owner's influences, for structure and format only, never to copy
     who is listening     the audience, and what is different about them on this platform
     the platform         its mechanics from the playbook (and a warning if those are old)
@@ -44,7 +45,7 @@ import re
 
 from smf import brands
 from smf.studio import cta as cta_mod
-from smf.studio import dedup, grounding, journal, platforms, quality
+from smf.studio import dedup, edits, grounding, journal, platforms, quality
 from smf.studio import plan as plan_mod
 from smf.studio import topics as topics_mod
 from smf.studio.files import StudioError, as_brand, inside, own_lines, own_text, read_text, relative, text_files
@@ -321,7 +322,7 @@ def build_contract(brand, identity, platform, topic, shape, job, used_counts=Non
                     "person_or_company": ("One person speaking. Write as \"I\". \"We\" only for things the team does."
                                           if who["kind"] == "person" else
                                           "The company speaking. Write to \"you\", as \"we\". Never \"I\"."),
-                    "voice": voice, "own_words": own_words},
+                    "voice": voice, "own_words": own_words, "their_changes": edits.latest(brand)},
         "stands_for": stands_for(brand),
         "influences": {"people": topics_mod.influences(brand), "rule": topics_mod.INFLUENCE_RULE},
         "audience": {"who": audience.get("who", ""), "problems": list(audience.get("problems") or []),
@@ -332,7 +333,7 @@ def build_contract(brand, identity, platform, topic, shape, job, used_counts=Non
                      "mechanics": mechanics, "universal_rules": rules_book.universal_rules,
                      "rules_researched": rules_book.researched(platform), "rules_are_old": bool(stale)},
         "topic": {"topic_id": topic.get("topic_id", ""), "title": topic["title"], "lane": topic.get("lane") or "evergreen",
-                  "pillar": topic.get("pillar", ""), "note": topic.get("note", ""),
+                  "pillar": topic.get("pillar", ""), "pillar_says": [list(x) for x in topics_mod.pillar_says(brand, topic.get("pillar"))], "note": topic.get("note", ""),
                   "inspired_by": list(topic.get("inspired_by") or []),
                   "source": _source_material(brand, topic)},
         "job": dict(plan_mod.JOBS[job], id=job),
@@ -403,6 +404,8 @@ def render_markdown(c):
     else:
         out.append("There are no samples of their own writing yet. Write plainly%s, and do not "
                    "imitate a voice you have not been shown." % (" in the register above" if sp["voice"]["register"] else ""))
+    if sp["their_changes"]:
+        out += ["", "### " + edits.TITLE] + edits.lines(sp["their_changes"])
     if c["stands_for"]:
         out += ["", "### What %s stands for" % c["brand"]["name"],
                 "Nothing in the post may go against this, and what every piece must show is a checklist to hold it to. A "
@@ -422,10 +425,13 @@ def render_markdown(c):
         out += ["", "### What %s teaches them" % c["brand"]["name"],
                 "Their own method, in their own words. Use what fits the topic. A figure still has to be in section 7."]
         for group in c["teaching"]:
-            out += [group["title"] + ":"] + _bullets([x["text"] for x in group["items"]])
+            out += [group["title"] + ":"] + topics_mod.teaching_lines(group["items"])
 
     out += ["", "## 3. The topic", "**%s**  (lane: %s%s)" % (tp["title"], tp["lane"],
                                                                  ", pillar: " + tp["pillar"] if tp["pillar"] else "")]
+    if tp["pillar_says"]:
+        out.append("How they talk about this pillar (follow it, except where it is about another topic):")
+        out += _bullets(["%s: %s" % (label, " / ".join(text.splitlines())) for label, text in tp["pillar_says"]])
     src = tp["source"]
     out.append("Where it comes from: %s%s" % (src["source_ref"], "" if src["found"] else
                                               "  (this pointer could not be found; treat the topic title as all you have)"))

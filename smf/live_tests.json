@@ -491,7 +491,7 @@
    "id": "windows-double-click",
    "group": "tools",
    "scope": "computer",
-   "name": "Windows: open Mission Control from the Start menu",
+   "name": "Windows: open the Social Media Factory from the Start menu",
    "why": "It was built and tested without a real Windows computer in front of anybody.",
    "needs": ["a Windows computer. On a Mac, skip this one"],
    "cost": "Nothing.",
@@ -637,7 +637,7 @@
    "job": "channels",
    "name": "The daily check of every channel, by itself",
    "why": "A job that quietly does not run is worse than none, because you think somebody is looking.",
-   "needs": ["the calendar test passed", "the two Metricool keys in the keys file itself, not only in another program", "a computer that is on and logged in at that time", "no other computer or system already doing this check for you"],
+   "needs": ["the calendar test passed", "the two Metricool keys in the keys file itself, or in Doppler switched on in that file", "a computer that is on and logged in at that time", "no other computer or system already doing this check for you"],
    "cost": "Nothing on top of the Metricool plan.",
    "changes": "One job is added on this computer. It only reads the calendars and sends nothing.",
    "steps": [
@@ -661,23 +661,22 @@
    "group": "jobs",
    "scope": "computer",
    "job": "boards",
-   "name": "Mission Control, the page of all your brands, always on",
+   "name": "The Social Media Factory, the page of all your brands, always on",
    "why": "It has to come back by itself after a restart, and it has not been tried on a real Windows computer.",
-   "needs": ["one computer that holds the brands", "no other computer already keeping this page on for the same brands"],
+   "needs": ["one computer that holds the brands"],
    "cost": "Nothing.",
    "changes": "One job is added on this computer. Anyone using this computer could open the page and press its buttons while it is on.",
    "steps": [
-    {"person": "Say whether another computer already keeps this page on. If one does, turn it off there first. Never in two places."},
     {"ai": "See whether it is already on.", "run": "factory.py boards --always show"},
-    {"ai": "Show what would be added.", "run": "factory.py boards --always on"},
-    {"ai": "Add it.", "run": "factory.py boards --always on --confirm"},
-    {"person": "Open the address it gives. Then restart the computer, log in, wait a minute and open it again."}
+    {"ai": "Show what would be added.", "run": "factory.py boards --install"},
+    {"ai": "Add it.", "run": "factory.py boards --install --confirm"},
+    {"person": "Open it with its icon, in the Dock or the Start menu. Close the chat and open it again. Then restart the computer, log in, wait a minute and open it again."}
    ],
    "pass": "The page opens after the restart without anybody starting it, and shows every brand.",
-   "undo": "`factory.py boards --always off --confirm` turns it off.",
+   "undo": "`factory.py boards --install off --confirm` takes it off again, also out of the Dock.",
    "if_fails": {
     "say": "On Windows, a black window may stay open: closing it stops the page. The job's own log is in the .factory folder, under jobs.",
-    "look": [".claude/skills/review/all-brands.md", "smf/timers.py", "smf/board_all/server.py"]
+    "look": [".claude/skills/review/all-brands.md", "smf/board_all/install.py", "smf/timers.py", "smf/board_all/server.py"]
    }
   },
   {
@@ -689,7 +688,7 @@
    "why": "Metricool keeps a post's numbers for a while only, so a day that is missed cannot be filled in later.",
    "needs": [
     "the calendar test passed",
-    "the two Metricool keys in the keys file itself, not only in another program",
+    "the two Metricool keys in the keys file itself, or in Doppler switched on in that file",
     "a computer that is on and logged in at that time"
    ],
    "cost": "Nothing on top of the Metricool plan.",

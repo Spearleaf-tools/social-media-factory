@@ -3,6 +3,7 @@
     GET  /api/settings             every service, in plain words, with the STATE of its key
     PUT  /api/settings/check       {}   ask each service whether its key works (uses the internet), then the same answer
     PUT  /api/settings/open-file   {}   open the keys file in this person's own text editor
+    GET, PUT /api/settings/install      is it installed on this computer, and install it (install.py)
 
 NO KEY, OR ANY PART OF ONE, IS EVER IN AN ANSWER: a state, where it comes from, and fixed sentences. Nothing here
 accepts a key either. The rule for who may ask is stricter than the rest of Mission Control (`only_this_page`).
@@ -46,7 +47,7 @@ def only_this_page():
     here = "%s:%s" % (HOST, request.environ.get("SERVER_PORT"))
     origin = request.headers.get("Origin")
     if request.host != here or (origin != "http://" + here and not (origin is None and request.method in ("GET", "HEAD"))):
-        raise Refusal("Settings only answers to Mission Control itself, at http://%s/. Open it there." % here, 403)
+        raise Refusal("Settings only answers to the Social Media Factory's own page, at http://%s/. Open it there." % here, 403)
 
 
 def sent():
@@ -96,7 +97,11 @@ def _service(s, state, unreached):
             "cost": services.cost_line(s), "checked": "" if stale else services.checked_words(s), "prices": s["source"],
             "get": s["signup"], "find": next((x[len(FIND):] for x in s["steps"] if x.startswith(FIND)), ""),
             "lines": [{"name": k, "what": (s.get("key_words") or {}).get(k, "the key")} for k in s["keys"]],
-            "say": "Help me set up %s. Tell me what it does and what it costs first, then take me through it one step at a time." % s["name"].split(" (")[0]}
+            "say": ("Help me set up %s. First check my setup and tell me what this service would let me do, "
+                    "what it costs and how the charges work. Wait for my yes before I sign up or pay. Take me "
+                    "through it one step at a time, and wait until I'm done with each. I'll sign in on their "
+                    "website myself and paste the key into my keys file, never in the chat. Then check what's "
+                    "ready, tell me what still needs checking, and explain how I can remove access later.") % s["name"].split(" (")[0]}
 
 
 def _own_brands():

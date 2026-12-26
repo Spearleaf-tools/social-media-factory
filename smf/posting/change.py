@@ -7,9 +7,10 @@
 
 All of it is a preview unless --confirm is given.
 
-A POST SAVED TO PUT UP BY HAND (in a ready-to-post folder) is listed and moved too, on this computer only: it
-needs no scheduling service, and only its planned time changes. The person's yes was to its words and pictures,
-so it stays exactly as it was. The folder it was saved in is never rewritten, and keeps the old day in its name.
+A POST SAVED TO PUT UP BY HAND (in a ready-to-post folder), and an approved post that is booked nowhere yet, are
+listed and moved too, on this computer only: no scheduling service is needed, and only the planned time changes. The
+person's yes was to its words and pictures, so it stays exactly as it was. The folder a post was saved in is never
+rewritten, and keeps the old day in its name.
 
 THE ORDER OF A REAL PULL-BACK (what makes a crash safe)
   check -> look -> claim -> last look -> ask the service to delete -> settle -> tidy up
@@ -605,18 +606,68 @@ def saved(brand, day=None, post_id=None, batch=None):
     return sorted(out, key=lambda item: (item[1].scheduled_time_iso, item[1].id))
 
 
+def unbooked(brand, day=None, post_id=None, batch=None):
+    """[(batch path, post)] approved, and not booked, saved or sent anywhere yet, by planned time. Whether the yes still
+    counts is looked at when one is moved: that reads every picture and video."""
+    from smf.studio.batch_cli import _in_flight
+    found = {}
+    for path, p in SEND.all_posts(brand):
+        if p.status == "approved" and post_id in (None, p.id) and batch in (None, os.path.basename(path)) \
+                and (day is None or SEND.local_time(p, brand)[:10] == day.isoformat()):
+            found.setdefault(path, []).append(p)
+    out = []
+    for path, posts in found.items():
+        stuck = _in_flight(brand, path, posts)
+        out += [(path, p) for p in posts if p.id not in stuck]
+    return sorted(out, key=lambda item: (item[1].scheduled_time_iso, item[1].id))
+
+
+def _same_minute(brand, path, post, iso):
+    """Is another post planned or booked on that account at exactly that time?"""
+    return any((p.identity, p.platform, p.scheduled_time_iso) == (post.identity, post.platform, iso) and (at, p.id) != (path, post.id)
+               and p.status not in P.NOT_GOING_OUT for at, p in SEND.all_posts(brand)) \
+        or any(op["state"] in BOOKED and (op.get("identity"), op.get("platform")) == (post.identity, post.platform)
+               and _when(op) == _when({"scheduled_time_iso": iso}) for op in Ledger(brand).all().values())
+
+
+def _free_time(brand, path, post, day):
+    """"YYYY-MM-DD HH:MM" on that day: the post's own time of day when nothing else on its account has it, else the first of
+    the brand's posting times that is free. Never one that is gone, or minutes away."""
+    from smf.studio.batch_cli import _already_booked
+    ahead = lambda hhmm: not P.future_time_problem(SimpleNamespace(scheduled_time_iso=P._local_to_utc_iso(day, hhmm, brand.timezone)))
+    others = [p for p in P.load_batch(path, brand.id)[0] if p.id != post.id and p.status not in P.NOT_GOING_OUT]
+    busy = {(i, pf, int(w[11:13]) * 60 + int(w[14:16])) for i, pf, w in _already_booked(brand, path, others)[1] if w[:10] == day}
+    own = SEND.local_time(post, brand)[11:16]
+    if own and ahead(own) and (post.identity, post.platform, int(own[:2]) * 60 + int(own[3:])) not in busy:
+        return "%s %s" % (day, own)
+    trial = dataclasses.replace(post, scheduled_time_local="", scheduled_time_iso="")
+    P._assign_one_day([trial], day, [w for w in brand.posting_windows if ahead(w)], brand.timezone, busy)
+    if not trial.scheduled_time_local or not ahead(trial.scheduled_time_local[11:]):
+        raise ChangeError("none of the brand's posting times is left on %s. Choose another day, or give a time" % day)
+    return trial.scheduled_time_local
+
+
 def saved_label(brand, post):
     when = SEND.local_time(post, brand)
-    return "%s  %s as '%s'  %s  [%s]  for you to post by hand" % (
+    return "%s  %s as '%s'  %s  [%s]  %s" % (
         _say(brand, _when({"scheduled_time_iso": post.scheduled_time_iso})) if post.scheduled_time_iso else when or "no time yet",
-        post.platform, post.identity, SEND._first_words(post.text), post.id)
+        post.platform, post.identity, SEND._first_words(post.text), post.id,
+        "approved, not booked yet" if post.status == "approved" else "for you to post by hand")
 
 
 def move_saved(brand, path, post, move_to, confirm=False):
-    """One row, as `change_posts` gives them, for giving a saved post another planned time."""
+    """One row, as `change_posts` gives them, for giving a saved post, or an approved one that is not booked, another planned time."""
+    from smf.studio.batch_cli import _in_flight
     row = {"post_id": post.id, "label": saved_label(brand, post), "outcome": "refused", "warnings": []}
     try:
-        if not post.scheduled_time_iso and re.fullmatch(r"\d{4}-\d{2}-\d{2}", move_to.strip()):
+        only_day = re.fullmatch(r"\d{4}-\d{2}-\d{2}", move_to.strip())
+        if post.status == "approved":
+            stands = P.approval_state(post)
+            if stands != "current":
+                raise ChangeError("it " + P.APPROVAL_VOID_WORDS.get(stands, "needs a yes on the review page first"))
+            if only_day:
+                move_to = _free_time(brand, path, post, _new_time(brand, move_to.strip() + " 12:00", {})[0][:10])
+        elif only_day and not post.scheduled_time_iso:
             raise ChangeError("it has no time of day yet, so write the new time like 2030-01-31 09:00")
         local, iso = _new_time(brand, move_to, {"scheduled_time_iso": post.scheduled_time_iso})
         if iso == post.scheduled_time_iso:
@@ -625,16 +676,19 @@ def move_saved(brand, path, post, move_to, confirm=False):
         if late:
             raise ChangeError(late.replace("its scheduled time", "that time"))
         row["warnings"] = _dated_words(post)
-        if any((p.identity, p.platform, p.scheduled_time_iso) == (post.identity, post.platform, iso)
-               and p.status in ("exported", "scheduled", "approved") for _path, p in SEND.all_posts(brand)):
+        if _same_minute(brand, path, post, iso):
+            if post.status == "approved":
+                raise ChangeError("another post is already planned on that account at exactly that time. Choose another time")
             row["warnings"].append("Another post is already planned on that account at exactly that time.")
         if not confirm:
             return dict(row, outcome="would", say="Would move to %s. Your yes to it stays as it is." % local)
         moved = []
 
         def change(p):
-            if p.status == "exported":
+            # Under the batch's lock: a run that began to send it meanwhile has claimed it in the posting record.
+            if p.status == post.status and not (p.status == "approved" and _in_flight(brand, path, [p])):
                 p.scheduled_time_local, p.scheduled_time_iso = local, iso
+                p.chosen_day = p.status == "approved"
                 moved.append(True)
 
         SEND._save_post_outcome(brand, path, post, change)
@@ -644,6 +698,9 @@ def move_saved(brand, path, post, move_to, confirm=False):
         return dict(row, say="Left as it is: %s." % (str(e) if isinstance(e, (SEND.SendError, SEND.LedgerError)) else
                                                      "its batch could not be read").rstrip("."))
     SH.follow_batch(brand, os.path.basename(path))
+    if post.status == "approved":
+        return dict(row, outcome="moved", when=local, say="Planned for %s, and planning the batch again leaves it there. It is not "
+                                                          "booked yet: that still takes the usual preview and a yes." % local)
     return dict(row, outcome="moved", say="Moved to %s, in the plan and on the calendar. Its ready-to-post folder still has "
                                           "the old day in its name; what is inside is unchanged." % local)
 
@@ -679,7 +736,7 @@ def cli_change_post(args):
             if a.move_to and len(a.move_to.strip()) > 10:
                 raise ChangeError("For a whole day give only the new date. Each post keeps its time of day.")
         batch = a.batch and os.path.basename(a.batch if a.batch.endswith(".json") else a.batch + ".json")
-        by_hand = saved(brand, day, a.post, batch)
+        by_hand = saved(brand, day, a.post, batch) + unbooked(brand, day, a.post, batch)       # planned on this computer only
         if a.post and len(by_hand) + (len(booked(brand, post_id=a.post, batch=batch)) if by_hand else 0) > 1:
             raise ChangeError("More than one post is called '%s'. Say which batch with --batch. Nothing was changed." % a.post)
         picked = booked(brand, day=day) if day else [] if by_hand else _find(brand, a.post, batch)
@@ -699,6 +756,7 @@ def cli_change_post(args):
         rows += [{"label": saved_label(brand, p), "outcome": "not-reached", "warnings": [], "say": NOT_REACHED}
                  if stopped else move_saved(brand, path, p, a.move_to, a.confirm) if a.move_to else {
             "label": saved_label(brand, p), "outcome": "refused", "warnings": [], "say":
+            "Left as it is: it is not booked anywhere, so there is nothing to take back." if p.status == "approved" else
             "Left as it is: it is saved for you to post by hand, so nothing is booked anywhere. If it should not go out, "
             "do not post it."} for path, p in by_hand]
         if not a.confirm:

@@ -1164,6 +1164,8 @@
         var parts = field.kind === "pairs" ? [{ name: "others" }, { name: "us" }] : field.item_parts.concat([]);
         var oldList = itemsOf(field);
         var items = C === "skipped" ? [] : readItems(field, fid(field, "items"), parts, field.prefix, C, oldList, field.never_draft);
+        // The owner's own view is kept on the belief it answers, never on its own.
+        if (items.some(function (it) { return it.owner_view && !it.value; })) { throw new Error("Write what they think first. Your own view is kept beside it."); }
         if (TOP_LISTS.indexOf(field.key) >= 0) { put(field.key, mergeList(oldList, items)); break; }
         var r = a && typeof a === "object" && !Array.isArray(a) ? a : {};
         r[field.list] = mergeList(oldList, items);
@@ -2034,10 +2036,13 @@
     return left.length ? '<p class="needed-left"><b>To write your first post we still need:</b> ' + esc(left.join(", ")) + ".</p>" : "";
   }
   function questionState(f) { return typed(f) || hasCandidate(f) ? "check" : stateOf(f); }
-  function stepsDone() { return steps().filter(function (s, i) { return stepDone(i); }).length; }
+  function stepsDone() { return steps().filter(function (s, i) { return stepDone(i); }).length + (sixth() && S.pillars_saved ? 1 : 0); }
+  // Design B counts a sixth step, their pillars (Dec 25): the assistant works them out from the five a person answers here.
+  function sixth() { return !!(UI && UI.pillars); }
+  function stepCount() { return steps().length + (sixth() ? 1 : 0); }
   function stepLabel(field) {
     var i = stepOf(field);
-    if (i >= 0) { return "Step " + (i + 1) + " of " + steps().length + " \u00b7 " + steps()[i].title; }   // needed or optional: its own tag
+    if (i >= 0) { return "Step " + (i + 1) + " of " + stepCount() + " \u00b7 " + steps()[i].title; }   // needed or optional: its own tag
     if (oneMore().indexOf(field) >= 0) { return "One more thing"; }
     if (field.n || field.after) {
       var g = F.groups.filter(function (x) { return x.id === field.group; })[0];
@@ -2084,12 +2089,12 @@
     var stat = { read: "Read", "partly read": "Partly read", "couldn't read": "Couldn't read", "not read yet": "Not read yet" };
     return '<div class="first found"><p class="kicker">Social Media Factory</p><h1>What we found</h1>' +
       '<p class="lead">' + (n.found || n.partly ? "We drafted some of your answers from what you shared. Please check them as you go."
-        : "We read what you shared. Now five short steps.") + "</p>" +
+        : "We read what you shared. Now " + (sixth() ? "six" : "five") + " short steps.") + "</p>" +
       '<p class="small">Start with whatever you have, and add more whenever you like.</p>' +
       '<ul class="sources">' + srcs.map(function (x) {
         return "<li><b>" + esc(x.name) + "</b><span class=\"small\">" + (x.dont_use ? "Not used: you marked it \u201cdon\u2019t use\u201d" : esc(stat[x.status] || x.status) + (x.covered ? ": " + esc(x.covered) : "")) + (x.note ? " · " + esc(x.note) : "") + "</span></li>";
       }).join("") + "</ul>" +
-      '<div class="row"><button type="button" class="main big" id="found-start">Review your five steps</button>' +
+      '<div class="row"><button type="button" class="main big" id="found-start">Review your ' + (sixth() ? "six" : "five") + ' steps</button>' +
         '<button type="button" class="link" id="found-more" aria-expanded="false">' + ADD_MORE + '</button></div>' +
       '<div class="suggest" id="found-more-panel" hidden><p class="small">Put the new files in your material folder, then copy this into the chat:</p>' +
         '<p class="candidate" id="found-ask">I\u2019ve added material for my brand; please read it.</p><div class="row"><button type="button" id="found-copy">Copy</button>' +
@@ -2156,7 +2161,7 @@
   var polling = null;                       // until the brand is ready: after "not ready yet" the assistant puts it right and says so here
   function poll() {
     if (polling) { return; }
-    polling = setInterval(function () { api("session").then(function (s) { S = s; if (UI.handoff) { UI.handoff(); } if (s.handoff === "finished" && s.result && s.result.ok) { clearInterval(polling); polling = null; } }).catch(function () {}); }, 1500);
+    polling = setInterval(function () { api("session").then(function (s) { S = s; if (UI.handoff) { UI.handoff(); } if (s.handoff === "finished" && s.result && s.result.ok && !pillarsWait()) { clearInterval(polling); polling = null; } }).catch(function () {}); }, 1500);
   }
   // The last screen, once the assistant has built and checked the brand: the result, the summary, and the person's last tap
   // (the assistant's second wait in the chat needs it). A failed build shows what to do instead, never the success buttons.
@@ -2164,6 +2169,8 @@
   function sayHTML(words, main) {
     return words ? '<p class="candidate" id="close-ask">' + esc(words) + '</p><div class="row"><button type="button"' + (main ? ' class="main"' : "") + ' id="close-copy">Copy</button></div>' : "";
   }
+  // Step 6 waits on the Pillars page: the assistant put a table there, and it is not saved yet.
+  function pillarsWait() { var r = S && S.result; return !!(sixth() && r && r.ok && r.open && r.steps && r.steps.pillars === true && !S.pillars_saved); }
   function closingHTML() {
     var r = S && S.result, say = (r && r.say) || {};
     if (S && S.handoff === "backstop" && !noneYet()) { return sayHTML(S.build, true); }
@@ -2173,11 +2180,15 @@
     if (S.closing === "plan") { return '<p class="lead">Go back to the chat and paste this:</p>' + sayHTML(say.month); }
     var open = r.open ? '<a class="button" href="/?client=' + encodeURIComponent(r.brand) + '#home">Open ' + esc(r.open) + "</a>" : "";
     if (S.closing === "done") { return '<p class="lead">All done. You can close this page.</p>' + (open ? '<div class="row">' + open + "</div>" : ""); }
-    return (r.has_sample ? '<figure class="sampled"><img src="sample" alt="A sample picture in your look"><figcaption class="small">A sample layout in your look. ' +
+    var six = pillarsWait(), main = six ? "button" : "main";              // one main button: step 6 while it waits
+    return (six ? '<h2>Step 6: your pillars</h2><p class="lead">Your AI worked these out from your answers. Change anything, then press Save.</p>' +
+      '<div class="row"><a class="main" id="close-pillars" href="/?client=' + encodeURIComponent(r.brand) + '#pillars" target="_blank" rel="noopener">Check your pillars</a></div>' : "") +     // its own tab, as the other links here: this screen stays, and turns once they save
+      (r.has_sample ? '<figure class="sampled"><img src="sample" alt="A sample picture in your look"><figcaption class="small">A sample layout in your look. ' +
       "Its words are only there to fill it. Your first real post is next.</figcaption></figure>" : "") +
       (r.has_summary ? '<p><a href="summary" target="_blank" rel="noopener">See your brand summary</a></p>' : "") +
-      '<div class="row">' + (r.look_over ? '<a class="main" id="close-look" href="/b/' + esc(r.brand) + '/" target="_blank" rel="noopener">' + esc(r.look_over) + "</a>"
-        : '<button type="button" class="main" id="close-first">Write my first post</button>') +
+      (sixth() && !six && !S.pillars_saved ? "<p>Step 6, your pillars, is next: your AI works them out with you in the chat.</p>" : "") +
+      '<div class="row">' + (r.look_over ? '<a class="' + main + '" id="close-look" href="/b/' + esc(r.brand) + '/" target="_blank" rel="noopener">' + esc(r.look_over) + "</a>"
+        : '<button type="button"' + (six ? "" : ' class="main"') + ' id="close-first">Write my first post</button>') +
       open + '<button type="button" id="close-plan">Plan my next 30 days</button>' +
       '<button type="button" id="close-done">I\u2019m done</button></div><p class="error" id="close-error" role="alert" hidden></p>';
   }
@@ -2208,6 +2219,7 @@
       return "Nothing from this page has been added to your brand. Go back to the chat, and your AI assistant will ask you the questions there." +
         (h === "backstop" ? " If it doesn\u2019t, say \u201cI\u2019m done with the page\u201d." : "");
     }
+    if (h === "building" && sixth() && !S.pillars_saved) { return "Your AI assistant is building your brand from your answers and working out your pillars. This takes a few minutes."; }
     if (h === "building") { return "Your AI assistant is building your brand from your answers. This takes a minute or two."; }
     if (h === "trouble") { return "This is taking longer than it should. Go back to the chat; your answers are safe."; }
     if (h === "backstop") { return "Your answers are saved, and nothing is built until you do this: paste this sentence into the chat with your AI, the one that has your Social Media Factory folder open."; }
@@ -2228,7 +2240,7 @@
     var b = answer("business_start") || {}, back = b.status === "confirmed" && !(S && S.reopened);       // they have been past this screen
     return '<div class="first"><p class="kicker">Social Media Factory</p>' + (back ? "<h1>Carry on with your brand</h1>" : '<h1>Let\'s set up your brand</h1>') +
       '<p class="lead">' + (back ? "Your answers so far are kept. " : inventory() && (inventory().sources || []).length ? "" : "You\u2019re starting from scratch: that\u2019s fine. ") +
-        'Five short steps. Five answers get you started; you can skip the rest. Your answers stay on this computer.</p>' +
+        (sixth() ? "Six" : "Five") + ' short steps. Five answers get you started; you can skip the rest. Your answers stay on this computer.</p>' +
       '<div class="startbox">' +
         '<label class="f" for="start-what">What\'s your business?</label><input type="text" id="start-what" placeholder="For example: auto repair" value="' + esc(b.what || "") + '">' +
         '<label class="f" for="start-where">Where?</label><input type="text" id="start-where" placeholder="Your town, or “online”" value="' + esc(b.where || "") + '">' +
@@ -2313,7 +2325,7 @@
     pack: pack, packLineHTML: packLineHTML, packPickerHTML: packPickerHTML, wirePackPicker: wirePackPicker, matchPack: matchPack,
     closingHTML: closingHTML, wireClosing: wireClosing, setRoute: setRoute, stepIn: stepIn,
     steps: steps, oneMore: oneMore, stepOf: stepOf, inFive: inFive, betterFields: betterFields, fiveRoute: fiveRoute,
-    stepDone: stepDone, stepState: stepState, questionState: questionState, isNeeded: isNeeded, neededLeft: neededLeft, neededLeftHTML: neededLeftHTML, startAt: startAt, stepsDone: stepsDone, stepLabel: stepLabel,
+    stepDone: stepDone, stepState: stepState, questionState: questionState, isNeeded: isNeeded, neededLeft: neededLeft, neededLeftHTML: neededLeftHTML, startAt: startAt, stepsDone: stepsDone, stepCount: stepCount, stepLabel: stepLabel,
     stopRecording: stopRecording, esc: esc, voiceOn: function () { return prefs.voice; }, fieldById: fieldById,
     keep: keep, bringBack: bringBack, typed: typed, idle: function () { return queue; },
     parked: function () { var p = answer("positioning"); return !!(p && p.parked); }

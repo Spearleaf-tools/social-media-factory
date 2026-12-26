@@ -39,7 +39,7 @@ from smf import services
 from smf.addons.riverside import takes
 from smf.brands import replace_patiently
 from smf.video import fine_cut, gate, multicam, retakes, rough_cut, variants
-from smf.video.common import (TRANSCRIPT_FILE, TURN_GAP, Transcript, VideoError, as_brand, fmt_ts, join_parts, locate, output_dir,
+from smf.video.common import (SAVING_AT_ONCE, TRANSCRIPT_FILE, TURN_GAP, Transcript, VideoError, as_brand, fmt_ts, join_parts, locate, one_by_one, output_dir,
                               parse_ts, probe_duration, probe_shape, programs, read_json, resolve, run, slug,
                               transcriptions_dir, usable_part, write_json_atomic)
 from smf.video.sync import same_file
@@ -627,13 +627,15 @@ def render_video(ready, video, whole, out_path, encoder, level=False, say=None):
     os.makedirs(parts_dir, exist_ok=True)
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     ff, _fp = programs()
-    parts, said = [], 0
-    for i, shot in enumerate(video["shots"], 1):
-        parts.append(_shot_file(ready, video, shot, encoder, parts_dir))
-        tenth = 10 * i // len(video["shots"])
-        if len(video["shots"]) >= 20 and said < tenth < 10:
+    which = lambda s: (s["show"], s["first"], s["frames"])                                        # noqa: E731
+    shots, made, said = {which(s): s for s in video["shots"]}, {}, 0                                # the same stretch is saved once
+    for path in one_by_one(lambda s: _shot_file(ready, video, s, encoder, parts_dir), shots.values(), SAVING_AT_ONCE):
+        made[list(shots)[len(made)]] = path
+        tenth = 10 * len(made) // len(shots)
+        if len(shots) >= 20 and said < tenth < 10:
             said = tenth
             say("  %d%% of the shots made" % (tenth * 10))
+    parts = [made[which(s)] for s in video["shots"]]
     with tempfile.TemporaryDirectory(prefix=".join-", dir=parts_dir) as scratch:
         silent, sound = os.path.join(scratch, "picture.mp4"), os.path.join(scratch, "sound.wav")
         working = os.path.join(scratch, "finished.mp4")

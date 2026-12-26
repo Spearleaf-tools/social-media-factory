@@ -37,6 +37,7 @@ import os
 import re
 import time
 
+from smf.scripts import brief as SB, phrases
 from smf.studio import grounding, links, posts, topics as topic_bank
 from smf.studio.files import read_json, relative, write_json
 from smf.youtube import YouTubeError, as_brand, inside_folder, slugify, write_text
@@ -55,6 +56,10 @@ MAX_TITLE_OPTIONS = 5
 # `proof`, `plan` and `persona` are the words of `say` that give the reason to believe, the route and who it is for;
 # `proof_source` points at where the proof is recorded. They are checked before the opening is approved (approvals.py).
 HOOK_FIELDS = ("promise", "say", "show", "on_screen", "proof", "proof_source", "plan", "persona")
+
+# What the writer is given (set_packet). The viewers' questions sit in the description, as `also_answers`: the list is
+# ranked, the most important first, and it is laid out in the published description.
+PACKET_FIELDS = ("take", "take_ref", "testing", "learn_from", "promise_list", "leftovers", "also_answers")
 
 _VIDEO_ID = re.compile(r"^\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]{0,60}$")
 _PLACEHOLDER = re.compile(r"\bTODO\b")
@@ -169,6 +174,7 @@ def _today(today=None):
 def blank(brand, topic, identity, today=None):
     return {"schema": SCHEMA, "brand": brand.id, "video_id": "", "created": _today(today), "status": "idea",
             "identity": identity, "topic": topic, "source_ref": "", "keyword": "", "proof_ids": [],
+            "take": "", "take_ref": "", "testing": "", "learn_from": [], "promise_list": [], "leftovers": [],
             "demand": {"checked": False, "verdict": "", "run": "",
                        "note": "Not checked. Without a demand check nobody knows whether recent videos on this "
                                "subject are being watched. It needs the research key; the video can still be made."},
@@ -186,11 +192,12 @@ def blank(brand, topic, identity, today=None):
 
 
 def new_video(brand, topic=None, source_ref="", keyword="", identity=None, stage="learning", proof_ids=(),
-              topic_id=None, run=None, today=None, also_answers=()):
+              topic_id=None, run=None, today=None, also_answers=(), packet=None):
     """Start a video for ONE brand. Returns the record. Never reuses an existing folder.
 
     Give a `topic` in words, or a `topic_id` from the brand's topic bank (or from a planning
-    `run`). A topic taken from the bank must be one a person has approved."""
+    `run`). A topic taken from the bank must be one a person has approved. `packet` holds any of
+    PACKET_FIELDS; what is not given stays empty."""
     brand = as_brand(brand)
     if topic_id:
         pool = topic_bank.load_run(brand, run) if run else topic_bank.load_bank(brand)
@@ -220,6 +227,7 @@ def new_video(brand, topic=None, source_ref="", keyword="", identity=None, stage
     brief["proof_ids"] = [str(p) for p in proof_ids or []]
     brief["call_to_action"]["stage"] = stage
     brief["description"]["also_answers"] = [str(q).strip() for q in also_answers if str(q).strip()]
+    set_packet(brand, brief, packet or {})                     # before the folder, so a refusal leaves nothing behind
 
     root = videos_root(brand)
     base = "%s-%s" % (_today(today), slugify(brief["keyword"] or brief["topic"]))
@@ -239,6 +247,29 @@ def new_video(brand, topic=None, source_ref="", keyword="", identity=None, stage
     _note(brief, "idea", "started")
     save(brand, brief)
     return brief
+
+
+def set_packet(brand, brief, given):
+    """Fill in what the writer is given. Only the lines named in `given` change. A take is only ever the owner's own
+    words, read from the place `take_ref` points to."""
+    if not isinstance(given, dict) or set(given) - set(PACKET_FIELDS):
+        raise YouTubeError("What the writer is given is a group of these lines: %s. Nothing was saved." % ", ".join(PACKET_FIELDS))
+    new = {}
+    if "take" in given or "take_ref" in given:
+        words, ref = given.get("take", brief["take"]), given.get("take_ref", brief["take_ref"])
+        new["take"], new["take_ref"] = phrases.take(brand, "This video", words, ref) if words or ref else ("", "")
+    if "testing" in given:
+        new["testing"] = " ".join(str(given["testing"] or "").split())
+    new.update({k: SB.as_lines(given[k]) for k in ("learn_from", "promise_list", "leftovers") if k in given})
+    brief.update(new)
+    if "also_answers" in given:
+        brief["description"]["also_answers"] = SB.as_lines(given["also_answers"])
+
+
+def packet_lines(brief):
+    """[(label, text)]: what the writer is given, the empty lines named."""
+    asked = (brief.get("description") or {}).get("also_answers") or []
+    return SB.packet(dict(brief, questions=["%d. %s" % (n, q) for n, q in enumerate(asked, 1)]))
 
 
 def _note(brief, status, note):
@@ -649,6 +680,7 @@ def render_md(brand, brief):
            "- Search phrase (never reworded): %s" % (("`%s`" % brief["keyword"]) if brief.get("keyword") else "none"),
            "- Demand: %s" % (("%s. %s" % (demand.get("verdict"), demand.get("why") or "")) if demand.get("checked")
                              else demand.get("note") or "not checked"), ""]
+    out += ["## What the writer gets", ""] + ["- %s: %s" % (label, " ".join(text.split())) for label, text in packet_lines(brief)] + [""]
     out += ["## Title options", ""]
     for i, o in enumerate(brief.get("titles") or [], 1):
         name = "your own wording" if o.get("pattern") in ("own", None) else T._BY_ID.get(o["pattern"], {}).get("name", o["pattern"])

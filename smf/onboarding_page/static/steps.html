@@ -42,7 +42,7 @@ button.talk .mic { flex:none; }
 .busy::after { content:""; display:inline-block; width:12px; height:12px; margin-left:8px; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:spin .8s linear infinite; vertical-align:-2px; }
 @keyframes spin { to { transform:rotate(360deg); } }
 
-/* the bar that stays, and the five steps under it */
+/* the bar that stays, and the six steps under it */
 header.top { position:sticky; top:0; z-index:5; background:var(--sand); border-bottom:1px solid var(--line); }
 .bar { max-width:1160px; margin:0 auto; padding:12px 32px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px 16px; }
 .brandmark { font-size:11px; font-weight:700; letter-spacing:.16em; text-transform:uppercase; color:var(--cobalt); }
@@ -189,7 +189,7 @@ footer.foot .bar { padding-top:14px; padding-bottom:20px; }
 <header class="top" id="top" hidden>
   <div class="bar">
     <div class="brandmark"><span class="mark" aria-hidden="true"></span><span>Social Media Factory</span></div>
-    <div class="progress"><span class="count"><span id="count">0</span> of 5 steps done</span><div class="track" aria-hidden="true"><div id="track"></div></div></div>
+    <div class="progress"><span class="count"><span id="count">0</span> of 6 steps done</span><div class="track" aria-hidden="true"><div id="track"></div></div></div>
     <div class="row"><button type="button" class="navbtn" id="open-map" aria-haspopup="dialog">Your steps</button><button type="button" class="navbtn" id="open-settings" aria-haspopup="dialog">Settings</button><button type="button" class="navbtn" id="finish-chat">Finish in chat</button><button type="button" class="navbtn menu" id="open-menu" aria-haspopup="dialog">Menu</button></div>
   </div>
   <div class="subbar"><div id="packslot"></div><nav class="mapline" id="mapline" aria-label="Sections"></nav></div>
@@ -207,7 +207,15 @@ footer.foot .bar { padding-top:14px; padding-bottom:20px; }
   "use strict";
   var V = window.V2, esc = function (t) { return V.esc(t); };
   function $(id) { return document.getElementById(id); }
-  var F, at = null, deepOn = false;      // at: the field on screen, or "finish"
+  var F, at = null, deepOn = false;      // at: the field on screen, "pillars" or "finish"
+  // Step 6 (Dec 25): nobody answers it here. The assistant fills in the table once the brand is built, and the person saves it in Plan, Pillars.
+  var SIX = "Your pillars";
+  function pillarsSaved() { return V.session().pillars_saved; }
+  function wirePillars() {
+    document.querySelectorAll("[data-pillars]").forEach(function (b) {
+      b.onclick = function () { if (!$("sheet").hidden) { closeSheet(); } if (!$("map").hidden) { closeMap(); } show("pillars"); };
+    });
+  }
 
   // Rev 14 (design review, Oct 22): the route is the five steps, then "one more thing", then any "Make it better" question with
   // new material waiting. It's fixed when the questions start, so deciding new material never moves a question under
@@ -281,11 +289,13 @@ footer.foot .bar { padding-top:14px; padding-bottom:20px; }
     var pk = V.pack();
     openSheet("Menu", '<div class="menulist">' +
       '<button type="button" id="m-map">Your steps</button>' +
+      '<button type="button" data-pillars>Step 6: ' + SIX + "</button>" +
       '<button type="button" id="m-pack">Type of business: ' + esc(pk ? (pk.custom ? "your own description" : pk.name) : "none chosen") + "</button>" +
       '<button type="button" id="m-settings">Settings</button>' +
       '<button type="button" id="m-finish">Go to Finish</button>' +
       '<button type="button" id="m-chat">Finish in chat</button></div>');
     $("m-map").onclick = function () { closeSheet(); openMap(); };
+    wirePillars();
     $("m-pack").onclick = function () { closeSheet(); changePack(); };
     $("m-settings").onclick = function () { closeSheet(); openSettings(); };
     $("m-finish").onclick = function () { closeSheet(); show("finish"); };
@@ -320,6 +330,7 @@ footer.foot .bar { padding-top:14px; padding-bottom:20px; }
     if (f && typeof f === "object") { lastField = f; }
     at = f;
     if (f === "finish" || !f) { return finishScreen(); }
+    if (f === "pillars") { return pillarsScreen(); }
     var stand = f.group === "stand";
     $("app").innerHTML = '<main class="steps"><div class="groupline"><button type="button" class="link back" id="back">‹ Back</button>' +
       (stand ? '<button type="button" class="link" id="park">Skip the strategy part</button>' : "") + "</div>" +
@@ -329,6 +340,18 @@ footer.foot .bar { padding-top:14px; padding-bottom:20px; }
     $("back").onclick = function () { back(f); };
     if ($("park")) { $("park").onclick = function () { V.parkStrategy(true).then(function () { show(V.stepIn(listFor(f), f, 1) || "finish"); }); }; }
     var h = document.querySelector("h2.ask"); if (h) { window.scrollTo(0, 0); h.focus(); }   // the bar at the top would hide it: a page scrolled down thinks it is in view
+    refresh();
+  }
+  function pillarsScreen() {
+    $("app").innerHTML = '<main class="steps"><div class="groupline"><button type="button" class="link back" id="back">‹ Back</button></div>' +
+      '<div class="field screen-card"><div class="field-head"><div class="kicker">Step 6 of ' + V.stepCount() + " \u00b7 " + SIX + "</div></div>" +
+      '<h2 class="ask" tabindex="-1">' + SIX + '</h2><p class="why">The subjects you want to be known for. ' +
+      (pillarsSaved() ? "Yours are saved. Change them any time in the Social Media Factory, under Plan, then Pillars."
+        : "Your AI works them out from your answers and gives you one table to correct. This comes right after you finish.") + "</p>" +
+      '<div class="actions"><button type="button" class="main" id="pillars-finish">Go to Finish</button></div></div></main>';
+    $("back").onclick = function () { back("finish"); };
+    $("pillars-finish").onclick = function () { show("finish"); };
+    window.scrollTo(0, 0); document.querySelector("h2.ask").focus();
     refresh();
   }
   function next(f) {
@@ -343,7 +366,7 @@ footer.foot .bar { padding-top:14px; padding-bottom:20px; }
     var prev = V.stepIn(listFor(f), f, -1);
     if (prev) { show(prev); } else if (inRoute) { $("top").hidden = true; mount(); } else { show("finish"); }
   }
-  // "Your brand so far" (rev 14): the five steps and "one more thing", each done or not; "Make it better" and Go deeper
+  // "Your brand so far" (rev 14): the six steps and "one more thing", each done or not; "Make it better" and Go deeper
   // are offered, never listed as unanswered questions. Finishing never confirms anything: only confirmed answers reach
   // the brand; the rest become placeholders, and nothing is guessed.
   function stepButton(f, label, state) {
@@ -353,11 +376,12 @@ footer.foot .bar { padding-top:14px; padding-bottom:20px; }
   function finishScreen() {
     var ss = V.steps(), more = V.oneMore(), waiting = better().filter(function (f) { return V.hasCandidate(f) || V.stateOf(f) === "check" || V.typed(f); });
     var stepsHTML = ss.map(function (st, i) { return stepButton(st.fields[0], "Step " + (i + 1) + ": " + st.title, V.stepState(i)); }).join("") +
+      '<li><button type="button" data-pillars><span>Step 6: ' + SIX + '</span><span class="small">' + (pillarsSaved() ? "\u2713 Done" : "After you finish") + "</span></button></li>" +
       more.map(function (f) { return stepButton(f, "One more thing: any rules your posts must follow", V.questionState(f)); }).join("");
     var mine = order().filter(function (f) { return V.typed(f); });
     $("app").innerHTML = '<main class="steps"><div class="groupline"><button type="button" class="link back" id="back">‹ Back</button></div>' +
       '<div class="finish"><h1>Your brand so far</h1>' +
-      '<p class="lead">' + V.stepsDone() + " of " + ss.length + " steps done. You can finish now: anything not done stays empty, and you can add it any time.</p>" +
+      '<p class="lead">' + V.stepsDone() + " of " + V.stepCount() + " steps done. You can finish now: anything not done stays empty, and you can add it any time.</p>" +
       "<ul>" + stepsHTML + "</ul>" + V.neededLeftHTML() +
       '<div class="row"><button type="button" class="main" id="finish-page">Finish</button><button type="button" id="finish-chat2">Finish in chat</button></div>' +
       '<p class="small">Anything not confirmed stays a draft or a placeholder; nothing is guessed.' + (mine.length ? " Typing you haven't confirmed stays on this computer only; confirm it to use it." : "") + "</p>" +
@@ -375,12 +399,13 @@ footer.foot .bar { padding-top:14px; padding-bottom:20px; }
     document.querySelectorAll("[data-to]").forEach(function (b) {
       b.onclick = function () { showFrom(b.hasAttribute("data-better") ? "better" : "route", V.fieldById(b.getAttribute("data-to"))); };
     });
+    wirePillars();
     window.scrollTo(0, 0);
     $("finish-page").focus({ preventScroll: true });
     refresh();
   }
 
-  // The map (rev 14): the five steps with a check mark when done, "one more thing", then "Make it better" by topic and
+  // The map (rev 14): the six steps with a check mark when done, "one more thing", then "Make it better" by topic and
   // Go deeper. No colours, no counts.
   function openMap() {
     var ss = V.steps(), opt = function (f) { var i = V.stepOf(f); return i >= 0 && ss[i].optional.indexOf(f.id) >= 0 ? " (optional)" : ""; }, mk = function (f) {
@@ -393,6 +418,8 @@ footer.foot .bar { padding-top:14px; padding-bottom:20px; }
       .filter(function (g) { return g.fields.length; });
     $("map-body").innerHTML = '<div class="row" style="justify-content:space-between"><h2 style="margin:0">Your steps</h2><button type="button" id="close-map">Close</button></div>' +
       ss.map(function (st, i) { return '<h3 class="kicker">Step ' + (i + 1) + ": " + esc(st.title) + (V.stepDone(i) ? " \u2713" : "") + "</h3><ol>" + st.fields.map(item).join("") + "</ol>"; }).join("") +
+      '<h3 class="kicker">Step 6: ' + SIX + (pillarsSaved() ? " \u2713" : "") + '</h3><ol><li><button type="button" data-pillars' + (at === "pillars" ? ' aria-current="step"' : "") +
+        "><span>The subjects you want to be known for</span>" + (pillarsSaved() ? "" : '<span class="small">After you finish</span>') + "</button></li></ol>" +
       '<h3 class="kicker">One more thing</h3><ol>' + V.oneMore().map(item).join("") + "</ol>" +
       '<button type="button" class="main" id="map-finish">Go to Finish</button>' +
       '<h2 style="margin:12px 0 0">Make it better</h2><p class="small">Optional, any time.</p>' +
@@ -407,6 +434,7 @@ footer.foot .bar { padding-top:14px; padding-bottom:20px; }
     $("close-map").focus();
     $("close-map").onclick = closeMap;
     $("map-finish").onclick = function () { closeMap(); show("finish"); };
+    wirePillars();
     if ($("unpark")) { $("unpark").onclick = function () { V.parkStrategy(false).then(function () { closeMap(); show(standFields()[0]); }); }; }
     document.querySelectorAll("#map [data-to]").forEach(function (b) {
       b.onclick = function () {
@@ -426,12 +454,14 @@ footer.foot .bar { padding-top:14px; padding-bottom:20px; }
   function refresh() {
     var ss = V.steps(), n = V.stepsDone();
     $("count").textContent = String(n);
-    $("track").style.width = Math.round(n / ss.length * 100) + "%";
+    $("track").style.width = Math.round(n / V.stepCount() * 100) + "%";
     var here = at && typeof at === "object" ? V.stepOf(at) : -1;
     $("mapline").innerHTML = ss.map(function (st, i) {
       return '<button type="button" data-jump="' + st.fields[0].id + '"' + (here === i ? ' class="here" aria-current="step"' : "") + ">" + (i + 1) + ". " + esc(st.title) + "</button>";
-    }).join("") + '<button type="button" id="mapline-all">Make it better</button>';
+    }).join("") + '<button type="button" data-pillars' + (at === "pillars" ? ' class="here" aria-current="step"' : "") + ">6. " + SIX + "</button>" +
+      '<button type="button" id="mapline-all">Make it better</button>';
     document.querySelectorAll("[data-jump]").forEach(function (b) { b.onclick = function () { showFrom("route", V.fieldById(b.getAttribute("data-jump"))); }; });
+    wirePillars();
     $("mapline-all").onclick = openMap;
   }
 
@@ -458,7 +488,7 @@ footer.foot .bar { padding-top:14px; padding-bottom:20px; }
   }
 
   V.start({ mount: mount, saved: saved, next: next, back: back, finished: finished, handoff: handoff, packChanged: packChanged,
-            flow: true, current: function () { return at && typeof at === "object" ? at : null; } });
+            flow: true, pillars: true, current: function () { return at && typeof at === "object" ? at : null; } });
 })();
 </script>
 </body>

@@ -42,30 +42,60 @@ def look():
 # The five starting points, short video first (Oct 17 scope), each with the features it needs.
 STARTS = [
     ("A video I will record", ["write-scripts"],
-     "For {brand}, help me prepare a short video I will record myself. Ask me for my own explanation and any "
-     "evidence, then write a script I approve before I film it."),
+     "For {brand}, help me prepare a short video I will record myself. Ask what I want to explain, who it's "
+     "for and what I can show, one question at a time. Get my own explanation and any evidence first. Show me "
+     "the idea, opening line and first picture, and wait for my yes before you write a video script. Give me "
+     "the words to say, what to show and a copy to read from. Let me approve the exact words before I film."),
     ("Short clips from a recording", ["make-clips"],
-     "For {brand}, find short clips in a recording I'll give you. Show me the real opening lines and let me choose "
-     "the moments before you cut anything. Tell me any cost before it runs."),
+     "For {brand}, find short clips in a recording I'll give you. Ask me for the recording if it's missing. "
+     "Tell me what turning the speech into words would cost before it runs, and wait for my yes. Ask me who "
+     "the speakers are and who's on camera. Show me each moment with its time and its real opening lines, and "
+     "let me choose before you cut anything. Show me the finished clips and point out anything you couldn't "
+     "check."),
     ("A social post", ["write-posts"],
-     "For {brand}, help me write one social post from something I already know. Ask me one question at a time, "
-     "and show me the draft to approve."),
+     "For {brand}, help me write one social post from something I already know. Ask me one question at a time "
+     "about the idea, who I'm speaking to and which network I'll use. Check the point with me first. Use my "
+     "own explanation, facts and examples of how I write posts. Ask for anything missing. Show me one checked "
+     "draft on the review page and leave the decision to me."),
     ("An image or carousel", ["make-visuals"],
-     "For {brand}, help me make one image or carousel that explains one idea. Show me the words first, and the "
-     "picture only after I approve them."),
+     "For {brand}, help me make one image or carousel that explains one idea. Ask what I want to explain and "
+     "where I'll share it. Help me decide whether to use a single picture or make a carousel. Show me the "
+     "proposed words and what each picture would show, using our own material. Wait for my yes before "
+     "drawing. If a picture would cost extra, ask me about the price first. Show me the finished result at "
+     "phone size."),
     ("A film from several clips", ["narrated-film"],
-     "For {brand}, help me plan a short film from clips I already have. Agree the story and shot list with me "
-     "before cutting, and tell me any cost before anything paid runs."),
+     "For {brand}, help me plan a short film from clips I already have. Ask where the clips are, which ones "
+     "we're allowed to use, who the film is for and what I want them to do, one question at a time. Show me a "
+     "story in our own words with the shot you'd use for each line. Let me choose who reads it. Before you "
+     "cut these clips to a voiceover, get my yes to the narration and shot list. Show me the cost of each "
+     "paid step and wait for my agreement before it runs."),
 ]
-FIRST_REQUEST = ("Help me get started with {brand}. Check whether the Social Media Factory and my brand are ready. "
-                 "Ask me one question at a time, then help me make one useful social post from something I already know.")
-IDEA_REQUEST = ("For {brand}, a possible topic: {idea}. Ask me for my own explanation and any evidence, then help "
-                "me prepare a short video. Agree the script with me before anything is made.")
-BUILD_REQUEST = ("I finished the setup for {brand} in Mission Control. Build it from those answers, show me the result, and tell "
-                 "me if you still need anything from me.")
-REVIEW_REQUEST = "For {brand}, let me review my posts."
-MONTH_REQUEST = ("For {brand}, plan my next 30 days of content across my platforms. Show me the topics to approve before "
-                 "anything is written.")
+FIRST_REQUEST = ("Help me get started with {brand} by making my first social post. Check whether the Social "
+                 "Media Factory and my brand are ready, and tell me if anything essential is missing. Ask one "
+                 "question at a time about something I know, who it would help and where I want to post it. "
+                 "Agree the idea with me, use my own words and facts, then open one draft for me to review. "
+                 "Don't publish it.")
+IDEA_REQUEST = ("For {brand}, help me turn a possible topic into a short video: {idea}. It is an idea, not a "
+                "fact. Ask me what I really think about it, who it is for and what evidence I have, one "
+                "question at a time. Show me the angle and the opening shot, and wait for my yes before you "
+                "write the script. Use my own words and facts I can back up. Show me what to say and what to "
+                "film. Agree the script with me before anything is made.")
+BUILD_REQUEST = ("I finished the setup for {brand} in the Social Media Factory and want you to build my brand "
+                 "from my answers. Find the finished answers for that name and ask me if more than one set "
+                 "matches. Use those answers to set up my brand. Show me any additions from my website or "
+                 "other material for confirmation, and ask which facts I can share publicly. Leave skipped "
+                 "answers open. Show me the summary and sample picture, and tell me what you still need from "
+                 "me.")
+REVIEW_REQUEST = ("For {brand}, let me review my posts. Open the review page on this computer with every post "
+                  "that still needs me, including its pictures and planned time. Show me anything that needs "
+                  "fixing or checking first. Let me edit, approve, turn down or ask for a remake there. Tell "
+                  "me if anything couldn't be opened and leave those posts unchanged. Send nothing.")
+MONTH_REQUEST = ("For {brand}, plan my next 30 days of content across my platforms. Show me the four weekly "
+                 "start dates and ask about anything coming up. Offer research once and let me skip it. Use "
+                 "our existing plans and our own material, asking for more if you run short. Let me choose "
+                 "each week's topics before showing me a table of what goes on each network, in what form and "
+                 "why. Wait for my yes to each week before starting the next. Finish with a short summary of "
+                 "the month and ask before writing any posts.")
 # A brand's platform names (brands.PLATFORMS) as the menu groups them: TikTok sits with YouTube Shorts.
 BRAND_PLATFORM = {"tiktok": "shorts"}
 STATE_WORDS = {"ready": "Ready", "unverified": "Key not checked yet", "needs input": "Needs a key or an answer",
@@ -178,11 +208,18 @@ UNSEEN = re.compile("[\x00-\x1f\x7f-\x9f\xad\u034f\u061c\u115f\u1160\u17b4\u17b5
                     "\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\U000e0000-\U000e0fff]")
 
 
+LONG = 220          # letters: a longer request shows its first two lines until "Show all of it" is pressed
+
+
 def _copy(line):
-    """A sentence and its button. What is copied is what is shown: words nobody can see are taken out first."""
+    """A request and its button. What is copied is every word of it: words nobody can see are taken out first. A long one
+    is drawn two lines high until "Show all of it" is pressed, and prints in full. The line stays one plain piece of text
+    with no tag inside it, so nothing in a brand's own words can hide a part of what is copied."""
     line = UNSEEN.sub("", " ".join(str(line).split()))
-    return ('<div class="ask"><p class="line">%s</p><button type="button" class="copy">Copy this into the chat</button>'
-            '</div>' % _e(line))
+    long = len(line) > LONG
+    return ('<div class="ask%s"><p class="line">%s</p><button type="button" class="copy">Copy this into the chat</button>%s'
+            '</div>' % (" long" if long else "", _e(line),
+                        '<button type="button" class="all" aria-expanded="false">Show all of it</button>' if long else ""))
 
 
 def cards_html(brand, ready=None, when=None):
@@ -313,12 +350,15 @@ main>header{padding:36px 0 30px;border-image:conic-gradient(var(--sand) 0 0) fil
 .r-blocked,.r-needs-setup,.r-needs-input{background:var(--orange);color:#1B1714}
 .ask{background:var(--sand);border:0;border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;align-items:stretch;gap:10px}
 .line{font-size:14px;margin:0}
+.ask.long{flex-direction:row;flex-wrap:wrap;align-items:center;column-gap:16px}.ask.long .line{flex:0 0 100%}
+.ask.long:not(.open) .line{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
+button.all{align-self:flex-start;border:0;background:none;min-height:44px;padding:6px 0;font-size:13.5px;font-weight:600;text-decoration:underline;text-underline-offset:3px;color:var(--ink2)}
 button.copy{align-self:flex-start;border:0;border-radius:999px;min-height:44px;padding:6px 18px;font-size:13.5px;font-weight:700;background:var(--ink);color:var(--paper)}
 button.copy:hover{background:var(--ink2)}
 a.menu{display:inline-flex;align-items:center;min-height:44px;border:1.5px solid var(--ink);border-radius:999px;padding:6px 18px;font-weight:700;text-decoration:none}
 a.menu:hover{background:var(--sand)}
 @media (max-width:700px){main{padding:0 16px 60px}main>header{padding:26px 0 24px}}
-@media print{.appbar,button.copy{display:none}main,main>header{padding-left:0;padding-right:0}
+@media print{.appbar,button.copy,button.all{display:none}.ask.long .line{display:block!important}main,main>header{padding-left:0;padding-right:0}
 :root,:root.mc-dark{color-scheme:light;--ink:#1B1714;--ink2:#3a342e;--paper:#FFFFFF;--sand:#F4EFE4;--sand2:#EAE2D2;--muted:#6E6658;--line:#E2DDD2;--cobalt:#234E96}}
 """
 STYLE = CARD_STYLE + """
@@ -345,9 +385,11 @@ SCRIPT = """
 (function(){
   function copy(b){var t=b.parentNode.querySelector('.line').textContent;
     var ok=function(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy this into the chat';},1500);};
-    var sel=function(){var r=document.createRange();r.selectNodeContents(b.parentNode.querySelector('.line'));var s=window.getSelection();s.removeAllRanges();s.addRange(r);b.textContent='Selected: press Ctrl+C';};
+    var sel=function(){var r=document.createRange();b.parentNode.classList.add('open');r.selectNodeContents(b.parentNode.querySelector('.line'));var s=window.getSelection();s.removeAllRanges();s.addRange(r);b.textContent='Selected: press Ctrl+C';};
     try{navigator.clipboard.writeText(t).then(ok,sel);}catch(e){sel();}}
   document.querySelectorAll('button.copy').forEach(function(b){b.onclick=function(){copy(b);};});
+  document.querySelectorAll('button.all').forEach(function(b){b.onclick=function(){var open=b.parentNode.classList.toggle('open');
+    b.setAttribute('aria-expanded',String(open));b.textContent=open?'Show less':'Show all of it';};});
   var q=document.getElementById('q'),on=null,plat=null;
   function apply(){var w=(q?q.value:'').toLowerCase().trim();
     document.querySelectorAll('.kind-block').forEach(function(s){var any=false;

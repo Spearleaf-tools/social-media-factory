@@ -10,6 +10,8 @@
 <link rel="stylesheet" href="mc/app.css">
 <link rel="stylesheet" href="mc/shell.css">
 <link rel="stylesheet" href="mc/help.css"><!-- the Help tab -->
+<link rel="stylesheet" href="mc/pillars.css"><!-- Pillars, under Plan -->
+<link rel="stylesheet" href="mc/map.css"><link rel="stylesheet" href="mc/explore.css"><!-- Explore -->
 <link rel="stylesheet" href="mc/settings.css"><!-- Settings, behind the gear -->
 <style>
 [hidden]{display:none!important}
@@ -68,6 +70,7 @@
     <a href="#calendar">Calendar</a>
     <a href="#results">Results</a>
     <a href="#history">History</a>
+    <a href="#explore">Explore</a>
     <a href="#help" data-early>Help</a>
   </nav>
   <div class="switch" id="switch">
@@ -78,9 +81,11 @@
   <button class="gear" id="themeBtn" type="button" aria-label="Switch to dark mode"></button>
 </header>
 <main id="main"><div class="wrap"><p class="lead">Loading your pipeline…</p></div></main>
-<!-- Help and Settings draw themselves in these two, outside #main: app.js redraws #main every 20 seconds, and only shows and hides these. -->
+<!-- Help, Settings and Explore draw themselves in these, outside #main: app.js redraws #main every 20 seconds, and only shows and hides these. -->
 <div id="view-help" hidden><div class="wrap"><p class="lead">Help is coming here.</p></div></div><!-- mc/help.js -->
 <div id="view-settings" hidden></div><!-- mc/settings.js -->
+<div id="view-pillars" hidden></div><!-- mc/pillars.js -->
+<div id="view-explore" hidden><div class="ex-tabs"></div><div id="view-map" hidden></div><div id="view-going-out" hidden></div></div><!-- mc/explore.js, map.js, going-out.js -->
 <div class="toast" id="toast" role="status" hidden></div>
 <script src="mc/app.js"></script>
 <script src="mc/decide.js"></script>
@@ -92,5 +97,7 @@
 <script src="mc/tour.js"></script>
 <script src="mc/help.js"></script><!-- the Help tab -->
 <script src="mc/settings.js"></script><!-- Settings, behind the gear -->
+<script src="mc/pillars.js"></script><!-- Pillars, under Plan -->
+<script src="mc/map.js"></script><script src="mc/going-out.js"></script><script src="mc/explore.js"></script><!-- Explore: its two tabs, then the room they are in -->
 </body>
 </html>

@@ -49,6 +49,15 @@ post's time of day. Preview, yes, `--confirm`, as above.
 yes stays, and the ready-to-post folder on disk keeps the old day in its name. There is nothing to take back: if it
 should not go out, they do not post it.
 
+## Give one approved post a day of its own
+
+For "put this one on Friday" or "post that on the 14th", when the post is approved and booked nowhere yet. The person can do it
+themselves: in the app, Calendar, click the day, "Put it on this day". Or do it for them, with the same commands as a
+move, and no key: `factory.py change-post --brand <id> --post <post id> --move-to 2030-02-14` (their yes to the words stays).
+With a date alone it finds a free time that day; add a time, `"2030-02-14 09:00"`, when they name one. Preview, yes, `--confirm`.
+`factory.py posts list --brand <id> --batch <batch>` shows the ids. **It only plans the day.** Say so, then offer to book it, or to
+save it for them to post by hand, the usual way (the **post** workflow). Planning the batch again leaves that post where they put it.
+
 ## They already deleted it in Metricool
 
 `factory.py change-post --brand <id> --post <post id> --already-removed`, then `--confirm`. The Factory

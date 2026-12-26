@@ -1,5 +1,6 @@
 """After onboarding (spec rev 12 N7, rev 13 M7): "What's next" on the brand summary, and the menu of everything
 the Social Media Factory can make, from the Full Content Reference."""
+import html
 import json
 import os
 import re
@@ -80,7 +81,7 @@ class TestThePages(unittest.TestCase):
         self.assertIn("<h3>Write my first post</h3>", page)
         for title, _, _ in whats_next.STARTS:
             self.assertIn(title, page)
-        self.assertIn("Help me get started with Maple &amp; Main Bakery.", page)
+        self.assertIn("Help me get started with Maple &amp; Main Bakery by making my first social post.", page)
         self.assertIn("Start with whatever you have, and add more whenever you like", page)
         self.assertIn('href="what-can-i-create.html"', page)
         self.assertIn("as checked at", page)
@@ -91,14 +92,30 @@ class TestThePages(unittest.TestCase):
         P.save_batch([P.Post(id="p%d" % n, brand=self.brand.id, identity="person", platform="instagram", text="Rye at seven.",
                              status=s) for n, s in enumerate(statuses)], self.brand.path("Output", "batches", "week-1.json"))
 
+    def test_a_long_request_shows_its_opening_and_keeps_every_word_to_copy(self):
+        opening = "For Dr. Lee Dental, plan my next 30 days of content, one week at a time."      # the full stop in the name ends nothing
+        long = opening + " Then ask me what is coming up & show me a table." * 6
+        box = whats_next._copy(long)
+        self.assertTrue(box.startswith('<div class="ask long"><p class="line">' + opening), box[:120])
+        self.assertEqual(html.unescape(re.search(r'<p class="line">([^<]*)</p>', box)[1]), long)   # one plain piece of text: the button copies all of it
+        self.assertIn('<button type="button" class="all" aria-expanded="false">Show all of it</button>', box)
+        self.assertIn(".ask.long:not(.open) .line{", whats_next.CARD_STYLE)                # drawn two lines high until it is opened
+        self.assertIn(".ask.long .line{display:block!important}", whats_next.CARD_STYLE)     # and printed in full
+        short = whats_next._copy(long[:whats_next.LONG])
+        self.assertTrue(short.startswith('<div class="ask"><p class="line">'), short[:60])
+        self.assertNotIn('class="all"', short)
+
     def test_one_finished_thing_comes_first_and_planning_second(self):
         def tops():
-            return re.findall(r'<div class="card (first|second)"><h3>([^<]+)</h3><div class="ask"><p class="line">([^<]+)',
-                              whats_next.cards_html(self.brand, READY))
-        month = ("second", "Plan my next 30 days", whats_next.MONTH_REQUEST.format(brand="Maple &amp; Main Bakery"))
-        self.assertEqual(tops(), [("first", "Write my first post", whats_next.FIRST_REQUEST.format(brand="Maple &amp; Main Bakery")), month])
+            return [(k, h, html.unescape(line)) for k, h, line in
+                    re.findall(r'<div class="card (first|second)"><h3>([^<]+)</h3><div class="ask[^"]*"><p class="line">([^<]+)</p>',
+                               whats_next.cards_html(self.brand, READY))]
+        month = ("second", "Plan my next 30 days", whats_next.MONTH_REQUEST.format(brand="Maple & Main Bakery"))
+        self.assertEqual(tops(), [("first", "Write my first post", whats_next.FIRST_REQUEST.format(brand="Maple & Main Bakery")), month])
         self.save_posts("lint_pass")
-        self.assertEqual(tops(), [("first", "Look over your first post", "For Maple &amp; Main Bakery, let me review my posts."), month])
+        review = whats_next.REVIEW_REQUEST.format(brand="Maple & Main Bakery")
+        self.assertTrue(review.startswith("For Maple & Main Bakery, let me review my posts. "))
+        self.assertEqual(tops(), [("first", "Look over your first post", review), month])
 
     def test_the_next_steps_box_says_the_same_as_the_card(self):
         def box():
@@ -170,7 +187,8 @@ class TestThePages(unittest.TestCase):
     def test_pack_ideas_are_possible_topics(self):
         self.brand.data.setdefault("business", {})["starter_pack"] = {"id": "auto-repair", "version": 1}
         html = whats_next.cards_html(self.brand, READY)
-        self.assertIn("a possible topic:", html)
+        self.assertIn("help me turn a possible topic into a short video:", html)
+        self.assertIn("It is an idea, not a fact.", html)
         self.assertIn("Add more to my brand Maple &amp; Main Bakery:", html)
         for page in (html, whats_next.menu_html(self.brand, READY)):            # every sentence, not only the first
             self.assertNotRegex(page, r"(For|with|brand) maple-and-main")

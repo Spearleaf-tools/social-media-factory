@@ -6,6 +6,7 @@ Every brand, topic, script and post here is invented.
 """
 from __future__ import annotations
 
+import html
 import json
 import re
 import shutil
@@ -46,7 +47,7 @@ class TestTheBar(unittest.TestCase):
         page = web("index.html")
         nav = re.search(r'<nav aria-label="Main".*?</nav>', page, re.S).group(0)
         self.assertEqual(re.findall(r'href="#(\w+)"', nav),
-                         ["home", "make", "pipeline", "shoot", "calendar", "results", "history", "help"])
+                         ["home", "make", "pipeline", "shoot", "calendar", "results", "history", "explore", "help"])
         self.assertRegex(page, r'<a class="gear" id="gear" href="#settings"[^\n]*</a>\n\s*<button class="gear" id="themeBtn"')
 
     def test_help_and_settings_have_a_place_the_refresh_never_touches(self):
@@ -58,7 +59,7 @@ class TestTheBar(unittest.TestCase):
             self.assertIn('<link rel="stylesheet" href="mc/%s.css">' % name, page)
             self.assertLess(page.index("mc/decide.js"), page.index('src="mc/%s.js"' % name))
         self.assertIn('<div id="view-settings" hidden></div>', page)
-        self.assertIn("{help: 'help', make: 'help', styles: 'help', skills: 'help', videos: 'help', settings: 'settings'}", web("app.js"))
+        self.assertIn("{help: 'help', make: 'help', styles: 'help', skills: 'help', pillars: 'pillars', videos: 'help', settings: 'settings', explore: 'explore', map: 'explore', 'going-out': 'explore'}", web("app.js"))
 
 
 class TestThePath(unittest.TestCase):
@@ -246,7 +247,7 @@ STAND_IN = """
 const vm = require('vm'), fs = require('fs'), asked = [];
 const any = () => new Proxy(function () {}, {get: (t, k) => k === Symbol.toPrimitive ? () => '' : k === Symbol.iterator ? undefined : k in t ? t[k] : (t[k] = any()),
   set: (t, k, v) => { t[k] = v; return true; }, apply: () => any()});
-const box = {console, setTimeout: () => 0, clearTimeout() {}, setInterval() {}, URLSearchParams, document: any(), window: any(), location: {pathname: '/', hash: '', search: ''},
+const box = {console, setTimeout: () => 0, clearTimeout() {}, setInterval() {}, clearInterval() {}, URLSearchParams, document: any(), window: any(), location: {pathname: '/', hash: '', search: ''},
   history: any(), navigator: any(), localStorage: {getItem: () => null, setItem() {}}, sessionStorage: any(), matchMedia: () => any(), getComputedStyle: () => any(), DOMParser: function () { return any(); },
   MutationObserver: function () { return any(); }, fetch: (url, how) => { asked.push([url, how && how.method || 'GET']); return new Promise(() => {}); }};
 box.document.querySelectorAll = () => []; box.addEventListener = () => {};
@@ -345,6 +346,20 @@ class TestThePageItself(MissionCase):
         self.assertIn("Why your loaf goes flat overnight", said["scripts"])
         self.assertIn('data-say="For my brand, plan my next 30 days of content', said["empty"])
 
+    def test_a_long_sentence_shows_its_opening_and_copy_gives_all_of_it(self):
+        opening = "For Dr. Lee Dental, plan my next 30 days of content, one week at a time."      # the full stop in the name ends nothing
+        long = opening + " Then ask me what is coming up & show me a table." * 6
+        said = self.page("SNAP = DATA.example.snapshot; scope = SNAP.clients[0].key; return {long: sayBox(DATA.long), short: sayBox(DATA.long.slice(0, 200))};",
+                         dict(example_board.build(), long=long))
+        line = re.search(r'<p class="say-line">(.*?)</p>', said["long"])[1]
+        self.assertEqual(line.split("<span")[0], opening)
+        self.assertEqual(html.unescape(re.sub(r"<[^>]+>", "", line)), long)                   # every word is on the page, most of it folded away
+        self.assertIn('<span class="say-rest" hidden>', line)
+        self.assertIn('data-say="%s"' % long.replace("&", "&amp;"), said["long"])
+        self.assertIn("data-say-all", said["long"])
+        self.assertNotIn("say-rest", said["short"])
+        self.assertNotIn("data-say-all", said["short"])
+
     def test_home_says_what_waits_once_then_what_is_next_then_the_tasks_then_the_path(self):
         said = self.page("""
           SNAP = DATA.example.snapshot; const c = SNAP.clients[0]; scope = c.key;
@@ -359,7 +374,7 @@ class TestThePageItself(MissionCase):
         self.assertIn("<em>%d</em> waiting on you" % said["count"], hero)
         self.assertEqual(hero.count("%d" % said["count"]), 1)
         for page in (hero, said["pipeline"]):
-            self.assertIn("<b>2 to film · 1 to approve · 3 to look over</b>", page)
+            self.assertIn('<p class="sub">2 to film · 1 to approve · 3 to look over', page)
         order = [rest.index(x) for x in ("<b>Next:</b>", "Your tasks", "Nothing is booked for Facebook yet.", 'id="path"', "More about this week")]
         self.assertEqual(order, sorted(order))
         self.assertLess(rest.index("Look over 3 posts"), rest.index("Film 2 approved scripts"))      # what is next is also the first task
@@ -374,7 +389,7 @@ class TestThePageItself(MissionCase):
         self.assertRegex(rest, r"1 approved by you, ready to post")
         self.assertNotRegex(rest + said["pipeline"], r"without you|Schedule \d|AI schedules")
         self.assertRegex(said["steps"], r"<em>\d steps?</em> waiting on you")           # never "nothing" above a step that waits on them
-        self.assertIn("<em>nothing</em> waiting on you", said["none"])
+        self.assertIn("<em>Nothing</em> waiting on you", said["none"])
         self.assertNotIn("Your tasks", said["none"])
 
     def test_home_says_in_one_line_outside_every_fold_when_a_post_did_not_go_out(self):
@@ -384,7 +399,7 @@ class TestThePageItself(MissionCase):
           c.failed = [f('instagram', 'ERROR', '2026-12-03'), f('instagram', 'ERROR', '2026-12-04')]; out.two = home();
           c.failed = [f('instagram', 'ERROR', '2026-12-03'), f('facebook', 'WAITING', '2026-12-03'), f('twitter', 'UNSURE', '2026-12-04')]; out.three = home();
           scope = 'all'; c.name = 'Maple <b>'; out.all = home(); scope = c.key;
-          calData = {start: '2026-12-01', days: 1, today: '2026-12-01', failed: c.failed, could_not_read: [], posts: [], failed_checked: SNAP.generated}; calFor = scope + '|' + SNAP.generated.slice(0, 15);
+          calData = {month: '2026-12', waiting: [], ahead: [], start: '2026-12-01', days: 1, today: '2026-12-01', failed: c.failed, could_not_read: [], posts: [], failed_checked: SNAP.generated}; calFor = scope + '|' + SNAP.generated.slice(0, 15);
           out.calendar = SCREENS.calendar(); delete c.failed; out.older = home();             // an app started before this was built
           return out;""", example_board.build())
         line = lambda page: re.findall(r'<p class="lead" id="failed">.*?</p>', page)
@@ -477,9 +492,9 @@ class TestThePageItself(MissionCase):
           const odd = ['<i>odd</i>', '<i>odd</i>'].map(n => p(n, 'Rye', 'Rye'));
           return [draw([], null), draw(some, null), draw(some, day), draw([], day), draw(odd, day)];""", example_board.build())
         self.assertNotIn("<i>odd", said[4])
-        self.assertIn("Nothing went out or is booked", said[0])
+        self.assertIn("Nothing is booked yet", said[0])
         for page in said:
-            self.assertEqual(page.count('class="cday '), 28)
+            self.assertEqual(page.count('class="cday '), example_board.build()["example"]["calendar"]["days"])
         self.assertNotIn('class="copen"', said[1])
         self.assertIn("2 networks", said[1])                                      # one piece, not two
         self.assertEqual(said[1].count('<span class="cpost "><b>'), 2)
@@ -487,8 +502,8 @@ class TestThePageItself(MissionCase):
         self.assertTrue(after.startswith('<section class="copen"'), after[:80])
         for words in ("Goes to 2 networks. Each one has its own caption", "Rye at seven. #rye", "Come by early for rye.", "Read all of it", "B" * 400):
             self.assertIn(words, said[2])
-        self.assertRegex(said[2], r'data-say="For Maple and Main, show me what is booked for \w+day, \w+ \d+,')
-        self.assertRegex(said[3], r'data-say="For Maple and Main, put something on the calendar for \w+day, \w+ \d+\.')
+        self.assertRegex(said[2], r'data-say="For Maple and Main, show me what is booked for \w+day, \w+ \d+ so I can decide')
+        self.assertRegex(said[3], r'data-say="For Maple and Main, put one approved post on the calendar for \w+day, \w+ \d+\.')
 
     def test_made_up_work_says_so_beside_its_name_on_every_screen(self):
         real = self.get("/api/snapshot")
@@ -553,9 +568,9 @@ class TestThePageItself(MissionCase):
           SNAP = {...DATA.example.snapshot, own: false, setup_open: false, clients: []}; scope = 'all';
           const before = home(); SNAP.setup_open = true;
           return [before, home()];""", example_board.build())
-        for page in said:
+        for page, buttons in zip(said, (3, 2)):                    # the sentence to copy brings its own "Show all of it"
             self.assertEqual(len(re.findall(r'class="btn[^"]*\bink\b', page)), 1)
-            self.assertEqual(len(re.findall(r'class="(?:btn|linkbtn|stage|task)', page)), 2)          # it, and the quiet link to the tour
+            self.assertEqual(len(re.findall(r'class="(?:btn|linkbtn|stage|task)', page)), buttons)    # it, and the quiet link to the tour
             self.assertIn("Nothing goes out until you say yes.", page)
             self.assertEqual(page.count('<li class="on">Set up your brand</li>'), 1)
         self.assertEqual(re.findall(r'data-say="([^"]*)"', said[0]), [PA.ASKS["setup"]])
@@ -599,8 +614,8 @@ class TestTheWayIn(DoorCase):
             self.assertEqual((status, heads["X-Content-Type-Options"]), (200, "nosniff"), brand)
             self.assertIn("Nothing to review <em>yet</em>", page)
             self.assertIn("<p>" + whole, page)
-            self.assertIn('<p class="line">%s</p><button type="button" class="copy">'
-                          % whats_next.FIRST_REQUEST.format(brand=whole), page)       # the summary's own sentence and button
+            self.assertIn(whats_next._copy(whats_next.FIRST_REQUEST.format(brand=html.unescape(whole))), page)   # the summary's own sentence and button
+            self.assertIn('<div class="ask long"><p class="line">Help me get started with %s by making my first social post. ' % whole, page)
             self.assertIn('<a class="menu" href="/?client=%s#home">Home</a>' % brand, page)
             self.assertIn('href="/#pipeline" aria-current="page"', page)            # the same bar as with posts
             # Light is the shared stylesheet; dark is its other half, switched on before anything is drawn.

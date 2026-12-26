@@ -31,8 +31,9 @@ textarea { display: block; width: 100%; resize: vertical; min-height: 44px; }
 body.is-down #down { display: block; }
 
 /* the band at the top: what waits on them, and the one next step */
-#waiting { font-size: 16.5px; color: var(--ink2); max-width: 56ch; }
+#waiting { font-size: 14px; color: var(--ink2); max-width: 56ch; }
 #next { font-weight: 700; overflow-wrap: anywhere; }
+.hero-in { align-items: flex-start; }
 .timebox { max-width: 440px; }
 .timebox .links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 #where { display: flex; flex-direction: column; gap: 12px; }
@@ -141,9 +142,9 @@ dialog::backdrop { background: rgba(27, 23, 20, .5); }
 <main>
 <section class="hero" aria-label="Where things stand"><div class="hero-in">
   <div>
-    <p class="eyebrow">Social Media Factory board · <span id="brandname"></span></p>
     <h1>Waiting <em>on you</em></h1>
     <p id="waiting"></p>
+    <p class="detail" id="brandname"></p>
   </div>
   <div class="timebox">
     <h2 class="label" id="next-title">The next step</h2>

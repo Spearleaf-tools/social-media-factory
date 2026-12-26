@@ -276,8 +276,9 @@ def script(brand, batch, script_id):
     source = _source_words(e.get("source_ref"))
     if e.get("body"):
         source = "part %s of %s" % (e["body"], source)
-    pitch = [("What is seen first", e.get("opening_picture")),
+    pitch = [("Made again on purpose", e.get("made_again")), ("What is seen first", e.get("opening_picture")),
              ("Words on screen at the start", e.get("hook")), ("The angle", e.get("angle")),
+             ("Their take", e.get("take")),                  # whoever approves a pitch sees the words it rests on
              ("Type", e.get("type")), ("Job", B.JOB_NAMES.get(e.get("job"), e.get("job"))),
              ("Who speaks", e.get("speaker")), ("Seconds", e.get("length")), ("Where it comes from", source)]
     note, yes = e.get("note") or {}, e.get("words_yes") or {}

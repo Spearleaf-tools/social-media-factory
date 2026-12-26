@@ -4,7 +4,7 @@ const SCREENS = {};
 const mine = new Set();                     // ledger events created from this tab (no "someone else did this" toast)
 const itemCache = {};                       // client|id -> /api/item payload
 const WHO = k => ({person: 'You', chat: AI() + ' in chat', tool: 'A tool', editor: 'Editor'}[k] || k);
-const OP = {approve: 'approved', changes: 'sent back', recorded: 'marked filmed', made: 'switched how it\'s made', edit: 'edited', note: 'added a take note to', undo: 'undid a change on', added: 'added', detected: 'saw in the files:', ok: 'OK\'d to post', reopen: 'reopened', drop: 'took off the board:'};
+const OP = {approve: 'approved', changes: 'sent back', recorded: 'marked filmed', made: 'switched how it\'s made', edit: 'edited', note: 'added a take note to', undo: 'undid a change on', added: 'added', detected: 'saw in the files:', ok: 'OK\'d to post', reopen: 'reopened', drop: 'took off the board:', day: 'gave a day to'};
 
 async function api(path, body) {
   if (TOUR && body) throw new Error('nothing is changed during the tour');
@@ -21,7 +21,7 @@ function undoToast(msg, client, ev, saved = [{...ev, client}]) {        // `save
   $('#tUndo').onclick = async () => {
     t.hidden = true; let n = 0, why = '';
     try { for (const e of [...saved].reverse()) { const u = await api('api/undo', {client: e.client, event: e.id}); mine.add(u.id); n++; } } catch (e) { why = e.message; }
-    await load(true); toast(!why ? 'Undone. It stays in History, crossed out.' : (n ? 'Only some of it was undone: ' : 'That was not undone: ') + why);
+    await load(client); toast(!why ? 'Undone. It stays in History, crossed out.' : (n ? 'Only some of it was undone: ' : 'That was not undone: ') + why);
   };
 }
 async function act(client, op, ids, note, extra, msg, saved = []) {        // `saved` collects the lines of one press that goes to several brands, so its Undo undoes them all
@@ -29,10 +29,10 @@ async function act(client, op, ids, note, extra, msg, saved = []) {        // `s
     const ev = await api('api/action', {client, op, ids, note: note || '', ...(extra || {})});
     mine.add(ev.id); saved.push({...ev, client});
     ids.forEach(id => delete itemCache[client + '|' + id]);
-    await load(true);
+    await load(client);
     undoToast(msg || `${op === 'made' ? 'Changed how it\'s made for' : OP[op][0].toUpperCase() + OP[op].slice(1)} ${ids.length} item${ids.length > 1 ? 's' : ''}.`, client, ev, saved);
     return ev;
-  } catch (e) { if (!typing()) await load(true); toast((saved.length ? 'Some were saved, and History can undo them. The rest didn\'t save: ' : 'That didn\'t save: ') + e.message); }     // some of a batch may have been saved: show what stands
+  } catch (e) { if (!typing()) await load(client); toast((saved.length ? 'Some were saved, and History can undo them. The rest didn\'t save: ' : 'That didn\'t save: ') + e.message); }     // some of a batch may have been saved: show what stands
 }
 const askItem = (client, id) => api(`api/item?client=${encodeURIComponent(client)}&id=${encodeURIComponent(id)}`);
 async function getItem(client, id) {
@@ -207,16 +207,15 @@ SCREENS.shoot = () => {
     savePlan(ids);
   }
   const c = clientOf(shootClient());
-  if (!c) return hero('Shoot day', 'No clients <em>yet</em>', `Ask ${esc(theAI())} to set one up.`);
+  if (!c) return hero('No clients <em>yet</em>', `Ask ${esc(theAI())} to set one up.`);
   if (!c.connected) return notConnected(c);
   const pool = shootPool(), byId = Object.fromEntries(pool.map(i => [i.id, i]));
   const plan = planIds().filter(id => byId[id]);
-  const head = `<div class="crumbs"><a href="#home">Home</a> / Shoot day</div><div class="eyebrow">${esc(c.name)} · ${new Date().toLocaleDateString('en-US', {weekday: 'long', month: 'long', day: 'numeric'})}</div>`;
   const tabs = `<div class="subnav-wrap"><nav class="subnav" aria-label="Shoot day views"><a href="#shoot" data-smode="plan" aria-current="${shootMode === 'plan' ? 'page' : 'false'}">Plan the shoot</a><a href="#shoot" data-smode="set" aria-current="${shootMode === 'set' ? 'page' : 'false'}">On set</a></nav></div>`;
-  if (!pool.length && !plan.length) return `<section class="hero"><div class="hero-in"><div>${head}<h1>Nothing approved <em>to film</em> yet</h1><p class="sub">Scripts you film land here once you approve them in Script review.</p></div></div></section>${tabs}<div class="wrap">${otherShoots(c)}${srQueue().length ? '<a class="btn ink" href="#scripts" style="align-self:flex-start">Go to Script review</a>' : emptyHTML('No scripts to film yet', 'Your AI writes the ones you like, and you approve them. Then you choose here which to film, and in what order.', SNAP.asks.scripts)}</div>`;
+  if (!pool.length && !plan.length) return `${hero('Nothing approved <em>to film</em> yet')}${tabs}<div class="wrap">${otherShoots(c)}${srQueue().length ? '<a class="btn ink" href="#scripts" style="align-self:flex-start">Go to Script review</a>' : emptyHTML('No scripts to film yet', 'Your AI writes the ones you like, and you approve them. Then you choose here which to film, and in what order.', SNAP.asks.scripts)}</div>`;
   const items = plan.map(id => byId[id]);
   const mins = items.length * 8;
-  const heroH = `<section class="hero"><div class="hero-in"><div>${head}<h1>${items.length ? `${items.length} script${items.length === 1 ? '' : 's'}, <em>about ${mins} minutes</em>` : `<em>${pool.length}</em> approved script${pool.length === 1 ? '' : 's'} ready to film`}</h1><p class="sub">${shootMode === 'plan' ? 'Only scripts you film land here. Add them, then set the order.' : 'Horizontal long-form first, then vertical shorts. Drag the divider to give the script more room.'}</p></div></div></section>`;
+  const heroH = hero(`${scope === 'all' ? esc(c.name) + ': ' : ''}${items.length ? `${items.length} script${items.length === 1 ? '' : 's'}, <em>about ${mins} minutes</em>` : `<em>${pool.length}</em> approved script${pool.length === 1 ? '' : 's'} ready to film`}`);
   if (shootMode === 'plan' || !items.length) {
     const rest = pool.filter(i => !plan.includes(i.id));
     return heroH + tabs + `<div class="wrap">${otherShoots(c)}<div class="split even">
@@ -230,7 +229,7 @@ SCREENS.shoot = () => {
   if (onPrompter !== k) { missed.clear(); onPrompter = k; }
   if (!data) getItem(it.client, it.id).then(render).catch(tryAgain);
   const s = data ? data.script : null, t = takes[k] || {n: 1, notes: []};
-  return heroH + tabs + `<div class="wrap wide" style="max-width:1400px"><div class="onset" id="onset" style="grid-template-columns:${splitPct}% 14px minmax(0,1fr)">
+  return heroH + tabs + `<div class="wrap mid"><div class="onset" id="onset" style="grid-template-columns:${splitPct}% 14px minmax(0,1fr)">
     <div class="runlist"><span class="label" style="padding:0 2px 4px">Run order</span>${order.map((x, n) => `${n === 0 || order[n - 1].made !== x.made ? `<div class="group">${x.made === 'long' ? 'Horizontal · long-form, 16:9' : 'Vertical · shorts, 9:16'}</div>` : ''}<button type="button" class="rl ${n === shootCur ? 'now' : ''}" data-pick="${n}"><span class="sq">${String(n + 1).padStart(2, '0')}</span><span><b>${esc(x.title)}</b><small>${n === shootCur ? 'On the prompter now' : esc(x.batch)}${takes[x.client + '|' + x.id] ? ' · take ' + takes[x.client + '|' + x.id].n : ''}</small></span></button>`).join('')}
       <button class="btn sm ghost" type="button" data-smode="plan" style="align-self:flex-start;margin-top:4px">Add or reorder</button></div>
     <div class="handle" id="handle" role="separator" aria-orientation="vertical" aria-label="Resize the run order and script" aria-valuenow="${splitPct}" aria-valuemin="20" aria-valuemax="60" tabindex="0"></div>
@@ -305,7 +304,7 @@ SCREENS.history = () => {
     histFor = key; histData = null;
     askFor('history', 'api/history?client=' + encodeURIComponent(key) + '&limit=400', d => { histData = d; }, () => { histFor = null; });
   }
-  const head = hero(`Every change · ${esc(scopeName())}`, 'What changed, <em>and who changed it</em>', `The app, your chats with ${esc(theAI())}, the tools and the editor all write here. Nothing is deleted. Undo adds a reversing entry.`);
+  const head = hero('What changed, <em>and who changed it</em>');
   if (!histData) return head + '<div class="wrap"><p class="lead">Loading…</p></div>';
   const rows = histData.filter(e => histWho === 'all' || e.by.kind === histWho);
   let out = '', day = '';
@@ -367,7 +366,7 @@ document.addEventListener('click', async e => {
     await act(it.client, 'recorded', [it.id], `Good take on take ${tk.n}`, null, `${it.title}: marked filmed on take ${tk.n}.`);
     shootCur = Math.min(shootCur, Math.max(0, shootOrder().length - 1)); window.scrollTo(0, 0); return;
   }
-  if (t.dataset.hundo) { try { const u = await api('api/undo', {client: t.dataset.hclient, event: t.dataset.hundo}); mine.add(u.id); histFor = null; await load(true); toast('Undone. The original stays in History, crossed out.'); } catch (err) { toast(err.message); } return; }
+  if (t.dataset.hundo) { try { const u = await api('api/undo', {client: t.dataset.hclient, event: t.dataset.hundo}); mine.add(u.id); histFor = null; await load(t.dataset.hclient); toast('Undone. The original stays in History, crossed out.'); } catch (err) { toast(err.message); } return; }
   if (t.dataset.hwho) { histWho = t.dataset.hwho; render(); return; }
   if (t.id === 'approveYes' || t.id === 'approveNo') {
     const p = pendingApprove; pendingApprove = null; $('#approvebar').hidden = true;     // one press, one approval
@@ -413,7 +412,7 @@ setInterval(async () => {
     const v = await api('api/version'), sig = v.sig.join(',');
     if (busy()) return;
     if (lastSig && sig !== lastSig) {
-      await load(true);
+      await load('changed');          // no brand's name: each one that changed is read again
       const h = await api('api/history?client=all&limit=5');
       const fresh = h.filter(e => e.ts > lastSeen && !mine.has(e.id));
       if (fresh.length) { const e = fresh[0]; toast(`${WHO(e.by.kind)} ${OP[e.op] || e.what || e.op} ${e.items.length === 1 ? (e.titles[0] || e.items[0]) : e.items.length + ' items'} · ${e.client_name}`); }

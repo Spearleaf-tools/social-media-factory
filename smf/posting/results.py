@@ -395,6 +395,55 @@ def latest_by_post(rows):
     return list(best.values())
 
 
+_MONTHS = {}                        # month file -> (brand, its size and when it last changed, what _month made of it)
+
+
+def _highest(rows):
+    """{(network, post id): (views, row)} at the most views ever saved: a network sometimes sends a zero later. No view count, not in it."""
+    tops = {}
+    for r in rows:
+        views, key = (r.get("metrics") or {}).get("views"), (r.get("platform"), str(r.get("post_id")))
+        if views is not None and (key not in tops or int(views) > tops[key][0]):
+            tops[key] = (int(views), r)
+    return tops
+
+
+def _month(path, brand_id):
+    """(the newest numbers of each post in one month file, unreadable lines, every id of the scheduling service in it, each post with its
+    highest view count in it). The file only
+    grows and is read whole, many megabytes of it, so what it said is kept until it changes."""
+    st = os.stat(path)
+    mark = (brand_id, st.st_size, st.st_mtime_ns, st.st_ino)
+    kept = _MONTHS.get(path)
+    if not kept or kept[0] != mark:
+        rows, bad = S.read_lines(path)
+        mine = [r for r in rows if r.get("brand") == brand_id]
+        kept = _MONTHS[path] = (mark, (latest_by_post(mine), bad, {str(r["provider_post_id"]) for r in mine if r.get("provider_post_id")}, _highest(mine)))
+    return kept[1]
+
+
+def latest_saved(brand):
+    """(rows, unreadable_lines, ids): `latest_by_post` of the whole archive, and every id of the scheduling service in it, without
+    reading again what has not changed. For looking; whatever writes to the archive reads it with `load_archive`."""
+    rows, bad, ids = [], 0, set()
+    for path in sorted(glob.glob(os.path.join(glob.escape(metrics_dir(brand)), "*.jsonl"))):
+        got, b, more, _tops = _month(path, brand.id)
+        rows += got
+        bad += b
+        ids |= more
+    return [dict(r) for r in latest_by_post(rows)], bad, ids
+
+
+def highest_views(brand):
+    """[(views, row)]: every post that has a view count, at its highest. For looking, like `latest_saved`."""
+    tops = {}
+    for path in sorted(glob.glob(os.path.join(glob.escape(metrics_dir(brand)), "*.jsonl"))):
+        for key, found in _month(path, brand.id)[3].items():
+            if key not in tops or found[0] > tops[key][0]:
+                tops[key] = found
+    return list(tops.values())
+
+
 def as_iso(value, tz):
     """One comparable shape for a publish time, in UTC: 'YYYY-MM-DDTHH:MM:SSZ'. Networks disagree
     on the format: a space or a T, an offset with or without a colon, or seconds or milliseconds

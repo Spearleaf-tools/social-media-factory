@@ -117,7 +117,41 @@ class TestWhatItShows(SettingsCase):
             self.assertEqual((got["state"], got["get"], got["cost"]), ("missing", s["signup"], services.cost_line(s)))
             self.assertTrue(got["find"], s["id"])
             self.assertEqual([x["name"] for x in got["lines"]], s["keys"])
-        self.assertEqual(self.one(found, "elevenlabs")["say"], "Help me set up ElevenLabs. Tell me what it does and what it costs first, then take me through it one step at a time.")
+        say = self.one(found, "elevenlabs")["say"]
+        self.assertTrue(say.startswith("Help me set up ElevenLabs. "), say)
+        for words in ("what it costs", "Wait for my yes before I sign up or pay", "one step at a time", "never in the chat"):
+            self.assertIn(words, say)
+        self.assertNotIn("%s", say)
+
+    def test_installing_adds_what_is_missing_says_what_failed_and_needs_a_press_on_this_page(self):
+        from smf.board_all import install
+        have, did = {"on": False, "icon": True, "dock": False}, []
+        with mock.patch.object(install, "state", lambda: dict(have, offered=True, mac=True)), \
+                mock.patch.object(install, "_stay_on", side_effect=install.timers.TimerError("The Mac said no.")) as on, \
+                mock.patch.object(install.appicon, "add") as icon, mock.patch.object(install.appicon, "there", return_value="/x.app"), \
+                mock.patch.object(install.appicon, "in_dock", lambda path: have["dock"]), \
+                mock.patch.object(install.appicon, "put_in_dock", side_effect=did.append):
+            self.assertTrue(self.call("GET", "/install")["icon"])
+            self.call("PUT", "/install", 403, {"Origin": "http://elsewhere.example"})
+            self.call("PUT", "/install", 403, {self.S.READ_ONLY: "1"})
+            self.assertEqual((on.called, did), (False, []))
+            got = self.call("PUT", "/install")
+            self.assertEqual((got["ok"], icon.called, did), (False, False, ["/x.app"]))     # one failing holds nothing back
+            self.assertIn("The Mac said no.", got["said"])
+            have.update(on=True, dock=True)
+            on.reset_mock()
+            self.assertTrue(self.call("PUT", "/install")["ok"])                             # all there: nothing is done again
+            self.assertEqual((on.called, did), (False, ["/x.app"]))
+
+    def test_started_only_counts_what_the_job_wrote_after_it_was_added(self):
+        from smf.board_all import install
+        log = self.home / "boards.log"
+        log.write_text("open at %s\n" % install.door.URL, encoding="utf-8")
+        before = log.stat().st_size
+        self.assertFalse(install._started(str(log), before, wait=0.01))
+        with open(log, "a", encoding="utf-8") as f:
+            f.write("already open at %s\n" % install.door.URL)
+        self.assertTrue(install._started(str(log), before, wait=1))
 
     def test_an_old_price_is_not_shown_as_todays(self):
         with mock.patch.object(services, "is_stale", return_value=True):
@@ -181,7 +215,8 @@ class TestNoKeyGetsOut(SettingsCase):
         from smf.board_all import server
         rules = {(r.rule, m) for r in server.create_app().url_map.iter_rules() for m in r.methods - {"HEAD", "OPTIONS"}
                  if r.rule.startswith("/api/settings")}
-        self.assertEqual(rules, {("/api/settings", "GET"), ("/api/settings/check", "PUT"), ("/api/settings/open-file", "PUT")})
+        self.assertEqual(rules, {("/api/settings", "GET"), ("/api/settings/check", "PUT"), ("/api/settings/open-file", "PUT"),
+                                 ("/api/settings/install", "GET"), ("/api/settings/install", "PUT")})
 
     def test_the_page_keeps_nothing_in_the_browser(self):
         text = (WEB / "settings.js").read_text(encoding="utf-8")
@@ -401,8 +436,8 @@ class TestTheFilesOfThePage(SettingsCase):
 
     def test_every_word_from_the_server_is_escaped(self):
         text = (WEB / "settings.js").read_text(encoding="utf-8")
-        safe = re.compile(r"^what$|esc\(|encodeURIComponent\(|words$|look$|off$|top$|cap\(|told \?|busy \?|s\.checked \?|s\.find \?|s\.state ===|"
-                          r"\w+(\.\w+)*\.map\(|sayBox\(|brandPart\(")
+        safe = re.compile(r"^what$|esc\(|encodeURIComponent\(|words$|look$|off$|top$|cap\(|told(\.\w+)? \?|busy === 'check' \?|s\.checked \?|s\.find \?|s\.state ===|"
+                          r"\w+(\.\w+)*\.map\(|sayBox\(|sayWords\(|sayAll\(|brandPart\(|appPart\(")          # sayWords escapes both halves; sayAll is a fixed button
         for part in re.findall(r"\$\{([^{}]*)", text):
             self.assertRegex(part, safe, part)
 

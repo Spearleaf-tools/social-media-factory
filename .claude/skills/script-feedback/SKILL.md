@@ -1,6 +1,6 @@
 ---
 name: script-feedback
-description: Give craft feedback on a script or post that already exists, and keep a private library of sources to learn from. Use when the person says "what do you think of this script", "is my hook any good", "review my script", "make the ending stronger", "why is this boring", "where would people stop watching", "what would <someone in my library> say about this", "fact-check this", "would a stranger get this", or wants to "add this to my library", "learn from this video", "search my library", "connect my library". Gives a verdict, what to keep, what to change, new versions and one question, quoting the library with every quote checked. Works with an empty library too. Never edits the script, and never takes a fact from the library. Writing a new script is `write-scripts`; approving finished posts is `review`.
+description: Give craft feedback on a script or post that already exists, and keep a private library of sources to learn from. Use when the person says "what do you think of this script", "is my hook any good", "review my script", "make the ending stronger", "why is this boring", "where would people stop watching", "what would <someone in my library> say about this", "fact-check this", "would a stranger get this", "is this a good topic", or wants to "add this to my library", "learn from this video", "search my library", "connect my library". Gives a verdict, what to keep, what to change, new versions and one question, quoting the library with every quote checked. Works with an empty library too. Never edits the script, and never takes a fact from the library. Writing a new script is `write-scripts`; approving finished posts is `review`.
 ---
 
 # Feedback on a script or post
@@ -36,6 +36,7 @@ choose from. The script stays theirs. You advise, they decide.
    | boring, too long, people drop off | `holding attention` |
    | ending, last line | `ending` |
    | the ask, what to tell them to do | `call to action` |
+   | "is this a good topic?", a list of ideas to choose from | `topic` |
    | "what do you think?" | `hook` and `holding attention` |
 
    Two lenses at most in one go. More than that and nobody knows what to fix first.

@@ -450,7 +450,8 @@ class TestItIsSaidInAppWords(OverviewCase):
         home = PA.next_step(**step, brand="Rye Room")
         self.assertEqual((step["code"], home["sentence"], home["say"]), ("link-accounts",
                          "Your X account isn't linked yet, so posts can't go there.",
-                         "For Rye Room, help me link my X account. Take me through it one step at a time."))
+                         PA.ask("link_one", "Rye Room").replace("[network]", "X")))
+        self.assertTrue(home["say"].startswith("For Rye Room, help me link my X account so posts can be scheduled there. "), home["say"])
 
     def test_two_voices_on_one_network_are_told_apart_and_an_account_that_dropped_out_keeps_its_reason(self):
         person, company = (i["id"] for i in self.BAKERY_ANSWERS["identities"][:2])
@@ -459,7 +460,7 @@ class TestItIsSaidInAppWords(OverviewCase):
         who = brand.identity(person)["display_name"]
         home = PA.next_step(**self.look(brand)["next_step"], brand=brand.name)
         self.assertEqual((home["sentence"], home["say"]), ("Your X account for %s isn't linked yet, so posts can't go there." % who,
-                                                           "For Side Street, help me link my X account. Take me through it one step at a time."))
+                                                           PA.ask("link_one", "Side Street").replace("[network]", "X")))
         answers = brand_answers(self.BAKERY_ANSWERS, targets=[dict(target(person, "twitter", 302), connected=False)])
         home = PA.next_step(**self.look(brands.create("back-lane", "Back Lane", answers))["next_step"], brand="Back Lane")
         self.assertTrue(home["sentence"].startswith("The X account for %s is not connected." % who), home["sentence"])

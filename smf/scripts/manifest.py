@@ -321,15 +321,42 @@ def _subject_keys(entry):
     return keys
 
 
+def made_again(brand, name):
+    """(the marks a repeat carries, the subject keys it may share). `name` is the brand's own earlier piece: a script as
+    "batch/number", or a topic by its id. A name nothing answers to is refused, and so is an idea nobody said yes to."""
+    from smf.studio import topics
+    brand, name = as_brand(brand), str(name).strip()
+    batch, is_script, number = name.rpartition("/")
+    scripts = [(b, s) for b in P.list_batches(brand) for s in load(brand, b)["scripts"] if s["status"] not in ("pitched", CUT)]
+    if is_script:
+        pieces = [s for b, s in scripts if b == batch and s["id"] == normalise_id(number)]
+        where = " (script %s of %s)" % (normalise_id(number), batch)
+    else:
+        pieces = [t for run in topics.list_runs(brand) for t in topics.load_run(brand, run)
+                  if t.get("topic_id") == name and t.get("status") == "approved"]
+        where = ""
+    if not pieces:
+        raise ManifestError("This was marked as made again from '%s', but %s has no earlier script or topic by that name that "
+                            "somebody said yes to. Name a script by its batch and number, like 'october-week-1/01', or a "
+                            "topic by its id. Nothing was saved." % (name, brand.name))
+    title = pieces[0].get("title", "")
+    if not is_script:                                               # the scripts made from that topic are the same subject
+        pieces += [s for _b, s in scripts if s.get("topic_id") == name]
+    return ({"repeat_of": name, "made_again": '"%s"%s, with a new example' % (title, where)},
+            {key for piece in pieces for key in _subject_keys(piece)})
+
+
 # ----------------------------------------------------------------------------- pitches
-def add_pitches(brand, batch, pitches, allow_repeat=False):
+def add_pitches(brand, batch, pitches):
     """Record pitches at status `pitched`. One pitch per topic, or one per body of a recording's
     cut list. Ids are given out here, inside the lock, in the order the pitches arrive, so they
     come out the same however many writers start afterwards.
 
+    A subject an earlier batch covered is left out, unless the pitch names that earlier piece in `repeat_of`.
+
     Returns (added_entries, skipped) where skipped is [(title, why)]."""
     brand = as_brand(brand)
-    made = {} if allow_repeat else already_made(brand, except_batch=batch)
+    made = already_made(brand, except_batch=batch)
 
     def change(data):
         added, skipped = [], []
@@ -341,8 +368,12 @@ def add_pitches(brand, batch, pitches, allow_repeat=False):
         numbers = [int(s["id"]) for s in data["scripts"] if s["id"].isdigit()]
         next_number = (max(numbers) + 1) if numbers else 1
         for p in pitches:
-            entry = _pitch_entry(brand, data, p)
-            clash = next((taken.get(k) or made.get(k) for k in _subject_keys(entry) if k in taken or k in made), None)
+            entry, shared = _pitch_entry(brand, data, p), ()
+            if str(p.get("repeat_of") or "").strip():
+                marks, shared = made_again(brand, p["repeat_of"])
+                entry.update(marks)
+            clash = next((taken.get(k) or made.get(k) for k in _subject_keys(entry)
+                          if k in taken or (k in made and k not in shared)), None)
             if clash:
                 skipped.append((entry["title"], "already covered in %s" % clash))
                 continue
@@ -366,8 +397,25 @@ OPENING_FIELDS = (("opening_picture", "what is seen first ('opening_picture')"),
                   ("hook_pattern", "which opening pattern it uses ('hook_pattern')"))
 
 
+def _surprises(brand, title, given):
+    """The facts that beat what a viewer expects: [{"fact", "source"}]. Each needs a source somebody can open."""
+    from smf.studio import topics
+    out = []
+    for row in given if isinstance(given, list) else [given] if given else []:
+        row = row if isinstance(row, dict) else {"fact": row}
+        fact, source = (" ".join(str(row.get(k) or "").split()) for k in ("fact", "source"))
+        found = topics.resolve_source_ref(brand, source)
+        if not fact or not found["ok"] or found["kind"] == "note":
+            raise ManifestError("The pitch '%s' has a surprising fact ('%s') that does not point to where it is recorded. "
+                                "Each one is a 'fact' and its 'source' (fact:<id>, proof:<id> or a file in the brand's "
+                                "folder), or it is left out. Nothing was saved." % (title, fact))
+        out.append({"fact": fact, "source": source})
+    return out
+
+
 def _pitch_entry(brand, data, pitch):
-    from smf.scripts.brief import normalise_job
+    from smf.scripts import phrases                          # late: it brings the checker and the video tools with it
+    from smf.scripts.brief import as_lines, normalise_job
     from smf.studio import topics
 
     if not isinstance(pitch, dict) or not str(pitch.get("title") or "").strip():
@@ -388,6 +436,8 @@ def _pitch_entry(brand, data, pitch):
     if not found["ok"]:
         raise ManifestError("The pitch '%s' points to '%s', but %s. Nothing was saved."
                             % (title, source_ref, found["detail"]))
+    # Only a NEW pitch is asked for this. Nothing that reads, approves or writes a saved one looks for it.
+    take, take_ref = phrases.take(brand, "The pitch '%s'" % title, pitch.get("take"), pitch.get("take_ref"), source_ref)
     track = data.get("track")
     topic_id, body = str(pitch.get("topic_id") or "").strip(), str(pitch.get("body") or "").strip()
     if track == "recording" and not body:
@@ -414,7 +464,10 @@ def _pitch_entry(brand, data, pitch):
     return {"id": "", "slug": P.slugify(pitch.get("slug") or title), "title": title, "status": "pitched",
             "job": job, "speaker": speaker, "type": kind, **chosen, "pillar": str(pitch.get("pillar") or ""),
             "topic_id": topic_id, "body": body, "source_ref": source_ref,
-            "source_is_checkable": found["kind"] != "note",
+            "source_is_checkable": found["kind"] != "note", "proof_ids": as_lines(pitch.get("proof_ids")),
+            "take": take, "take_ref": take_ref, "learn_from": as_lines(pitch.get("learn_from")),
+            "testing": " ".join(str(pitch.get("testing") or "").split()),
+            "surprises": _surprises(brand, title, pitch.get("surprises")),
             "hook": str(pitch.get("hook") or "").strip(), "angle": str(pitch.get("angle") or "").strip(),
             "hook_pattern": str(pitch.get("hook_pattern") or "").strip(),
             "opening_picture": " ".join(str(pitch.get("opening_picture") or "").split()),    # becomes one Show: line

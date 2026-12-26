@@ -789,6 +789,34 @@ class TestPlanningAroundWhatIsThere(BatchCase):
         self.assertEqual((code, self.day("a")), (0, "2099-01-06"), said)
         self.assertIn("2099-01-05", said)
 
+    def test_two_batches_nobody_has_approved_yet_never_share_a_minute(self):
+        self.batch(self.post("a", platform="instagram", topic="t1"), self.post("b", platform="instagram", topic="t2"))
+        self.batch(self.post("c", platform="instagram", topic="t3"), self.post("d", platform="instagram", topic="t4"), name="week-2")
+        self.plan()
+        self.assertEqual(self.cli("schedule", "--batch", "week-2", "--start", "2099-01-05")[0], 0)
+        days = lambda: [p.scheduled_time_local[:10] for name in ("week-1", "week-2") for p in self.saved(name).values()]
+        self.assertEqual(sorted(days()), ["2099-01-05", "2099-01-06", "2099-01-07", "2099-01-08"])
+        self.plan()                                                         # planning the first one again goes around the second
+        self.assertEqual(len(set(days())), 4)
+        posts = list(self.saved("week-2").values())
+        for p in posts:
+            p.status = "rejected"
+        P.save_batch(posts, self.path("week-2"))
+        self.assertNotIn("goes around it", self.plan()[1])                  # turned down, so its days are free again
+
+    def test_a_video_on_a_chosen_day_keeps_its_subject_off_the_other_accounts_that_day(self):
+        video = dict(topic="t1", shape="short-video", media_paths=["a.mp4"])
+        self.batch(self.post("a", platform="instagram", status="approved", chosen_day=True, scheduled_time_local="2099-01-05 06:30",
+                             scheduled_time_iso="2099-01-05T11:30:00Z", **video), self.post("b", platform="facebook", **video))
+        code, said = self.plan()
+        self.assertEqual((code, self.day("a"), self.day("b")), (0, "2099-01-05", "2099-01-06"), said)
+
+    def test_a_chosen_day_that_has_passed_is_said_and_gets_a_new_one(self):
+        self.batch(self.post("a", platform="instagram", status="approved", chosen_day=True, scheduled_time_local="2025-01-05 06:30", scheduled_time_iso="2025-01-05T11:30:00Z"))
+        said = self.plan()[1]
+        self.assertIn("Tell the person: a (2025-01-05 06:30)", said)
+        self.assertEqual((self.day("a"), self.saved()["a"].chosen_day), ("2099-01-05", False))
+
     def test_a_booked_short_holds_its_minute_and_not_the_day(self):
         booked = self.post("z", platform="instagram", status="scheduled", shape="short-video", scheduled_time_local="2099-01-05 06:30")
         P.save_batch([booked], self.path("shorts-1"))

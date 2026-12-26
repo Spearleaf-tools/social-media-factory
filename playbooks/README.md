@@ -25,6 +25,7 @@ wanting to add one, it belongs in a brand file instead.
 | `short-form-video.md` | Reels, TikTok, Shorts and Facebook Reels under 60 seconds | The script writer |
 | `youtube-longform.md` | YouTube videos of roughly 5 to 20 minutes | The YouTube planner and script writer |
 | `hooks.md` | First lines and first seconds, as fill-in patterns | The writer, for every opening |
+| `topics-and-pillars.md` | How to choose pillars and topics, check that a topic is worth making, and turn it into an idea. Craft, so it carries no date | The planner, before proposing topics |
 | `why-things-spread.md` | The reasons people save, send and reply | The planner, when choosing an angle |
 | `visual-formats.md` | The range of image formats, from polished to raw, and the rotation rule | The planner, when choosing a visual |
 | `full-edit.md` | A clip designed from its first frame to its last, for a brand whose settings ask for it | Whoever designs graphics for a clip |

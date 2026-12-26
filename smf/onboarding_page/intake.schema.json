@@ -1476,6 +1476,10 @@
                   "value": {
                     "type": "string"
                   },
+                  "owner_view": {
+                    "type": "string",
+                    "about": "optional: what is really going on, in the person's own words. Never a myth, never a checked fact"
+                  },
                   "status": {
                     "type": "string",
                     "enum": [
@@ -1951,6 +1955,180 @@
                 }
               },
               "about": "what customers would do if they didn't exist"
+            },
+            "goal_target": {
+              "type": "object",
+              "required": [
+                "status"
+              ],
+              "properties": {
+                "number": {
+                  "type": "string"
+                },
+                "by": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "confirmed",
+                    "skipped",
+                    "unconfirmed",
+                    "for_chat"
+                  ]
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "typed",
+                    "draft",
+                    "draft-edited"
+                  ]
+                },
+                "origin": {
+                  "type": "string",
+                  "enum": [
+                    "website",
+                    "document",
+                    "chat",
+                    "person",
+                    "starter-pack",
+                    "description",
+                    "brand"
+                  ],
+                  "about": "where the content came from (source says how the text was entered)"
+                }
+              },
+              "about": "the one number that would make 90 days worth it, and the date; never the goal itself"
+            },
+            "needs_explaining": {
+              "type": "object",
+              "required": [
+                "status"
+              ],
+              "properties": {
+                "value": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "confirmed",
+                    "skipped",
+                    "unconfirmed",
+                    "for_chat"
+                  ]
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "typed",
+                    "draft",
+                    "draft-edited"
+                  ]
+                },
+                "origin": {
+                  "type": "string",
+                  "enum": [
+                    "website",
+                    "document",
+                    "chat",
+                    "person",
+                    "starter-pack",
+                    "description",
+                    "brand"
+                  ],
+                  "about": "where the content came from (source says how the text was entered)"
+                }
+              },
+              "about": "does a buyer need it explained before they would want it"
+            },
+            "customer_room": {
+              "type": "object",
+              "required": [
+                "status"
+              ],
+              "properties": {
+                "value": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "confirmed",
+                    "skipped",
+                    "unconfirmed",
+                    "for_chat"
+                  ]
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "typed",
+                    "draft",
+                    "draft-edited"
+                  ]
+                },
+                "origin": {
+                  "type": "string",
+                  "enum": [
+                    "website",
+                    "document",
+                    "chat",
+                    "person",
+                    "starter-pack",
+                    "description",
+                    "brand"
+                  ],
+                  "about": "where the content came from (source says how the text was entered)"
+                }
+              },
+              "about": "how many new customers they could take on"
+            },
+            "watches": {
+              "type": "object",
+              "required": [
+                "status"
+              ],
+              "properties": {
+                "value": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "confirmed",
+                    "skipped",
+                    "unconfirmed",
+                    "for_chat"
+                  ]
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "typed",
+                    "draft",
+                    "draft-edited"
+                  ]
+                },
+                "origin": {
+                  "type": "string",
+                  "enum": [
+                    "website",
+                    "document",
+                    "chat",
+                    "person",
+                    "starter-pack",
+                    "description",
+                    "brand"
+                  ],
+                  "about": "where the content came from (source says how the text was entered)"
+                }
+              },
+              "about": "who else the buyer watches; who inspires the owner is influences"
             },
             "journey": {
               "type": "object",

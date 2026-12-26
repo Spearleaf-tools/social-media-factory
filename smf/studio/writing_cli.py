@@ -23,6 +23,7 @@ import sys
 from datetime import datetime
 
 from smf import brands
+from smf.scripts import manifest
 from smf.studio import contract as contract_mod
 from smf.studio import grounding
 from smf.studio import journal as journal_mod
@@ -167,6 +168,8 @@ def cli_topics(args):
     parsers["add"].add_argument("--source-ref", default="", help="where in the brand's own material this comes from")
     parsers["add"].add_argument("--lane", choices=topics_mod.LANES, help="default: evergreen")
     parsers["add"].add_argument("--replaces", metavar="ID", help="the topic in this run that was sent back and that this reworks")
+    parsers["add"].add_argument("--repeats", metavar="PIECE", default="",
+                                help="made again on purpose: the brand's own earlier script (batch/number) or topic (its id)")
     parsers["add"].add_argument("--pillar", default="")
     parsers["add"].add_argument("--proof", nargs="*", default=[])
     parsers["add"].add_argument("--note", default="")
@@ -196,11 +199,14 @@ def cli_topics(args):
             for t in rows:
                 print("%-9s %-10s %s  <- %s  (id: %s)" % (t.get("status"), t.get("lane"), t.get("title"),
                                                           t.get("source_ref") or "NO SOURCE", t.get("topic_id")))
+                if t.get("made_again"):
+                    print("          Made again on purpose: %s" % t["made_again"])
             return 0
+        again = manifest.made_again(brand, a.repeats)[0] if a.action == "add" and a.repeats.strip() else {}
         if a.action == "add" and a.replaces:
             topic, warnings = topics_mod.rework_topic(brand, a.run, a.replaces, {
                 "title": a.title.strip(), "source_ref": a.source_ref.strip(), "lane": a.lane, "pillar": a.pillar,
-                "proof_ids": a.proof, "note": a.note, "inspired_by": a.inspired_by})
+                "proof_ids": a.proof, "note": a.note, "inspired_by": a.inspired_by, **again})
             print("Reworked: '%s' takes the place of %s in the run '%s' (proposed)." % (topic["title"], a.replaces, a.run))
             for w in warnings:
                 print("Note: " + w)
@@ -208,7 +214,7 @@ def cli_topics(args):
         if a.action == "add":
             topic = topics_mod.new_topic(a.title, source_ref=a.source_ref, lane=a.lane or "evergreen", pillar=a.pillar,
                                          proof_ids=a.proof, note=a.note, inspired_by=a.inspired_by)
-            added, warnings = topics_mod.add_topics(brand, a.run, [topic])
+            added, warnings = topics_mod.add_topics(brand, a.run, [dict(topic, **again)])
             print("Added '%s' to the run '%s' as %s (proposed)." % (a.title, a.run, added[0]))
             if not a.source_ref:
                 print("It has no source yet, so it cannot be approved until it says where it comes from.")

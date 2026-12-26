@@ -331,7 +331,7 @@ def _summary(brand_id):
     print("Summary: %s" % path)
     print("Show it to them at: %ssummary/%s/" % (door.URL, brand_id))
     if door.who_has() != "us":
-        print("Mission Control is not open, so open it first: factory.py boards")
+        print("The Social Media Factory is not open, so open it first: factory.py boards")
     return 0
 
 

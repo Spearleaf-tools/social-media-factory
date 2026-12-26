@@ -56,6 +56,9 @@ It opens in Mission Control (`http://127.0.0.1:8630/`), the one address for ever
 It is one page with every post, script, clip, long video, film and topic idea by where it stands,
 with the same next step on top. The **review** skill says how to run it.
 
+**If they want advice, not a thing made** ("I'm stuck", "coach me", "is this a good plan?", "why did
+this do badly?", "what would you change?"): the **coach** skill, at any step.
+
 ## 3. Ask what they want to make
 
 Ask one question: **"What do you want to make today?"** Use the same menu when they ask "what can

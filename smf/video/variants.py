@@ -65,10 +65,11 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 import time
 
 from smf.video import cutlist, edit_rules, gate, overlays, sounds
-from smf.video.common import (TRANSCRIPT_FILE, Transcript, VideoError, as_brand, fmt_ts, has_audio, locate, outrun, output_dir,
+from smf.video.common import (SAVING_AT_ONCE, TRANSCRIPT_FILE, Transcript, VideoError, as_brand, fmt_ts, has_audio, locate, one_by_one, outrun, output_dir,
                               probe_duration, probe_fps, probe_shape, programs, read_json, resolve, run,
                               transcriptions_dir, words_in_clip, write_json_atomic)
 from smf.brands import replace_patiently
@@ -1042,6 +1043,13 @@ def level_sound(ff, source, job, scratch):
     raise VideoError("the sound could not be levelled without its peaks distorting")
 
 
+def _sized(recipe, have, want):
+    """The filters that bring a crop to its size, and its colours. The colours are half the work of a version, so they are done
+    while the picture is small: before it is enlarged, or after it is made smaller. Nobody can see the difference."""
+    size, grade = ["scale=%d:%d:flags=lanczos" % want, "setsar=1"], [GRADE[recipe["grade"]]] if GRADE[recipe["grade"]] else []
+    return grade + size if have[0] * have[1] < want[0] * want[1] else size + grade
+
+
 def build_command(ff, source, working, job):
     """The video program's arguments for ONE version, as a list (paths are never pasted into a
     string). `job` holds everything already decided: the slice, the dials, the overlays.
@@ -1066,9 +1074,7 @@ def build_command(ff, source, working, job):
     chain = ["crop=%d:%d:%d:%d" % (crop["w"], crop["h"], crop["x"], crop["y"])]
     if recipe["mirror"]:
         chain.append("hflip")
-    chain += ["scale=%d:%d:flags=lanczos" % (vw, vh), "setsar=1"]
-    if GRADE[recipe["grade"]]:
-        chain.append(GRADE[recipe["grade"]])
+    chain += _sized(recipe, (crop["w"], crop["h"]), (vw, vh))
     if recipe["vignette"]:
         chain.append(VIGNETTE)
     if (vw, vh) != (overlays.CANVAS_W, overlays.CANVAS_H):
@@ -1142,7 +1148,7 @@ def _footage_again(source, job, g, crop, size, index, high=0):
     begin = max(0.0, g["start"] * recipe["speed"] + job["head"] - 0.1)
     seconds = g["end"] * recipe["speed"] + job["head"] + 0.2 - begin
     chain = ["crop=%d:%d:%d:%d" % (w, h, x, y)] + (["hflip"] if recipe["mirror"] else [])
-    chain += ["scale=%d:%d:flags=lanczos" % (ww, wh), "setsar=1"] + ([GRADE[recipe["grade"]]] if GRADE[recipe["grade"]] else [])
+    chain += _sized(recipe, (w, h), (ww, wh))
     gap = high - wh
     if 0 < gap <= wh // 3:              # the footage ends a little too soon: its last part is mirrored, not left as a bar
         chain.append("pad=%d:%d,fillborders=bottom=%d:mode=mirror" % (ww, wh + gap, gap))
@@ -1266,7 +1272,7 @@ def render_variants(brand, recording, clip_ids=None, versions=None, preview=Fals
                                                                         ", ".join(sorted(known))))
     only_versions = {v.lower() for v in versions} if versions else None
     logged = {(e.get("clip"), e.get("version"), bool(e.get("preview"))): e for e in load_log(brand, recording)}
-    result = {"made": [], "already": [], "waiting": [], "failed": []}
+    result, to_make = {"made": [], "already": [], "waiting": [], "failed": []}, []
 
     for clip in manifest["clips"]:
         if wanted is not None and clip["id"].upper() not in wanted:
@@ -1314,20 +1320,31 @@ def render_variants(brand, recording, clip_ids=None, versions=None, preview=Fals
                 result["failed"].append({"clip": clip["id"], "version": "", "why": str(e)})
                 say("%s  could not be made: %s" % (clip["id"], e))
                 break
-            entry = _render_one(brand, ff, clip, v, source, shape, length, fps, printed, left_out, look, final,
-                                as_preview, signed, keep_scratch, graphics)
-            shown = {"shown": _as_watched(brand, recording, report, clip["report_entry"])} if as_preview else {}
+            to_make.append((clip, v, now, as_preview, (source, shape, length, fps, printed, left_out, look, final, as_preview, signed,
+                                                       keep_scratch, graphics)))
+
+    def make(job):
+        clip, v, now, as_preview, how = job
+        entry = _render_one(brand, ff, clip, v, *how)
+        shown = {"shown": _as_watched(brand, recording, report, clip["report_entry"])} if as_preview else {}
+        with _RECORDING:                                            # at once: a run that is stopped leaves no new file beside its old record
             _save_log(brand, recording, [dict(entry, made_of=now, **shown)])
-            if entry["status"] == "ok":
-                result["made"].append(entry["file"])
-                say("%s %s  %s  %s%s" % (clip["id"], v["version"], v["recipe"]["id"], fmt_ts(entry["duration"]),
-                                         "  PREVIEW" if as_preview else ""))
-            else:
-                result["failed"].append({"clip": clip["id"], "version": v["version"], "why": entry["why"]})
-                say("%s %s  could not be made: %s" % (clip["id"], v["version"], entry["why"]))
+        return entry
+    for (clip, v, _now, as_preview, _how), entry in zip(to_make, one_by_one(make, to_make, SAVING_AT_ONCE)):
+        if entry["status"] == "ok":
+            result["made"].append(entry["file"])
+            say("%s %s  %s  %s%s" % (clip["id"], v["version"], v["recipe"]["id"], fmt_ts(entry["duration"]),
+                                     "  PREVIEW" if as_preview else ""))
+        else:
+            result["failed"].append({"clip": clip["id"], "version": v["version"], "why": entry["why"]})
+            say("%s %s  could not be made: %s" % (clip["id"], v["version"], entry["why"]))
     if not (result["made"] or result["already"] or result["waiting"] or result["failed"]):
         raise VideoError("Nothing matched what was asked for, so nothing was made.")
     return result
+
+
+# Versions are made a few at a time. The brand's fonts and the record of what was made are shared by all of them.
+_DRAWING, _RECORDING = threading.Lock(), threading.Lock()
 
 
 class _CannotStart(VideoError):
@@ -1367,18 +1384,20 @@ def _render_one(brand, ff, clip, v, source, shape, length, fps, printed, left_ou
     try:
         words = [w for w in retimed(printed, head, recipe["speed"], length_out)      # a graphic with its own words speaks for itself
                  if not any(g.get("speaks") and g["start"] <= (w["start"] + w["end"]) / 2.0 < g["end"] for g in graphics)]
-        lines = overlays.caption_lines(words, fits=overlays.caption_fits(look)) if words else []
+        with _DRAWING:
+            lines = overlays.caption_lines(words, fits=overlays.caption_fits(look)) if words else []
         joins = [round((j - head) / recipe["speed"], 3) for j in piece_joins(clip["report_entry"])
                  if head < j < length - tail]
         crop = crop_for(shape, recipe["format"], clip["framing"], recipe["zoom"])
         card = not (clip.get("motion") or {}).get("opens")           # a graphic that carries the card's words replaces it
-        ov = overlays.compose(look, recipe["format"], scratch, on_screen_text=clip["on_screen_text"] if card else "",
-                              lower_third=clip["lower_third"] if card else "", disclaimer=clip["disclaimer"] if on_screen else "",
-                              need_disclaimer=on_screen,
-                              preview_for=(clip.get("sign_off_by") or "") if as_preview else None,
-                              lines=lines, duration=length_out, joins=joins, face=crop["face"],
-                              hook_hold=overlays.GRAPHICS_HOOK_HOLD if graphics else overlays.HOOK_HOLD,
-                              stamp_low=bool((clip.get("motion") or {}).get("full")))
+        with _DRAWING:
+            ov = overlays.compose(look, recipe["format"], scratch, on_screen_text=clip["on_screen_text"] if card else "",
+                                  lower_third=clip["lower_third"] if card else "", disclaimer=clip["disclaimer"] if on_screen else "",
+                                  need_disclaimer=on_screen,
+                                  preview_for=(clip.get("sign_off_by") or "") if as_preview else None,
+                                  lines=lines, duration=length_out, joins=joins, face=crop["face"],
+                                  hook_hold=overlays.GRAPHICS_HOOK_HOLD if graphics else overlays.HOOK_HOLD,
+                                  stamp_low=bool((clip.get("motion") or {}).get("full")))
         strip = ov.layer("captions")
         if strip and any(g["stage"][3] > strip.y - overlays.GAP for g in graphics):
             raise VideoError("the captions would sit over the words of a graphic. Plan it again")

@@ -431,7 +431,7 @@ def _steps(brand, posts, unreadable, c, archive, archive_bad, now):
 
     def results():
         if archive:
-            return DONE, "numbers saved for %s" % _n(len(R.latest_by_post(archive)), "post")
+            return DONE, "numbers saved for %s" % _n(len(archive), "post")
         return (UNKNOWN, "the saved results could not be read") if archive_bad else (NOT_YET, "")
 
     steps = []
@@ -489,7 +489,7 @@ def overview(brand, now=None):
 
     posts, unreadable = _batches(brand)
     marks, marks_bad = H.read_marks(brand)
-    archive, archive_bad = R.load_archive(brand)
+    archive, archive_bad, have_results = R.latest_saved(brand)
     c = dict.fromkeys(COUNTS, 0)
     for batch, p in posts:
         key = _bucket(p, by_hand, now)
@@ -563,7 +563,6 @@ def overview(brand, now=None):
                                                    provider, live=None, claims=claims)
             out["problems"].extend({"code": "link-accounts", "what": what} for what in _account_problems(brand, identity, platform, found, reasons))
 
-    have_results = {str(r.get("provider_post_id")) for r in archive if r.get("provider_post_id")}
     no_results = [op for op in ops if op.get("state") in WENT and _when(op.get("scheduled_time_iso"))
                   and now - timedelta(days=14) < _when(op["scheduled_time_iso"]) < now - timedelta(hours=24)
                   and str(op.get("provider_post_id") or "") not in have_results]

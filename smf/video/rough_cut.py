@@ -35,9 +35,10 @@ import hashlib
 import os
 import re
 import tempfile
+import threading
 
 from smf.video import cutlist, gate
-from smf.video.common import (CUT_LIST_FILE, SOUND_FROM_ZERO, SQUARE_PIXELS, Transcript, VideoError, as_brand, cut_mark, file_stamp, fmt_ts,
+from smf.video.common import (CUT_LIST_FILE, LISTENING_AT_ONCE, PACKED, SAVING_AT_ONCE, SOUND_FROM_ZERO, SQUARE_PIXELS, Transcript, VideoError, as_brand, cut_mark, file_stamp, fmt_ts, several,
                               fps_text, has_audio, join_parts, locate, merge_report, output_dir, probe_duration,
                               probe_fps, probe_shape, programs, resolve, run, stream_of, to_ordinary_colour,
                               tokens_of, usable_part, write_json_atomic)
@@ -226,24 +227,28 @@ def find_silences(source, win_start, win_end):
     return out
 
 
-_model = {}
+_model, _LOADING = {}, threading.Lock()                # several clips can ask for it at the same moment
+# Two threads for each clip: this model is so small that more of them wait for each other, and on a busy computer that makes it
+# many times slower. The words and their times come out the same.
+EARS = {"cpu_threads": 2, "num_workers": LISTENING_AT_ONCE}
 
 
 def speech_model():
     """The small local speech model, loaded once. It is used to CHECK and to LINE UP, never as the
     transcript of record. Returns None when it cannot be loaded; callers decide what that means."""
-    if "m" not in _model:
-        os.environ.setdefault("HF_HUB_VERBOSITY", "error")            # it needs no account; do not nag for one
-        os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
-        try:
-            from faster_whisper import WhisperModel
+    with _LOADING:
+        if "m" not in _model:
+            os.environ.setdefault("HF_HUB_VERBOSITY", "error")            # it needs no account; do not nag for one
+            os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
             try:
-                _model["m"] = WhisperModel("base", device="cpu", compute_type="int8", local_files_only=True)
+                from faster_whisper import WhisperModel
+                try:
+                    _model["m"] = WhisperModel("base", device="cpu", compute_type="int8", local_files_only=True, **EARS)
+                except Exception:
+                    _model["m"] = WhisperModel("base", device="cpu", compute_type="int8", **EARS)     # first use: fetch it once
             except Exception:
-                _model["m"] = WhisperModel("base", device="cpu", compute_type="int8")     # first use: fetch it once
-        except Exception:
-            _model["m"] = None
-    return _model["m"]
+                _model["m"] = None
+        return _model["m"]
 
 
 def listen_with_model(source):
@@ -298,12 +303,11 @@ class Snapper(object):
                 groups.append(group)
                 group = [s]
         groups.append(group)
-        for g in groups:
-            a = max(0.0, g[0] - CLUSTER_CTX)
-            b = min(self.duration, g[-1] + STAMP_SLACK + CLUSTER_CTX)
+        spans = [(max(0.0, g[0] - CLUSTER_CTX), min(self.duration, g[-1] + STAMP_SLACK + CLUSTER_CTX)) for g in groups]
+        for (a, b), g in zip(spans, groups):
             if say:
                 say("  listening to %s - %s (%d cut point%s)" % (fmt_ts(a), fmt_ts(b), len(g), "" if len(g) == 1 else "s"))
-            self.windows.append((a, b, self.listen(a, b), self.silences(a, b)))
+        self.windows += several(lambda span: (*span, self.listen(*span), self.silences(*span)), spans, LISTENING_AT_ONCE)
 
     def near(self, stamp):
         for a, b, words, silences in self.windows:
@@ -453,7 +457,7 @@ def encode_part(source, start, end, out_path, fps, height=0, fade=CROSSFADE):
     try:
         run([ff, "-y", "-hide_banner", "-loglevel", "error", "-noaccurate_seek", "-ss", "%.3f" % start, "-i", source,
              "-filter_complex", graph, "-map", "[v]", "-map", "[a]", "-map_metadata", "-1",
-             "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p"]
+             "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p"]      # as close to the recording as fast at 18, in half the time
             + list(PART_SOUND) + ["-t", "%.6f" % dur, working], "encode %s - %s" % (fmt_ts(start), fmt_ts(end)))
         replace_patiently(working, out_path)
     finally:
@@ -465,7 +469,20 @@ def part_name(source, start, end, fps, height=0):
     # Everything that shapes the result is in the name: without the height a small part would be silently
     # reused for a full-size rebuild, and without the source a replaced video would never be cut again.
     made_from = hashlib.sha1(("%s|%s" % (file_stamp(source), fps_text(fps))).encode("utf-8")).hexdigest()[:10]
-    return "part-%010.3f-%010.3f%s-%s.mov" % (start, end, ("-h%d" % height) if height else "", made_from)
+    return "part-%010.3f-%010.3f%s-%s%s" % (start, end, ("-h%d" % height) if height else "", made_from, PACKED)
+
+
+def make_parts(source, wanted, fps, height=0, fade=CROSSFADE):
+    """Make the parts that are not there yet, a few at a time. `wanted` is [(start, end, path, whose)]; two clips can share one."""
+    missing = {path: (a, b, whose) for a, b, path, whose in wanted if not usable_part(path, part_seconds(a, b, fps), 0.02)}
+
+    def make(one):
+        path, (a, b, whose) = one
+        try:
+            encode_part(source, a, b, path, fps, height, fade)
+        except VideoError as e:
+            raise VideoError("Clip %s: %s" % (whose, e))
+    several(make, missing.items(), SAVING_AT_ONCE)
 
 
 # ----------------------------------------------------------------------------- the whole job
@@ -546,6 +563,10 @@ def rough_cut(brand, recording, cut_list_path=None, only=None, dry_run=False, li
               "on_camera": policy.on_camera(), "kept_out": policy.off_camera(), "listened_with": listened_with,
               "dry_run": bool(dry_run), "alarm": alarm, "clips": []}
 
+    if not dry_run:
+        say("Cutting %d clip%s out of the recording..." % (len(planned), "" if len(planned) == 1 else "s"))
+        make_parts(source, [(*s["cut"], os.path.join(parts_dir, part_name(source, *s["cut"], fps=fps, height=height)), item["clip"].id)
+                            for item in planned for s in item["segments"]], fps, height)
     for item in planned:
         clip, segments = item["clip"], item["segments"]
         expected = sum(s["cut"][1] - s["cut"][0] for s in segments)
@@ -571,12 +592,7 @@ def rough_cut(brand, recording, cut_list_path=None, only=None, dry_run=False, li
         if dry_run:
             entry["status"] = "planned"
         else:
-            parts = []
-            for s in entry["segments"]:
-                p = os.path.join(out_dir, *s["part"].split("/"))
-                if not usable_part(p, part_seconds(*s["cut"], fps), 0.02):
-                    encode_part(source, s["cut"][0], s["cut"][1], p, fps, height)
-                parts.append(p)
+            parts = [os.path.join(out_dir, *s["part"].split("/")) for s in entry["segments"]]
             final = os.path.join(out_dir, entry["file"])
             join_parts(parts, final, "join clip %s" % clip.id, JOINED_SOUND)
             actual = probe_duration(final)

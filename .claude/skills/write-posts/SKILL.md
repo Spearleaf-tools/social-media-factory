@@ -25,6 +25,8 @@ platform's mechanics (length, how the first line works, links, hashtags), the sh
 by beat, the ending that fits the job, the brand's style rules and never-mention list, and
 **every fact you are allowed to use** with its source.
 
+When it has "What they changed in earlier drafts", read that before you write, and write the way the "After" side reads.
+
 **2. Write it. The contract is the whole world.**
 - Use only facts, numbers, names and stories that are in the contract or that the person told
   you in this conversation. If you need something that is not there, **ask them**; do not fill
@@ -75,7 +77,7 @@ suits the job.
 1. `factory.py posts schedule --brand <id> --batch <batch> --start <YYYY-MM-DD>` plans the days:
    one subject, one account per day, rotating, so their feeds never all say the same thing at
    once. Timely (news lane) posts go out on the first day. Nothing is sent; these are planned
-   times only. Days that already hold an approved or booked post on the same account are left alone, and
+   times only. Days that already hold a post on the same account are left alone, in any batch, approved yet or not, and
    posts that were turned down or are being remade get no day: plan again when a remade one is back.
 2. Instagram posts need a picture before they can be approved. Offer visuals for the batch
    (**make-visuals**), then attach them:

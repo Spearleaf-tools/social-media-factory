@@ -2,7 +2,7 @@
 
     factory.py channels --brand <id>                       one brand
     factory.py channels --all                              every brand here
-    factory.py channels --all --daily 08:30                the same look every day (off until someone turns it on)
+    factory.py channels --all --daily 08:30                the same look every day (on by itself from the first connected account)
 
 It looks at EVERY post on each linked account, not only the ones the Factory booked, and only reads:
 
@@ -244,6 +244,9 @@ def _one(brand_id, notices, patience=1):
         if A.provider_name(brand) == "none":
             print("%s posts by hand, with no scheduling service, so there is nothing to check." % brand.name)
             return None
+        if patience > 1 and not brand.targets(connected_only=True):     # by itself: not a daily alarm about nothing
+            print("%s has no account connected yet, so there is nothing to check." % brand.name)
+            return None
         result = check(brand, A.open_provider(brand, allow_writes=False), sleep=lambda s: time.sleep(s * patience))
         print(describe(result))
         notices.extend(filter(None, [in_short(result)]))
@@ -280,6 +283,9 @@ def cli_channels(args):
         if a.all:
             print(nothing + ".")
         notices, codes = [nothing], [COULD_NOT]
+    if a.service:                                           # what is new was just fetched: file it for the Map
+        from smf.board_all import map_sort
+        map_sort.morning(ids)
     if a.service and notices:
         notify.show("Channel check", "%s. Ask your AI assistant to check the channels." % ". ".join(notices))
     return max(codes)                                       # could not look, then needs a look, then fine

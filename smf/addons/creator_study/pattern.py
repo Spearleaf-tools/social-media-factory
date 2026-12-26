@@ -34,6 +34,8 @@ KINDS = {
                                 "points to something to get or buy", "leads back to the opening",
                                 "stops when the point is made")),
 }
+# Free words, for searching across studies (cards.py). Optional: notes made before these existed have none of them.
+EXTRAS = {"topic": "the topic", "angle": "the angle", "sound": "what the sound does", "missed": "what it missed"}
 PICTURE_KINDS = ("made_as", "camera")                     # cannot be answered from words alone
 _NEVER_SAY = re.compile(r"\b(?:always|never|every (?:single )?(?:video|one|time)|all of (?:them|the videos))\b", re.I)
 
@@ -61,12 +63,22 @@ def blank(video, words):
                 "theirs": [FILL], "_theirs": "Every claim, number, story, result, product and name in it that belongs to "
                                              "this creator, one short line each. An empty list if there is none.",
                 "why_it_probably_worked": FILL, "_why": "Your opinion, in a sentence or two. The page says it is one."})
+    out.update({k: FILL for k in EXTRAS})
+    out["_extras"] = ("In your own words, never theirs. topic: three to five words (\"bread\" is a category, \"why sourdough "
+                      "comes out flat\" is a topic). angle: why this one and not the ten others on it. sound: what the sound "
+                      "does (voice only, music under the voice, a sound that marks a cut). You cannot hear it from stills "
+                      "and words, so say what was not heard. missed: what it left out, or what a viewer would still wonder.")
     return out
 
 
 # ----------------------------------------------------------------------------- checking them
 def _filled(value):
     return isinstance(value, str) and bool(value.strip()) and FILL not in value
+
+
+def extra(note, key):
+    """One of the EXTRAS, or "" when it was never written."""
+    return note[key].strip() if _filled(note.get(key)) else ""
 
 
 def _number(value):
@@ -142,6 +154,11 @@ def problems_in(note, words):
     if not isinstance(theirs, list) or not all(_filled(t) for t in theirs):
         out.append("theirs lists what belongs to the creator, one line each (an empty list if there is nothing)")
     part(note, "why_it_probably_worked", "why it probably worked")
+    for key, label in EXTRAS.items():
+        if note.get(key, FILL) != FILL:
+            part(note, key, label)
+    if extra(note, "topic") and not 3 <= numbers.word_count(note["topic"]) <= 5:
+        out.append("the topic is three to five words: \"bread\" is a category, \"why sourdough comes out flat\" is a topic")
     return out
 
 
@@ -164,6 +181,9 @@ def notes_of(brand, folder, videos, choices):
                 hints.append("%s needs more than one person (%s). Set it aside unless they can film that." % (n, note["needs"]))
             if note["words_only"]:
                 hints.append("%s was studied from its words only. Nobody looked at the picture." % n)
+            empty = [label for key, label in EXTRAS.items() if note.get(key) == FILL]
+            if empty:
+                hints.append("%s does not say %s yet." % (n, ", ".join(empty)))
     if not good and not problems:
         problems.append("Nothing has been laid out to study yet. Look at some videos first.")
     return good, problems, hints

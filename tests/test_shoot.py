@@ -83,7 +83,8 @@ class ShootCase(unittest.TestCase):
         self.addCleanup(p.stop)
         M.create_batch(self.brand, BATCH)
         M.add_pitches(self.brand, BATCH, [{"title": s["title"], "job": "trust", "speaker": "person",
-                                           "source_ref": "said at the counter"} for s in SCRIPTS.values()])
+                                           "source_ref": "said at the counter",
+                                           "take": "Watch the dough, not the clock.", "take_ref": "Brand/voice-samples.md"} for s in SCRIPTS.values()])
         M.set_status(self.brand, BATCH, list(SCRIPTS), "approved")
         for sid, spec in SCRIPTS.items():
             self.write(sid, OPENING % spec)

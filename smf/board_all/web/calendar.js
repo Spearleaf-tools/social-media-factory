@@ -8,14 +8,12 @@ function fcQueue() {
 SCREENS.final = () => {
   const c = current(); if (c && !c.connected) return notConnected(c);
   const q = fcQueue();
-  const head = `<div class="crumbs"><a href="#home">Home</a> / <a href="#pipeline">Pipeline</a> / Final check</div><div class="eyebrow">${esc(scopeName())} · finished videos waiting for your OK to post</div>`;
-  if (!q.length) return `<section class="hero"><div class="hero-in"><div>${head}<h1>Nothing waiting for <em>your OK</em></h1><p class="sub">Finished videos that need a look before they post show up here.</p></div></div></section>${subnav2('final')}<div class="wrap">${emptyHTML('No finished videos to check', 'When your AI has finished a video, it waits here for you to watch it and say OK, before it can be posted.')}</div>`;
+  if (!q.length) return `${hero('Nothing waiting for <em>your OK</em>')}${subnav2('final')}<div class="wrap">${emptyHTML('No finished videos to check', 'When your AI has finished a video, it waits here for you to watch it and say OK, before it can be posted.')}</div>`;
   if (fcIdx >= q.length) fcIdx = q.length - 1;
   const it = q[fcIdx], data = itemCache[it.client + '|' + it.id];
   if (!data) getItem(it.client, it.id).then(render).catch(tryAgain);
   const video = data && data.detail.file;
-  return `<section class="hero" style="padding-bottom:24px"><div class="hero-in"><div>${head}<h1 style="max-width:24ch">Video <em>${fcIdx + 1}</em> of ${q.length}</h1></div>
-      <div class="timebox"><span class="label">Waiting for your OK</span><span class="big num">${q.length} <small>video${q.length === 1 ? '' : 's'}</small></span><button class="btn sm" type="button" id="fcAll">OK ${allOf(q.length)}</button></div></div></section>
+  return `${hero(`Video <em>${fcIdx + 1}</em> of ${q.length} waiting for your OK`, '', `<button class="btn sm" type="button" id="fcAll">OK ${allOf(q.length)}</button>`)}
     ${subnav2('final')}
     <div class="wrap"><div class="rv" data-fcfor="${esc(it.client + '|' + it.id)}" data-fcsha="${data ? esc(data.detail.sha256) : ''}">
       <div><div class="phone"><div class="screen" style="padding:0;display:block">${video ? `<video src="video/${encodeURIComponent(it.client)}?file=${encodeURIComponent(video)}&v=${data.detail.sha256.slice(0, 12)}" controls playsinline preload="metadata" style="width:100%;height:100%;object-fit:contain;display:block;background:#000"></video>` : '<p class="lead" style="padding:20px">Loading…</p>'}</div></div></div>
@@ -42,7 +40,9 @@ function subnav2(active) {
 }
 
 /* ---------- Calendar ---------- */
-let calData = null, calFor = null, calDay = null;
+let calData = null, calFor = null, calDay = null, calMonth = '';       // calMonth: "2027-01", or '' for the month it is now
+const monthWords = (m, how = {month: 'long', year: 'numeric'}) => dayWords(m + '-01', how);
+const monthFrom = (m, step) => { const d = new Date(m + '-01T12:00:00Z'); d.setUTCMonth(d.getUTCMonth() + step); return d.toISOString().slice(0, 7); };
 function failedDays(fs) {
   const ds = [...new Set(fs.map(f => f.day))].sort().map(d => new Date(d + 'T12:00:00').toLocaleDateString('en-US', {month: 'short', day: 'numeric'}));
   return ds.length > 2 ? `${ds[0]} to ${ds[ds.length - 1]}` : ds.join(' and ');
@@ -74,48 +74,65 @@ function pieces(posts) {
 const nets = ps => { const names = [...new Set(ps.map(netName))]; return names.length > 1 ? names.length + ' networks' : names[0]; };
 function dayCell(day, posts) {
   const all = pieces(posts), today = day === calData.today;
-  return `<button class="cday ${posts.length ? 'has' : ''} ${today ? 'today' : day < calData.today ? 'past' : ''}" type="button" data-day="${day}" aria-expanded="${calDay === day}">
+  return `<button class="cday ${posts.length ? 'has' : ''} ${today ? 'today' : day < calData.today ? 'past' : ''} ${day.startsWith(calData.month) ? '' : 'other'}" type="button" data-day="${day}" aria-expanded="${calDay === day}">
     <span class="cdate"><span class="cwd">${dayWords(day, {weekday: 'short'})} </span>${dayWords(day, day === calData.start || day.endsWith('-01') ? {month: 'short', day: 'numeric'} : {day: 'numeric'})}${today ? ' · Today' : ''}</span>
-    ${all.slice(0, 3).map(ps => `<span class="cpost ${ps.every(p => p.status === 'posted') ? 'out' : ps.every(p => p.status === 'by-hand') ? 'hand' : ''}"><b>${esc(ps[0].title || '(no caption)')}</b><small>${dots(scope === 'all' && esc(clientOf(ps[0].client).ini), clock(ps[0]), esc(nets(ps)))}</small></span>`).join('')}
+    ${all.slice(0, 3).map(ps => `<span class="cpost ${ps.every(p => p.status === 'posted') ? 'out' : ps.every(p => p.status === 'by-hand') ? 'hand' : ps.every(p => p.status === 'planned') ? 'plan' : ''}"><b>${esc(ps[0].title || '(no caption)')}</b><small>${dots(scope === 'all' && esc(clientOf(ps[0].client).ini), clock(ps[0]), esc(nets(ps)))}</small></span>`).join('')}
     ${all.length > 3 ? `<small class="cmore">+${all.length - 3} more</small>` : ''}</button>`;
 }
 function captionHTML(p, id) {
   const all = p.caption || '';
   return all.length <= 260 ? `<p class="cap">${esc(all || '(no caption)')}</p>` : fold(id, `<span class="cap short">${esc(all.slice(0, 200))}…</span> <u>Read all of it</u>`, `<p class="cap">${esc(all)}</p>`);
 }
+const giveOf = p => esc(JSON.stringify([p.client, p.batch, p.id, p.rev]));
+// Approved posts that are booked nowhere: any of them can be given this day. It changes the plan on this computer and books nothing.
+function giveHTML(day) {
+  const free = calData.waiting.filter(p => p.day !== day); if (!free.length) return '';
+  const row = p => `<div class="planrow"><div><b>${esc(p.title || '(no caption)')}</b><small>${dots(scope === 'all' && esc(clientOf(p.client).name), esc(netName(p)), esc(p.brand), p.day ? 'now planned for ' + dayWords(p.day, {month: 'short', day: 'numeric'}) : 'no day yet')}</small></div><button class="btn sm" type="button" data-give="${giveOf(p)}" data-on="${day}">Put it on this day</button></div>`;
+  return `<div class="cpiece"><h3>Approved posts you can put here</h3><div class="box snug">${free.slice(0, 5).map(row).join('')}</div>${free.length > 5 ? fold('give|' + day, `${free.length - 5} more`, free.slice(5).map(row).join('')) : ''}</div>`;
+}
 function dayOpen(day, posts) {                               // opens right under the day that was pressed
-  const past = day < calData.today, booked = posts.some(p => p.status !== 'posted'), brands = [...new Set(posts.map(p => p.client))];
-  const what = past ? booked && 'stuck' : booked ? 'change_day' : 'fill_day', say = what && ask(what, brands.length === 1 ? clientOf(brands[0]) : null).replace('[day]', dayWords(day, LONG_DAY));
+  const past = day < calData.today, booked = posts.some(p => p.status !== 'posted'), planned = posts.some(p => p.status === 'planned'), brands = [...new Set(posts.map(p => p.client))];
+  const what = past ? booked && 'stuck' : planned ? 'book_day' : booked ? 'change_day' : 'fill_day', say = what && ask(what, brands.length === 1 ? clientOf(brands[0]) : null).replace('[day]', dayWords(day, LONG_DAY));
   return `<section class="copen" aria-label="${dayWords(day, LONG_DAY)}"><div class="sec-h"><h2>${dayWords(day, LONG_DAY)}</h2><button class="linkbtn" type="button" data-day="${day}">Close</button></div>
     ${pieces(posts).map((ps, n) => `<div class="cpiece"><h3>${esc(ps[0].title || '(no caption)')}</h3>
       <p class="note-sm">${scope === 'all' ? esc(clientOf(ps[0].client).name) + ' · ' : ''}${ps.length > 1 ? `Goes to ${esc(nets(ps))}${ps.every(p => p.caption === ps[0].caption) ? ', with the same caption' : '. Each one has its own caption'}` : `Goes to ${esc(nets(ps))}`}</p>
       <div class="cnets">${ps.map((p, i) => `<div class="cnet"><div class="cnet-h"><b>${esc(netName(p))}</b><span class="chip ${p.status === 'posted' ? '' : 'line'}">${esc(p.says || 'Booked')}</span></div>
-        <small>${dots(clock(p), esc(p.brand), p.views != null && fmt(p.views) + ' views')}</small>${captionHTML(p, `cal|${day}|${n}|${i}`)}${p.status === 'posted' && p.url ? postLink(p.url, 'Open the post', 'align-self:flex-start') : ''}</div>`).join('')}</div></div>`).join('')
+        <small>${dots(clock(p), esc(p.brand), p.views != null && fmt(p.views) + ' views')}</small>${captionHTML(p, `cal|${day}|${n}|${i}`)}${p.status === 'posted' && p.url ? postLink(p.url, 'Open the post', 'align-self:flex-start') : ''}
+        ${p.status === 'planned' ? `<div class="btnrow"><input type="time" class="ctime" value="${esc(p.at)}" aria-label="Time for ${esc(p.title)} on ${esc(netName(p))}"><button class="btn sm" type="button" data-give="${giveOf(p)}" data-on="${day}" data-timed>Change the time</button></div>` : ''}</div>`).join('')}</div></div>`).join('')
       || `<p class="lead">${past ? 'Nothing went out this day.' : 'Nothing is booked for this day yet.'}</p>`}
+    ${past ? '' : giveHTML(day)}${planned && !past ? `<p class="note-sm">Approved and planned, not booked: nothing goes out until ${esc(theAI())} has booked it, or saved it for you to post by hand.</p>` : ''}
     ${say ? sayBox(say, true) : ''}</section>`;
 }
 SCREENS.calendar = () => {
   const c = current(); if (c && !c.connected) return notConnected(c);
-  const asked = scope, key = scope + '|' + SNAP.generated;
+  const asked = scope, key = [scope, calMonth, SNAP.generated].join('|');
   if (calFor !== key) {
-    if (!calFor || calFor.slice(0, calFor.lastIndexOf('|')) !== scope) calData = null;           // never one brand's days under another's name
+    if (!calFor || calFor.split('|')[0] !== scope) calData = null;           // never one brand's days under another's name
     calFor = key;
-    askFor('calendar', 'api/calendar?client=' + encodeURIComponent(scope) + '&days=28', d => { calData = d; }, () => { calFor = asked + '|'; });      // asked for again at the next look
+    askFor('calendar', 'api/calendar?client=' + encodeURIComponent(scope) + '&month=' + calMonth, d => { calData = {waiting: [], ahead: [], ...d}; }, () => { calFor = asked + '|'; });      // asked for again at the next look
   }
-  if (!calData) return hero(esc(scopeName()), 'Calendar', '') + '<div class="wrap"><p class="lead">Loading…</p></div>';
+  if (!calData) return hero('Calendar') + '<div class="wrap"><p class="lead">Loading…</p></div>';
+  const go = (m, words, more = '') => `<button class="btn sm ghost" type="button" data-month="${m}" ${more}>${words}</button>`;
+  const now = calData.today.slice(0, 7), want = calMonth || now;
+  const arrows = go(monthFrom(want, -1), '‹', 'aria-label="The month before"') + go(now, 'Today', want === now ? 'disabled' : '') + go(monthFrom(want, 1), '›', 'aria-label="The month after"');
+  if (calData.month && calData.month !== want) return hero(monthWords(want), 'Loading…', arrows) + '<div class="wrap"></div>';      // pressed, and on its way
+  const old = !calData.month; if (old) calData.month = calData.today.slice(0, 7);      // the app that is running is from before the months
   const days = [];
   for (let i = 0; i < calData.days; i++) { const d = new Date(calData.start + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + i); days.push(d.toISOString().slice(0, 10)); }
-  const queued = calData.posts.filter(p => p.status === 'scheduled' && new Date(p.time) > Date.now()).length;   // a booked post whose time has passed is not still to come
-  const hand = calData.posts.filter(p => p.status === 'by-hand' && new Date(p.time) > Date.now()).length;       // nothing books these: the person puts them up
-  const by = {}, short = {month: 'short', day: 'numeric'}, last = days[days.length - 1];
+  const inMonth = calData.posts.filter(p => p.day.startsWith(calData.month)), left = s => inMonth.filter(p => p.status === s && new Date(p.time) > Date.now()).length;     // a booked post whose time has passed is not still to come
+  const n = (k, words) => k ? `<b>${fmt(k)}</b> ${words}` : '';
+  const said = dots(n(left('scheduled'), 'booked'), n(left('by-hand'), 'to post by hand'), n(left('planned'), 'approved, not booked yet'), n(inMonth.filter(p => p.status === 'posted').length, 'went out'));
+  const other = calData.ahead.filter(m => m.month !== calData.month);
+  const by = {};
   calData.posts.forEach(p => { (by[p.day] = by[p.day] || []).push(p); });
   const fails = failedGroups(calData.failed);
-  return hero(`${esc(scopeName())} · ${dayWords(days[0], short)} to ${dayWords(last, short)}`, `${queued || !hand ? `<em>${fmt(queued)}</em> post${queued === 1 ? '' : 's'} booked` : ''}${queued && hand ? ' and ' : ''}${hand ? `<em>${fmt(hand)}</em> to post by hand` : ''} from now to ${dayWords(last, short)}`,
-      `Click a day to open its posts, with the caption for each network. Click it again to close it. This page is for looking: ${esc(theAI())} does the booking and moving, and each day gives you the sentence to ask for it.`) + `<div class="wrap">
+  return hero(monthWords(calData.month), said || 'Nothing booked, and nothing went out',
+      old ? 'Close the Social Media Factory and open it again to see the other months.' : arrows) + `<div class="wrap">
     ${calData.could_not_read.length ? `<div class="box"><b>Not the whole picture.</b> ${esc(calData.could_not_read.join(' '))}</div>` : ''}
-    ${calData.posts.length ? '' : emptyHTML('Nothing went out or is booked in these days', 'Your AI books the posts you approved, once you have seen the dates and said yes. Each one then shows on its day.', SNAP.asks.post)}
+    ${calData.posts.length ? '' : calData.waiting.length || other.length ? '' : emptyHTML('Nothing is booked yet', 'Your AI books the posts you approved, once you have seen the dates and said yes. Each one then shows on its day.', SNAP.asks.post)}
     ${fails.length ? `<section class="sec"><div class="sec-h"><span class="label">${failedTitle(calData.failed)}</span><span class="label">checked ${esc(ago(calData.failed_checked))}</span></div><div class="box" style="padding:6px 20px">${fails.map(fs => `<div class="prow named"><span class="who">${esc(clientOf(fs[0].client).name)}</span><div><b>${fs.length} · ${esc(fs[0].k)}</b><div class="s">${[failedDays(fs), esc([...new Set(fs.map(f => f.brand).filter(Boolean))].join(', ')), fs[0].title ? 'e.g. "' + esc(fs[0].title.slice(0, 70)) + '"' : ''].filter(Boolean).join(' · ')}</div></div><div></div></div>`).join('')}</div></section>` : ''}
-    <section class="sec"><p class="ckey note-sm"><span class="cpost out">Went out</span><span class="cpost">Booked</span>${calData.posts.some(p => p.status === 'by-hand') ? '<span class="cpost hand">For you to post by hand</span>' : ''}</p>
+    <section class="sec">${other.length ? `<div class="btnrow" id="ahead"><span class="label">Still to come</span>${other.map(m => go(m.month, `${monthWords(m.month, m.month.slice(0, 4) === now.slice(0, 4) ? {month: 'long'} : undefined)} <b class="num">${fmt(m.posts)}</b>`)).join('')}</div>` : ''}
+      <p class="ckey note-sm"><span class="cpost out">Went out</span><span class="cpost">Booked</span>${calData.posts.some(p => p.status === 'by-hand') ? '<span class="cpost hand">For you to post by hand</span>' : ''}${calData.posts.some(p => p.status === 'planned') ? '<span class="cpost plan">Approved, not booked yet</span>' : ''}<span>Click a day to open it.</span></p>
       <div class="cal"><div class="cweek" aria-hidden="true">${days.slice(0, 7).map(d => `<span>${dayWords(d, {weekday: 'short'})}</span>`).join('')}</div>${days.map(d => dayCell(d, by[d] || []) + (calDay === d ? dayOpen(d, by[d] || []) : '')).join('')}</div></section>
     <p class="foot">Read from this computer's posting records and the last channel check. Each time is on that brand's own clock.</p></div>`;
 };
@@ -153,7 +170,7 @@ function fcPress(op, note, words) {
 }
 const fcOk = () => fcPress('ok', '', it => `OK to post: ${it.title}`);
 document.addEventListener('click', async e => {
-  const t = e.target.closest('#fcOk,#fcSkip,#fcAll,[data-fcreason],[data-day]');
+  const t = e.target.closest('#fcOk,#fcSkip,#fcAll,[data-fcreason],[data-day],[data-month],[data-give]');
   if (!t) return;
   if (e.detail > 1 && (t.id === 'fcOk' || t.dataset.fcreason)) return;      // the second half of a double click would land on the next video
   if (t.id === 'fcOk') return fcOk();
@@ -171,6 +188,18 @@ document.addEventListener('click', async e => {
     });
   }
   if (t.dataset.fcreason) return fcPress('changes', t.dataset.fcreason, () => `Sent back to ${theAI()}: ${t.dataset.fcreason}.`);
+  if (t.dataset.month) { calMonth = t.dataset.month === calData.today.slice(0, 7) ? '' : t.dataset.month; calDay = null; render(); return; }
+  if (t.dataset.give) {
+    const [client, batch, id, rev] = JSON.parse(t.dataset.give), day = t.dataset.on, from = scope, at = 'timed' in t.dataset ? t.parentNode.querySelector('input').value : '';
+    if ('timed' in t.dataset && !at) { toast('Choose a time first.'); return; }
+    t.disabled = true;
+    try {
+      const got = await api('api/day', {client, batch, id, rev, day, at});
+      mine.add(got.id); if (scope === from) calFor = scope + '|'; await load(client);
+      toast(`Planned for ${dayWords(got.when.slice(0, 10), LONG_DAY)} at ${clock({time: got.when.replace(' ', 'T')})}. Not booked yet.${got.check.length ? ' ' + got.check[0] : ''}`);
+    } catch (err) { t.disabled = false; if (scope === from) calFor = scope + '|'; await load(client); toast(err.message); }
+    return;
+  }
   if (t.dataset.day) {
     calDay = calDay === t.dataset.day ? null : t.dataset.day; render();
     const day = $(`.cday[data-day="${t.dataset.day}"]`), open = $('.copen');       // the page was drawn again: stay on the day that was pressed

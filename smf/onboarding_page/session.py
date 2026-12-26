@@ -936,7 +936,7 @@ def set_result(result):
                                "--keep-answers %s first, then hand the result over again." % (brand.name, brand.id))
         if (owner and owner != result["brand"]) or (brand and not is_for(intake, brand)):
             raise SessionError("The page shows another setup now (%s), so %s's result was not put there. The brand itself is "
-                               "in Mission Control." % (setup_name(intake) or "no name yet", brand.name if brand else result["brand"]))
+                               "in the Social Media Factory." % (setup_name(intake) or "no name yet", brand.name if brand else result["brand"]))
     if result["ok"] and result.get("brand"):
         intake["built"] = True                      # it is a brand now, so it is no longer an unfinished setup
         write_json(session["intake"], intake)
@@ -1729,7 +1729,7 @@ def answers_from_brand(brand):
         a["positioning"] = p
     t = {}
     for src, dst in (("myths", "myths"), ("mistakes", "mistakes"), ("steps_to_result", "steps")):
-        got = _brand_items(d.get(src), {"value": "value"})
+        got = _brand_items(d.get(src), {"value": "value", "owner_view": "owner_view"} if src == "myths" else {"value": "value"})
         if got:
             t[dst] = got
     if t:

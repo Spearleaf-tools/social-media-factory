@@ -133,6 +133,11 @@ class TestTheOpenLoop(ScriptsCase):
         self.assertEqual(self.check(LOOP)["findings"], [])
         self.assertEqual(self.check("- Open loop: a covered tin, lifted in the call to action\n")["findings"], [])
 
+    def test_two_loops_in_the_one_header_line_pass_and_each_named_line_must_exist(self):
+        two = "- Open loop: a covered tin, lifted in line 2; small: \"not the clock\", answered in line %d\n"
+        self.assertEqual(self.check(two % 1)["findings"], [])
+        self.assertIn("names line 7", details_of(self.check(two % 7), "open-loop"))
+
     def test_a_missing_or_placeholder_loop_is_refused(self):
         for loop in ("", "- Open loop: TODO (what is left open)\n"):
             report = self.check(loop)

@@ -36,6 +36,15 @@ The same names mean the same thing everywhere, so an idea can move from a post t
 The first idea that comes is usually the one everyone has. It earns its place only if it still
 wins against the other two.
 
+**When one picture has to carry a whole script, fill in three blanks first.**
+
+1. **The thing:** what can the viewer picture or hold? Two loaves from the same bowl.
+2. **The question:** what will they want to know about it? Why one of them is a brick.
+3. **The idea:** what will they understand once it is answered? It was the proof, not the flour.
+
+With no thing, the script will sound like an article. The thing is usually the opening picture, the
+question is what the opening leaves open, and the idea is the script's one idea.
+
 | The idea is about | Try |
 |---|---|
 | How much, how many, more, less | `amount-moves`, `next-to-something-known`, `crowd` |

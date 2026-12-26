@@ -61,6 +61,12 @@ Ask two short questions, each with a default:
   more than that so they have something to turn down.
 - **Who is on camera?** One of the brand's identities. If there is only one, just say who.
 
+**Nothing filmed yet? Ask this once, in place of "how many".** Nothing is filmed when no batch in that status counts a
+script as `recorded`, and `factory.py posting --brand <id> --json` shows no "Filmed or recorded" step that is "done". Ask:
+"Shall we make one video first and see how it goes, or a small batch?" The default is one first, so "yes" means one: a
+batch of one, with two or three pitches to choose from. "A batch" is just as good an answer: take it without argument
+and ask how many. Never ask it again in this conversation. Section 7 of the scripts playbook has both sides.
+
 **Then the menu. Every batch starts here.** Run `factory.py scripts menu --brand <id>`. A script is
 three separate choices: its **style** (how it is filmed), its **shape** (how the content is laid
 out) and its **job** (what it is for). Tell them the choices in plain words (a short list, not the
@@ -113,6 +119,20 @@ Section 2 of the scripts playbook says what to look for.
   `factory.py journal add --brand <id> --asked "<your question>" --text "<their words>"` (long:
   `--text-file`), and look again. Never invent a phrase, and never pass one of yours off as theirs.
 
+**Then their take.** Every new pitch carries what they believe about the subject, in their own words. If what you
+found already says it, use that. If not, ask these four, **one at a time**, and stop as soon as you have it:
+
+1. "What do you know about this that most people don't?"
+2. "What do you believe about this that most people would disagree with?"
+3. "What did the video that did well leave out?" (Only when there is one to look at.)
+4. "What would a beginner still be wondering?"
+
+Ask the first two before you show them how anyone else handled the subject, so the take is theirs alone.
+
+Save each answer word for word with `factory.py journal add`, as above. A pitch with no take is refused, and so is
+one whose words are not at the place it names. Never answer for them. If they have nothing to say about a
+subject, leave that subject out.
+
 **Then read** before you pitch: the brand's `Brand/` files (above all `voice-samples.md` and
 `audience.md`, and `standing-lines.md` if there is one: lines they say in every video, kept word for
 word), `Studio/facts.json`, its pillars and offers, and for the recording track the cut
@@ -156,6 +176,10 @@ For each pitch decide:
 | **Opening pattern** | Which pattern from the playbook, in a few words |
 | **Picture pattern** | The kind of first picture, by its name in `playbooks/hooks.md` |
 | **Where it comes from** | A pointer into the brand's material: `audience.questions_they_ask[0]`, `pillar:<id>`, `offer:<id>`, `fact:<id>`, `proof:<id>`, or a file inside the brand's folder |
+| **Their take** | `take`: one unbroken passage that says it, word for word. For a journal entry, leave it out to use the whole answer. `take_ref`: where they said them, exactly as `scripts phrases` or the journal gave it (`journal:<id>`, the recording's transcript or `Brand/voice-samples.md`). When the pitch already comes from one of those, or from their recording's cut list, leave both out |
+| **To learn from** | `learn_from`, optional: one or two videos that did well, as `<study name>/vNN` or a link. Their shape only, never their words, and never proof that a claim is true |
+| **What it tests** | `testing`, optional: the one thing this script tries out, in one sentence. Start from the last batch's audit if there is one |
+| **What will surprise them** | `surprises`, optional: up to four facts that beat what a viewer expects, each with its own source: `{"fact": "...", "source": "fact:<id>"}` |
 | **Topic or body** | The topic's id, or the body of the cut list |
 
 **Draft three openings for each subject, then pitch one.** Each has what is seen, what is said and
@@ -171,8 +195,13 @@ Write the pitches to a JSON file under `.factory/tmp/`:
   "opening_picture": "Two cut loaves, one dense, one open", "picture_pattern": "two things side by side",
   "hook": "Dense loaf? Check the proof", "angle": "It is the proof, not the flour",
   "hook_pattern": "the fault on the bench", "pillar": "fix-my-loaf", "length": 40,
-  "source_ref": "audience.questions_they_ask[0]", "topic_id": "dense-loaf"}]
+  "source_ref": "audience.questions_they_ask[0]", "topic_id": "dense-loaf",
+  "take": "Your dough is not late. It is cold.", "take_ref": "Brand/voice-samples.md",
+  "testing": "Open on the cut loaf, before anyone speaks"}]
 ```
+
+**An empty line is named, never guessed.** The command lists what is still empty for each pitch, and so do the
+pitch sheet and the starter file. Tell the person what is empty. Do not fill it in to make the list shorter.
 
 In a batch whose mix uses a ready-made type, a pitch may give `"type": "talking to camera"` in place of
 the style and the shape.
@@ -182,12 +211,19 @@ For the recording track each pitch carries `"body": "<the body's label>"` instea
 Then: `factory.py scripts pitch --brand <id> --batch <name> --from <file>`
 (add `--run <run>` when the topics come from an approved plan, so only approved topics get in).
 
-A pitch is refused if it does not say where in the brand's material it comes from, or if its opening is
+A pitch is refused if it does not say where in the brand's material it comes from, if it has no take of theirs, or if its opening is
 not worked out (what is seen first, its kind, the words on screen, the opening pattern). A subject
 an earlier batch already covered is left out and named. Tell them what was left out and why.
 
+**Making a winner again, only when the person asks for it.** Ask two things first, one at a time: did it bring the right
+people, and do they want to be known for it? Two yeses, and you pitch it with `"repeat_of": "<batch>/<number>"`, the
+brand's own earlier script. Keep its topic and its shape (section 8 of the scripts playbook) and use a new example from
+their own material. If one made again wins too, change the topic or the shape, never both. Say in `testing` what is
+kept and what is new. The pitch sheet marks it as made again on purpose, and it needs their yes like any other. A topic
+already added as a repeat carries its mark into the pitch. Somebody else's winner is never a repeat: take its topic only.
+
 **Show them the pitch sheet as a short plain table** (subject, how it is filmed and laid out, their own phrase
-and where they said it, what is seen first, the words on screen, the angle, what the video is for)
+and where they said it, their take, what is seen first, the words on screen, the angle, what the video is for)
 and ask: "Which of these shall I write? You can say all, pick some, or change any." **Stop here and
 wait.**
 
@@ -226,6 +262,10 @@ word used before it is explained, and tell them each fix.
 
 Whoever writes, the rules are the same:
 
+- **Write from their take**, in the note at the top of the starter file. A line there that says NOT ANSWERED YET
+  is left alone and told to the person.
+- **Read what they changed in earlier drafts first.** `scripts phrases` with `--about` lists it last: run it again now, and
+  write the way the "After" side reads.
 - Fill in the starter file. Its first `Show:` is the picture they approved. Keep its labels exactly:
   `Promise:`, `On screen:`, `Show:`, `Say:`, `Source:`. One line per field.
 - **One idea**, in one sentence, at the top.

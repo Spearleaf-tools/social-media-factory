@@ -68,6 +68,7 @@ function helpMake(d) {
       <div class="grid3">${d.starters.map((s, n) => `<div class="tile guide ${n ? '' : 'hl'}"><h3>${esc(s.name)}</h3><p>${esc(s.what)}</p>${s.note ? `<p class="note-sm">${esc(s.note)}</p>` : ''}${s.ask === 'plan' ? '<p><a href="#plan">See your plan, or an example of one</a></p>' : ''}${sayBox(s.say, n)}</div>`).join('')}</div></section>
     <section class="sec"><span class="label">Or ask for one thing</span><p class="lead">Pick a kind, open one, and copy its sentence into the chat with your AI. Nothing starts until you say it there.</p>
       ${d.kinds.map(k => `<details class="box kind" ${k.items.some(i => OPEN.includes(i.id)) ? 'open' : ''}><summary><b>${esc(k.name)}</b><span class="chip">${k.items.length} to choose from</span><small>${esc(k.hint)}</small></summary><div>${k.items.map(entry).join('')}</div></details>`).join('')}</section>
+    ${typeof MCExplore !== 'undefined' ? MCExplore.door('map') : ''}
     <section class="sec"><span class="label">Guides to keep beside you</span><div class="grid3">${guideTiles()}</div></section>`;
 }
 const LOOKS = [['film', 'You film it', 'What you do on camera. The words stay yours in every one.'],
@@ -77,14 +78,14 @@ const strip = lines => `<ol class="reel">${lines.map(l => `<li class="${l.tag ==
 const script = (lines, heads = ['You say', 'You do', 'On screen']) => `<table class="script"><thead><tr><th>#</th><th>Style</th>${heads.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${lines.map((l, i) =>
   `<tr><td>${i + 1}</td><td class="${l.tag === 'Talk' ? '' : 'own'}">${esc(l.tag)}</td>${[l.says, l.does, l.screen].map((v, n) => `<td data-is="${esc(heads[n])}">${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 function helpStyles(d) {
-  const then = 'First ask me what I want to talk about and who it is for. Then show me your idea before you write it.';
+  const then = "Ask me what I want to talk about and who it is for, one question at a time. Find what I've said about it, or ask me to explain it in my own words. Show me the idea and the opening line, and wait for my yes before writing. Give me the words to say, what to show and a copy to read from, and let me approve the exact words before filming.";
   const all = d.looks.filter(x => PICTURES[x.id]).map(x => { const s = d.styles.find(s => s.name === x.id) || {}; return {name: s.label || s.name, for: s.for, you: s.setup, asked: s.only_when_asked, ...x}; });
   const chip = x => x.later ? `<span class="chip line">${esc(x.later)}</span>` : x.asked ? '<span class="chip line">Only when you ask for it</span>' : '';
   const styleBox = (x, open) => {
     const facts = [['What you do', x.you], [x.group === 'none' ? 'Who makes it' : 'What the editor does', x.editor], ['Hard to film?', x.film], [x.group === 'none' ? 'Hard to make?' : 'Hard to edit?', x.edit], ['Good for', x.good], ['Good to know', x.note]];
     return `<section class="box styled" data-style-box="${esc(x.id)}"><div class="styletop"><figure>${picture(x.id)}<figcaption>What the viewer sees</figcaption></figure><div class="stack"><h3>${esc(cap1(x.name))}</h3>${chip(x)}<p class="lead">${esc(x.for)}</p>
         <dl class="dl">${facts.filter(([, v]) => v).map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>${x.later ? '' : sayBox(x.say || `For [brand], write a video script, filmed as ${x.as}. ${then}`, true)}</div></div>
-      ${strip(x.lines)}<details class="fold" ${open ? 'open' : ''}><summary>${x.id === 'podcast' ? 'See the example questions' : 'Read the example script'}, for a made-up bakery</summary>${script(x.lines, x.heads)}</details></section>`;
+      ${strip(x.lines)}<details class="fold" ${open ? 'open' : ''}><summary>${x.id === 'podcast' ? 'See the example talking points' : 'Read the example script'}, for a made-up bakery</summary>${script(x.lines, x.heads)}</details></section>`;
   };
   const ask = (name, say) => `<button class="btn sm" type="button" data-say="${esc(forBrand(say))}">Copy the ask<span class="sr-only"> for ${esc(name)}</span></button>`;
   const row = (name, what, say) => `<div class="planrow"><div><b>${esc(cap1(name))}</b><small>${esc(what)}</small></div>${ask(name, say)}</div>`;
@@ -107,11 +108,11 @@ const helpVideos = d => `<p class="lead">Short videos, one per topic. They open 
 
 function helpHTML(d) {
   const tabs = d.videos.length ? `<div class="subnav-wrap"><nav class="subnav" aria-label="Help">${Object.keys(HELP_TABS).map(k => `<a href="#${k}" data-help-tab="${k}">${HELP_TABS[k]}</a>`).join('')}</nav></div>` : '';
-  const stuck = hero('Help', 'Stuck, or <em>not sure how?</em>', 'Find your question, copy its sentence into the chat with your AI, and it takes it from there.') + tabs;
+  const stuck = hero('Stuck, or <em>not sure how?</em>', 'Find your question, copy its sentence into the chat with your AI, and it takes it from there.') + tabs;
   const views = {help: [stuck, helpGuides(d)],
-    make: [hero('Plan', 'What do you want <em>to make?</em>', 'Start with a big ask, like your next 30 days, or pick one thing.') + planTabs('make'), helpMake(d)],
-    styles: [hero('Plan', 'How do you want <em>your video to look?</em>', 'Pick a style, and the script comes written for that way of making it.') + planTabs('styles'), helpStyles(d)],
-    skills: [hero('Plan', 'What can your AI <em>do for you?</em>', 'Every skill it has, step by step through the process. Open one to see what you get and how to ask.') + planTabs('skills'), helpSkills(d)],
+    make: [hero('What do you want <em>to make?</em>', 'Start with a big ask, like your next 30 days, or pick one thing.') + planTabs('make'), helpMake(d)],
+    styles: [hero('How do you want <em>your video to look?</em>', 'Pick a style, and the script comes written for that way of making it.') + planTabs('styles'), helpStyles(d)],
+    skills: [hero('What can your AI <em>do for you?</em>', 'Every skill it has, step by step through the process. Open one to see what you get and how to ask.') + planTabs('skills'), helpSkills(d)],
     ...(d.videos.length ? {videos: [stuck, helpVideos(d)]} : {})};
   return Object.entries(views).map(([k, [head, html]]) => `<div data-help-view="${k}" hidden>${head}<div class="wrap"><div class="stack">${html}</div></div></div>`).join('');
 }
@@ -124,7 +125,7 @@ async function helpLoad(name) {
   if (!box.querySelector('[data-help-view]')) box.innerHTML = '<div class="wrap"><p class="lead">Loading…</p></div>';
   let html;
   try { html = helpHTML(await api(HELP_BASE + 'api/help')); }
-  catch (_) { html = hero('Help', 'Help could not be read', 'Reload the page to try again. If it keeps happening, tell your AI.'); }
+  catch (_) { html = hero('Help could not be read', 'Reload the page to try again. If it keeps happening, tell your AI.'); }
   if (helpFor === name) { box.innerHTML = html; helpShow(); }
 }
 function helpShow() {

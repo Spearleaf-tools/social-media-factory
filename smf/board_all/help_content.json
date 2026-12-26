@@ -12,14 +12,15 @@
   {"ask": "results", "skill": "check-results", "name": "See how it did", "what": "What went out, and which posts did best."}
  ],
  "answers": [
-  {"q": "Something isn't working", "a": "Your AI runs its own checks, tells you in plain words what it found, and fixes what it can.", "say": "Something isn't working in the Social Media Factory. Ask me what I was trying to do and what I saw, run your checks, then tell me in plain words what is wrong and what you will do about it."},
-  {"q": "A post didn't go out, or I'm not sure it did", "a": "Don't post it again yourself yet. Your AI checks what really happened first, so nothing goes out twice.", "say": "For [brand], check my posts: did they all go out? If one did not, tell me why and what to do. Do not send anything again until I say yes."},
-  {"q": "I want to move or take back a post that is booked", "a": "Open its day on the Calendar and copy the sentence there, or use this one.", "say": "For [brand], I want to change a post that is already booked. Show me what is booked, ask me which one, then move it or take it back once I say yes."},
-  {"q": "It doesn't sound like me", "a": "It learns how you sound from things you wrote or said yourself. The more of those it has, the closer it gets.", "say": "For [brand], this doesn't sound like me. Ask me for a few things I wrote or recorded myself, learn from them, then show me one post written again."},
+  {"q": "Something isn't working", "a": "Your AI runs its own checks, tells you in plain words what it found, and fixes what it can.", "say": "Something isn't working in the Social Media Factory. Ask me what I was trying to do, then what I saw, one question at a time. Ask which brand if that matters. Check my setup and tell me in plain words what went wrong. Fix what you safely can and check again. Leave damaged work untouched. Tell me what works now and what still needs attention."},
+  {"q": "A post didn't go out, or I'm not sure it did", "a": "Don't post it again yourself yet. Your AI checks what really happened first, so nothing goes out twice.", "say": "For [brand], check my posts to see which ones really went out. Ask me which day or post I mean if you need to narrow it down. Separate posts that went out from those still booked, refused or impossible to confirm. Tell me why each problem happened if you know and where I need to look if you don't. Don't send anything again without checking it isn't already there and showing me a fresh preview for my yes."},
+  {"q": "I want one post to go out on a day I choose", "a": "Once you have approved it, open the Calendar, click the day, and press Put it on this day. That plans it. Your AI then books it, after showing you the date and time.", "say": "For [brand], put one approved post on a day I choose. Show me the approved ones that aren't booked yet. Ask me which one, then which day. Suggest a free time and show me the plan before saving it. Once I agree, show me the exact post, account, date and time for booking. Check for repeats so you don't post anything twice. Wait for my separate yes before booking just that post, and tell me if you can't book it on its own."},
+  {"q": "I want to move or take back a post that is booked", "a": "Open its day on the Calendar and copy the sentence there, or use this one.", "say": "For [brand], I want to move or take back a post that is already booked. Ask me which day to look at and show me the times, networks and opening words. Let me choose the post and say whether to move it or take that post back. Show me the proposed change, including the new time if I'm moving it, and wait for my yes. Tell me what changed, what couldn't be changed and whether I need to approve it again."},
+  {"q": "It doesn't sound like me", "a": "It learns how you sound from things you wrote or said yourself. The more of those it has, the closer it gets.", "say": "For [brand], help me rewrite one post that doesn't sound like me. Ask me which post, then ask for a few things I actually wrote or said. Show me which examples you'd use when you write posts in my voice and ask before saving them. Keep the original facts and point. Show me the new draft beside the old words so I can judge it, and let me approve the revision on the review page."},
   {"q": "How do I add another brand?", "a": "Open the brand menu at the top of the screen and choose Add a brand, or say this to your AI. Each brand keeps its own words, pictures and accounts.", "ask": "add_brand"},
   {"q": "How do I get posts scheduled for me?", "a": "Posting by hand is free. To have posts go out by themselves you link your accounts through Metricool, on its Advanced plan or higher.", "ask": "link"},
-  {"q": "What does it all cost?", "a": "Writing, pictures and reviewing are free. Scheduling, cutting clips and research each use another company's service. Settings, the gear at the top, lists each one with its price.", "say": "For [brand], tell me what I would have to pay for. Ask me what I want to do first, then give me each price and the date it was checked."},
-  {"q": "Is my work backed up?", "a": "Your brands stay on this computer until you give each one its own private home online.", "say": "For [brand], is this backed up? Tell me where it is saved now, what would happen if this computer broke, and what you suggest."}
+  {"q": "What does it all cost?", "a": "Writing, pictures and reviewing are free. Scheduling, cutting clips and research each use another company's service. Settings, the gear at the top, lists each one with its price.", "say": "For [brand], tell me what I would have to pay for. Ask what I want to do first, then check my setup and explain what I can already do without paying extra. For anything else, give me the price, when it was checked and whether it renews or depends on how much I use. If a price is too old to rely on, show me where to check it instead. I'm only asking about costs."},
+  {"q": "Is my work backed up?", "a": "Your brands stay on this computer until you give each one its own private home online.", "say": "For [brand], is this backed up? Check when the last copy was saved, where it is and what's still waiting to be saved. Tell me what I'd lose if this computer broke, including anything the backup leaves out. Recommend the next step and explain any cost I should check first. Don't create a new copy or send anything online yet."}
  ],
  "looks": [
   {"id": "talk", "group": "film", "as": "me talking straight to the camera",
@@ -53,16 +54,16 @@
     {"tag": "Asked", "role": "question", "says": "Helper: Do I let it warm up first?", "does": "Listen.", "screen": "The question as text."},
     {"tag": "Asked", "role": "rule", "says": "No. Bake it straight from the cold.", "does": "Answer.", "screen": "Label: Bake it cold."}]},
   {"id": "podcast", "group": "film",
-   "say": "For [brand], prep me for a podcast. Ask me the subject and who I am talking to, then give me the questions to be asked and talking points for each answer, from our own material.",
+   "say": "For [brand], prep me for a podcast. Ask me the subject, who will be listening and how many points I want, one question at a time. Use our own words, and ask where I stand if you can't tell. Give me one page of short talking points I can say out loud, with a few spare questions a host could ask. Name and link the source for any figure, and keep anything you couldn't confirm out of what I say on air.",
    "editor": "Reads the whole conversation, finds the moments, and cuts each one into its own video with a hook and captions. The same recording also gives a long video.",
    "film": "Medium. Each person needs their own microphone. Stay under an hour.", "edit": "Medium to hard. There is no script to check against.", "good": "Teaching, stories, and finding what you didn't plan to say.",
    "note": "It isn't the same as Asked. In Asked, the questions and answers are written for one short video. Here nothing is written word for word, and one recording gives many clips.",
-   "heads": ["The host asks", "Your talking points", "The clip we hope for"],
+   "heads": ["Your point", "What you might say", "The clip we hope for"],
    "lines": [
-    {"tag": "Podcast", "role": "question 1", "says": "Why does a loaf spread flat?", "does": "The dough was too warm. Most people add flour instead. Butter left out on the counter.", "screen": "Clip 1. First line: “Don't add more flour yet.”"},
-    {"tag": "Podcast", "role": "question 2", "says": "So what should I do tonight?", "does": "Shape it. Fridge overnight. Why the cold helps.", "screen": "Clip 2. First line: “Put it in the fridge overnight.”"},
-    {"tag": "Podcast", "role": "question 3", "says": "And in the morning?", "does": "Straight from the cold into the oven. No warming up first.", "screen": "Clip 3. First line: “Bake it straight from the cold.”"},
-    {"tag": "Podcast", "role": "question 4", "says": "What do people ask you most?", "does": "Flat or dense. How to tell which one you have.", "screen": "Clip 4. First line: “Flat or dense: which one is yours?”"}]},
+    {"tag": "Podcast", "role": "point 1", "says": "Why a loaf spreads flat", "does": "The dough was too warm. Most people add flour instead. Butter left out on the counter.", "screen": "Clip 1. First line: “Don't add more flour yet.”"},
+    {"tag": "Podcast", "role": "point 2", "says": "What to do tonight", "does": "Shape it. Fridge overnight. Why the cold helps.", "screen": "Clip 2. First line: “Put it in the fridge overnight.”"},
+    {"tag": "Podcast", "role": "point 3", "says": "The next morning", "does": "Straight from the cold into the oven. No warming up first.", "screen": "Clip 3. First line: “Bake it straight from the cold.”"},
+    {"tag": "Podcast", "role": "point 4", "says": "Flat or dense", "does": "How to tell which one you have. It is what people ask most.", "screen": "Clip 4. First line: “Flat or dense: which one is yours?”"}]},
   {"id": "screen show", "group": "film", "as": "a screen show: me to open, my phone held close to the screen for each thing I show, then me to close",
    "editor": "Very little. Captions, and one pop-up of text for each step.",
    "film": "Medium. The phone moves in your hand, and the screens have to be ready.", "edit": "Easy", "good": "Teaching, answering a question.",
@@ -120,7 +121,7 @@
    "editor": "There's no editor. Your AI builds the whole video from the script: the voices, the pictures and the captions.",
    "film": "No filming", "edit": "Hard to write well. Every fact has to come from somewhere.", "good": "Answering a question, selling.",
    "note": "It uses ElevenLabs, and you see the cost first. A copy of a real voice needs that person's yes. It shows pictures or a photo of you, never a made-up face talking.",
-   "say": "For [brand], make an answer video with two voices, one asks and one answers. Ask me which customer question it should answer, show me the words and the cost, and wait for my yes before you make it.",
+   "say": "For [brand], make an answer video with two voices, one asks and one answers. Help me choose a real customer question we can answer from our own facts. Keep the asking voice anonymous and let me choose both voices. Only copy a voice with that person's permission. Show me every line, the pictures, the words under the video and the estimated cost. Wait for my yes before spending anything or making the finished video. Let me watch it with sound before it goes any further.",
    "heads": ["The voice says", "Picture on screen", "Words on screen"],
    "lines": [
     {"tag": "AI two-person", "role": "question", "says": "Customer: Why did my loaf spread flat?", "does": "The flat loaf.", "screen": "The question."},
@@ -135,7 +136,7 @@
    "editor": "There's no editor. Your AI builds the pictures and cards to fit the voice.",
    "film": "No filming", "edit": "Medium to hard. Every fact has to come from somewhere.", "good": "Stories, proof, calm listening.",
    "note": "It uses ElevenLabs, and you see the cost first. The voice can be a copy of yours, with your yes.",
-   "say": "For [brand], make an answer video, with one voice made with AI over pictures. Ask me which customer question it should answer, show me the words and the cost, and wait for my yes before you make it.",
+   "say": "For [brand], make an answer video with one AI voice over pictures. Help me choose a question customers really ask and check that our material supports the answer. Ask me to choose the voice and get my permission before copying mine. Show me the spoken words, pictures, captions and description saying the voice is made with AI. Tell me the estimated cost and wait for my yes before making the voice and video. Show me the finished video with sound.",
    "heads": ["The voice says", "Picture on screen", "Words on screen"],
    "lines": [
     {"tag": "AI narrator", "role": "hook", "says": "Why did your loaf spread flat? Your dough was too warm.", "does": "The flat loaf.", "screen": "Flat loaf?"},
@@ -162,7 +163,7 @@
    "editor": "Builds the empty board once, fills in each row as you say it, and keeps the board on screen to the end.",
    "film": "Easy to medium. It depends on the style under it.", "edit": "Medium. One board, one move for each item.", "good": "Teaching, comparing, ranking a list.",
    "note": "Go worst to best, so the answer lands last. Three to five items, with one verdict and one reason each. The first line still has to stop people.",
-   "say": "For [brand], write a video script laid out as a ranking, worst to best, with a board on screen that fills in row by row. Ask me what I want to rank and by what measure, suggest three to five items, and show me your idea before you write it.",
+   "say": "For [brand], write a video script that ranks things from worst to best, with a board on screen that fills in row by row. Ask me what to rank, what counts as better and how I will film it, one question at a time. Suggest three to five items from our own material and ask for my verdicts if they are missing. Show me the opening, the order and the reason for each place, and wait for my yes before writing. Give me the lines to say and when each row fills in, then let me approve the exact words.",
    "lines": [
     {"tag": "Talk", "role": "hook", "says": "Your loaf spread flat? Here are three things people try, worst to best.", "does": "Talk to the camera.", "screen": "An empty board opens beside you: rows 3, 2, 1."},
     {"tag": "Point", "role": "number 3", "says": "Number three, the worst: more flour. It isn't why it spread.", "does": "Point down to the bottom row.", "screen": "Row 3 fills in: More flour. Verdict: Wrong problem."},
@@ -176,7 +177,7 @@
    "editor": "Builds the empty chart once, drops each item into its row as you say the grade, and keeps the chart on screen to the end.",
    "film": "Easy to medium. It depends on the style under it.", "edit": "Medium. One chart, one drop for each item.", "good": "Rating tools, methods and features. Comparing. Teaching.",
    "note": "It isn't a ranking. A ranking has one order and one winner. Here every item gets a grade, and two can share a row. Five to eight items, at least one that people will argue with.",
-   "say": "For [brand], write a video script laid out as a tier list, with a chart on screen graded S to F. Ask me what I want to rate and by what measure, suggest five to eight items, and show me your idea before you write it.",
+   "say": "For [brand], write a video script laid out as a tier list, with a chart graded S to F. Ask me what to rate and what the grades mean, one question at a time. Suggest five to eight items from our material. Check my grade and reason for each, allowing several items in the same row. Show me the opening and proposed chart for my yes before writing. Give me the spoken lines and when each item goes on the chart, then let me check the exact words.",
    "lines": [
     {"tag": "Talk", "role": "hook", "says": "Five ways to save a flat loaf. I grade each one by whether it fixes warm dough.", "does": "Talk to the camera, the chart empty beside you.", "screen": "An empty chart opens: rows S, A, B, C, D, F."},
     {"tag": "Point", "role": "grade F", "says": "A hotter kitchen. F. The dough was too warm already.", "does": "Point down to the F row.", "screen": "Drops into row F: Hotter kitchen."},
@@ -187,7 +188,7 @@
     {"tag": "Talk", "role": "question", "says": "Where would you put more flour? Tell me your row, S to F.", "does": "Talk, then point at the D row.", "screen": "Text: More flour: which row?"}]}
  ],
  "blend": {
-  "say": "For [brand], write a video script that mixes ways of filming: open on a question or something real in my hand, then me talking, then pointing for the main part. First ask me what I want to talk about and who it is for. Then show me your idea before you write it.",
+  "say": "For [brand], write a video script that mixes ways of filming. Open on a question or something real in my hand, then me talking, then pointing for the main part. Ask me what I want to talk about and who it is for, one question at a time. Find what I've said about it, or ask me to explain it in my own words. Show me the idea, the opening line and how each part is filmed, and wait for my yes before writing. Give me the words to say, what to show and a copy to read from, and let me approve the exact words before filming.",
   "lines": [
    {"tag": "Asked", "role": "hook", "says": "Helper: Why did my loaf spread flat?", "does": "Your helper is off camera.", "screen": "The question as text at the top."},
    {"tag": "Talk", "role": "why", "says": "Your dough was too warm. Warm dough can't hold its shape.", "does": "To the camera.", "screen": "Captions."},
@@ -200,16 +201,16 @@
  "mixes": [
   {"name": "A mixed ten", "what": "Six to film in one sitting, two at your desk, one with a helper, one with something real to hold.",
    "parts": [["Talk", 6], ["Screen show", 2], ["Asked", 1], ["Prop or place", 1]],
-   "say": "For [brand], write ten video scripts: six Talk, two Screen show, one Asked, one Prop or place. Show me the ideas first, then give me one filming sheet grouped by how each part is filmed."},
+   "say": "For [brand], write me ten short video scripts in a mix of filming styles. I want six Talk, two Screen show, one Asked and one Prop or place. Ask who's on camera and what we can show. Use our approved topics and my own words, asking for anything missing. Show me the ideas for my yes before writing. Let me read the first one or two before you write the rest. Once I've approved each script's exact words, give me one filming sheet grouped by how each part is filmed."},
   {"name": "All talk", "what": "One setup, one sitting. The easiest place to start.",
    "parts": [["Talk", 5]],
-   "say": "For [brand], write five video scripts, all Talk. Show me the ideas first."},
+   "say": "For [brand], write five video scripts, all Talk. Ask who will speak, and use our chosen topics or ask me what I want to cover. Before you write, show me the five ideas with my own take and an opening for each, and let me choose. Show me the first script in full and wait for my feedback before writing the rest. Give me a copy to read from for each, and let me approve the exact words."},
   {"name": "Three rankings", "what": "A mix can name shapes too, not only styles.",
    "parts": [["Ranking list", 3]],
-   "say": "For [brand], write three video scripts, each laid out as a ranking. Show me what each one ranks before you write it."},
+   "say": "For [brand], write three video scripts, each laid out as a ranking. Ask what I want to compare and how I judge it. Before you write, show me what each one ranks, the order from worst to best and the reasons from our own material. Ask me for any missing verdicts and wait for my yes to the ideas. Let me read the first script before you finish the other two. Include what to say and what appears on screen for each place."},
   {"name": "One podcast plus five scripts", "what": "One recording can fill a week of clips and give you a long video as well.",
    "parts": [["Podcast", 1], ["Talk", 5]],
-   "say": "For [brand], plan one podcast plus five video scripts to talk to the camera. Start with the podcast questions and my talking points, then show me the five ideas."}
+   "say": "For [brand], plan one podcast plus five video scripts to talk to the camera. First prep me for a podcast: ask me the subject and who will listen, then give me short talking points in my own voice, with sources for any figures and a few spare questions for the host. Check my views with me. Then show me five video ideas from what we agreed, with an opening for each. Wait for my yes before you write any script, and let me read the first before you write the rest."}
  ],
  "ideas": [
   {"name": "Teardown", "what": "Take one real example, show what's wrong with it, and give the one fix.", "how": "Prop or place, or Screen show"},

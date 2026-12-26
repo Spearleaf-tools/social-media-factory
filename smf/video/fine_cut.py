@@ -40,8 +40,8 @@ import subprocess
 from smf.video import edit_rules, gate
 from smf.video.common import (SOUND_FROM_ZERO, Transcript, VideoError, as_brand, fmt_ts, join_parts, locate, merge_report, norm_token,
                               output_dir, probe_duration, probe_fps, probe_shape, programs, read_json, resolve,
-                              usable_part, write_json_atomic)
-from smf.video.rough_cut import JOINED_SOUND, encode_part, part_name, part_seconds
+                              write_json_atomic)
+from smf.video.rough_cut import JOINED_SOUND, make_parts, part_name
 
 FADE = 0.02            # a 20 ms fade on the sound at each piece edge, so joins never click
 FILLERS = frozenset("um umm uh uhh uhm er erm ah ahh hmm mm mhm".split())
@@ -335,16 +335,13 @@ def plan_segment(seg_start, seg_end, words, settings=None, envelope=None, starts
 
 
 def encode_whole(source, pieces, out_path, fps, fade=FADE):
-    """The clip, joined from its pieces. Each piece is made on its own and kept beside the clip (one at a time, because
-    opening a large recording once per piece can use up a computer's memory), and the sound is packed once over the
-    whole length: packed piece by piece it would run a little longer at every cut, and the captions would trail the voice."""
-    folder, parts = os.path.join(os.path.dirname(out_path), "parts"), []
+    """The clip, joined from its pieces. Each piece is made on its own and kept beside the clip (a few at a time and never all
+    at once, because opening a large recording once per piece can use up a computer's memory), and the sound is packed once over
+    the whole length: packed piece by piece it would run a little longer at every cut, and the captions would trail the voice."""
+    folder = os.path.join(os.path.dirname(out_path), "parts")
     os.makedirs(folder, exist_ok=True)
-    for a, b in pieces:
-        part = os.path.join(folder, part_name(source, a, b, fps))
-        if not usable_part(part, part_seconds(a, b, fps), 0.02):
-            encode_part(source, a, b, part, fps, fade=fade)
-        parts.append(part)
+    parts = [os.path.join(folder, part_name(source, a, b, fps)) for a, b in pieces]
+    make_parts(source, [(a, b, part, os.path.basename(out_path)) for (a, b), part in zip(pieces, parts)], fps, fade=fade)
     join_parts(parts, out_path, "make %s" % os.path.basename(out_path), JOINED_SOUND)
 
 

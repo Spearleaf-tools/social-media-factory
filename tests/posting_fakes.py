@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from smf import brands                                                    # noqa: E402
+from smf.posting import daily                                             # noqa: E402
 from smf.posting.metricool import CONNECTED_FIELD, Metricool              # noqa: E402
 from smf.posting.provider import Transport                                # noqa: E402
 from smf.studio import posts as P                                         # noqa: E402
@@ -245,7 +246,8 @@ class SendCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="sending ' é ")
         self.patches = [mock.patch.object(brands, "CLIENT_DIR", os.path.join(self.tmp.name, "Client")),
-                        mock.patch.object(brands, "ROOT", self.tmp.name)]
+                        mock.patch.object(brands, "ROOT", self.tmp.name),
+                        mock.patch.object(daily, "turn_on")]             # never a real job on the computer that runs the tests
         for p in self.patches:
             p.start()
         self.bakery = brands.create("maple-and-main", "Maple & Main Bakery", _linked(self.BAKERY_ANSWERS))

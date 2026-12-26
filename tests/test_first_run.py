@@ -53,7 +53,7 @@ class TestABrandThatFinishedSetUp(BrandCase):
         out = subprocess.run([node, str(ROOT / "tests" / "mini_page.js")], input=json.dumps(given),
                              capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(out.returncode, 0, out.stderr[-1500:])
-        return html.unescape(re.sub(r"<[^>]+>", " ", json.loads(out.stdout)[0]))
+        return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", json.loads(out.stdout)[0])).split())      # a long sentence to say is in two pieces
 
     def test_only_the_required_answers_is_set_up_everywhere(self):
         self.build_brand(REQUIRED)
@@ -211,7 +211,7 @@ const words = () => doc.querySelector("body").kids.filter((k) => k.tag !== "scri
   const look = () => ({words: words(), asking: ticks.some(Boolean), ids: doc.all().map((e) => e.id).filter(Boolean),
     values: Object.fromEntries(doc.all().filter((e) => e.id && e.tag === "input").map((e) => [e.id, e.value]))}), seen = [look()];
   while (given.sessions.length) { now = given.sessions.shift(); ticks.filter(Boolean).forEach((f) => f()); await settle(); seen.push(look()); }
-  if (given.press) { doc.getElementById(given.press).onclick(); await settle(); seen.push(look()); }
+  for (const p of [].concat(given.press || [])) { (doc.getElementById(p) || doc.querySelector(p)).onclick(); await settle(); seen.push(look()); }
   process.stdout.write(JSON.stringify({seen, posts}), () => process.exit(0));
 })().catch((e) => { console.error(e); process.exit(1); });
 """

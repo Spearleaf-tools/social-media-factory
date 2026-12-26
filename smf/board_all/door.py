@@ -21,15 +21,15 @@ from smf.board_all.appicon import HOST, PORT
 URL = "http://%s:%d/" % (HOST, PORT)
 APP_NAME = "social-media-factory-boards"
 
-TAKEN = {"us": "The page of all brands is already open at %s" % URL,
+TAKEN = {"us": "The Social Media Factory is already open at %s" % URL,
          "copy": "Another copy of the Social Media Factory on this computer is showing its own page at %s, so this one "
                  "cannot use that address. Close that one first." % URL,
          "other": "Another program on this computer is using the address %s, so the page cannot open there. Close that "
                   "program, then try again." % URL,
-         "older": "Mission Control has been open since before the Factory was updated, so it cannot show this page yet. "
+         "older": "The Social Media Factory has been open since before it was updated, so it cannot show this page yet. "
                   "If it is kept always on, turn that off and on again; otherwise close it where it was opened. Then "
                   "try again.",
-         "nobody": "Mission Control could not be opened on this computer. Run factory.py doctor to see why."}
+         "nobody": "The Social Media Factory could not be opened on this computer. Run factory.py doctor to see why."}
 
 # The choice of light or dark made in Mission Control, for the pages inside it that have no script file of their own.
 THEME = 'try{if(localStorage.getItem("mc-theme")==="dark")document.documentElement.classList.add("mc-dark")}catch(e){}'
@@ -121,8 +121,8 @@ def open_up(wait=30):
         over = started.poll() is not None               # it gave up: ask once more, then stop waiting
         who = holder(PORT)
     if who == "us":
-        print("Mission Control was not open, so it was opened at %s. It stays open; factory.py boards --stop closes it."
-              % URL, flush=True)
+        print("The Social Media Factory was not open, so it was opened at %s. It stays open; factory.py boards --stop "
+              "closes it." % URL, flush=True)
     return who
 
 
@@ -130,18 +130,18 @@ def close(wait=5):
     """Close this copy's Mission Control. Returns (exit code, what to say)."""
     who = holder(PORT)
     if who == "nobody":
-        return 0, "Mission Control is not open."
+        return 0, "The Social Media Factory is not open."
     if who != "us":
         return 1, TAKEN[who]
     pid = _pid(PORT)
     try:
         os.kill(pid, signal.SIGTERM)
     except (OSError, TypeError):
-        return 1, "Mission Control could not be closed from here. Close it where it was opened."
+        return 1, "The Social Media Factory could not be closed from here. Close it where it was opened."
     end = time.monotonic() + wait
     while _pid(PORT) == pid and time.monotonic() < end:
         time.sleep(0.2)
     if _pid(PORT) == pid:
-        return 1, "Mission Control was asked to close and is still open. Try again."
-    return 0, ("Mission Control is closed. Everything you decided is saved. If it is kept always on, it starts again "
-               "by itself in a moment.")
+        return 1, "The Social Media Factory was asked to close and is still open. Try again."
+    return 0, ("The Social Media Factory is closed. Everything you decided is saved. If it is kept always on, it starts "
+               "again by itself in a moment.")

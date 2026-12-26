@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import sqlite3
 import unittest
 from pathlib import Path
@@ -22,7 +23,7 @@ from smf.studio import craft_library as library
 from smf.studio import feedback, grounding, topics
 from smf.studio.files import StudioError
 from smf.studio.library_cli import cli_feedback, cli_library
-from tests.test_brands import BAKERY, BrandCase
+from tests.test_brands import BAKERY, CLINIC, BrandCase
 
 SCRIPT = ("Hi, I'm Ava and today I want to talk about bread. A dense loaf is rarely the flour. It is the proof. "
           "Leave it 18 hours.\n")
@@ -92,11 +93,33 @@ class TestEmptyLibrary(LibraryCase):
         self.assertIn(feedback.PLAYBOOKS_ONLY, text)
 
     def test_every_lens_is_whole_and_names_playbooks_that_exist(self):
-        self.assertEqual(len(feedback.lenses()), 6)
+        self.assertEqual(len(feedback.lenses()), 11)
         for lens in feedback.lenses():
             self.assertTrue(lens["checks"] and lens["rewrite"] and lens["search"] and lens["playbooks"], lens["name"])
             for book in lens["playbooks"]:
                 self.assertTrue((Path(feedback.__file__).parents[2] / book.split(",")[0]).is_file(), book)
+
+    def test_the_skills_and_the_list_of_lenses_name_the_same_ones(self):
+        skills = Path(feedback.__file__).parents[2] / ".claude" / "skills"
+        text = "".join((skills / name / "SKILL.md").read_text(encoding="utf-8") for name in ("coach", "script-feedback"))
+        for lens in feedback.lenses():
+            self.assertIn("`%s`" % lens["name"], text, "no skill says when to use this lens")
+        for named in set(re.findall(r'--lens "([a-z ]+)"', text)):
+            feedback._choose([named])                                              # an unknown lens is refused here
+
+    def test_a_plan_saved_as_text_is_looked_at_like_any_piece_for_a_bakery_and_a_clinic_alike(self):
+        clinic = brands.create("stride-physio", "Stride Physio", CLINIC)
+        for brand, words in ((self.brand, "1. Why a loaf comes out flat\n2. The same dough, one hour apart\n"),
+                             (clinic, "1. Knee pain on stairs\n2. Three ways people take the stairs\n")):
+            plan = self.file("plan for %s.txt" % brand.id, words)
+            packet = feedback.prepare(brand, plan, ("plan", "results"))
+            self.assertEqual([l["name"] for l in packet["lenses"]], ["plan", "results"])
+            self.assertIn("playbooks/topics-and-pillars.md, section 8", feedback.packet_text(packet))
+            review = {"verdict": "Two real questions.", "keep": [{"line": words.splitlines()[0], "why": "A customer asks it.", "quotes": []}],
+                      "changes": [], "rewrites": [], "question": "Which one do customers ask most?"}
+            found, text = feedback.check(brand, packet["name"], self.file("review.json", json.dumps(review)))
+            self.assertEqual(found, [])
+            self.assertIn(feedback.PLAYBOOKS_ONLY, text)                           # no library: it says what it rests on
 
 
 class TestAddingAndSearching(LibraryCase):

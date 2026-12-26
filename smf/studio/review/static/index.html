@@ -36,9 +36,9 @@ input, select, textarea { font: inherit; color: inherit; }
 body.is-down #down { display: block; position: sticky; top: 0; z-index: 60; }
 body.is-down .needs-server { pointer-events: none; }
 
-/* the band at the top, then the bar that stays */
-.hero { padding-top: 22px; padding-bottom: 20px; }
-.hero h1 { margin-bottom: 0; }
+/* the bar that stays, with the page's title in it */
+#top h1 { font-size: 20px; letter-spacing: -.02em; margin: 0 8px 0 0; max-width: none; }
+#top h1 small { font-size: 13px; font-weight: 600; letter-spacing: 0; color: var(--muted); }
 #top { position: sticky; top: 0; z-index: 50; background: var(--paper); border-bottom: 1px solid var(--line); padding: 10px 32px; }
 body.is-down #top { position: static; }
 .top-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
@@ -194,13 +194,9 @@ kbd { font: inherit; font-size: 12px; font-weight: 700; border: 1px solid var(--
 <div id="down" role="alert">This page has lost touch with the Factory on this computer. Nothing you do now is being saved.
   <button type="button" id="retry">Try again</button></div>
 
-<div class="hero"><div class="hero-in"><div>
-  <p class="eyebrow">Social Media Factory review <span id="brandname"></span></p>
-  <h1>Review <em>your posts</em></h1>
-</div></div></div>
-
 <header id="top">
   <div class="top-row">
+    <h1>Review your posts <small id="brandname"></small></h1>
     <span id="counts" aria-live="off"></span>
     <span class="spacer"></span>
     <a class="btn" href="board">The whole brand on one board</a>
@@ -272,9 +268,9 @@ kbd { font: inherit; font-size: 12px; font-weight: 700; border: 1px solid var(--
   // What to say next, word for word as Help's "What you can make" has it (a test holds the two together).
   var NEXT = [
     ["Have them booked for you. This needs Metricool.",
-      "For [brand], show me what would go out: each approved post with its account, date, time and caption. Schedule nothing until I say yes."],
+      "For [brand], show me exactly what would go out before you schedule the approved ones. Confirm with me which posts, accounts and times I mean. If I need a paid plan, tell me the price first. Preview each date, time, account, full caption, picture or video and any first comment, sending nothing. Flag possible repeats, anything held back and anything the scheduling service can't send. Book only what I say yes to after that preview, then tell me what was booked and what wasn't."],
     ["Or post them yourself. Free, and needs no account.",
-      "For [brand], save everything I approved in a folder that is ready to post, so I can put it up myself."]];
+      "For [brand], make me a ready-to-post folder so I can put up the approved posts myself. Show me what you'd include and flag anything still missing approval, including words that go with a finished video. Wait for my yes before saving. Then open the dated folder with each post's exact words and pictures or video in order, the schedule and instructions. Don't book or send anything."]];
   var SEEN_SHARE = 0.8;      // this much of the card (or of the screen, for a tall card) ...
   var SEEN_AFTER_MS = 700;   // ... for this long counts as "looked at". Scrolling past does not.
 
@@ -308,6 +304,8 @@ kbd { font: inherit; font-size: 12px; font-weight: 700; border: 1px solid var(--
     })(kids);
     return el;
   }
+  // A long sentence to say shows its opening, and Copy gives all of it: the same rule as sayCut in board_all/web/start.js.
+  function sayCut(s) { if (s.length <= 220) return 0; var end = s.slice(60, 170).search(/[.?](?=\s)/); return end < 0 ? s.lastIndexOf(" ", 150) : 61 + end; }
   function chars(text) { return Array.from(text || ""); }         // count the way the checker does
   function plural(n, one, many) { return n + " " + (n === 1 ? one : many); }
   function network(p) { return NETWORKS[p.platform] || p.platform; }
@@ -510,8 +508,9 @@ kbd { font: inherit; font-size: 12px; font-weight: 700; border: 1px solid var(--
       (ready ? " " + plural(ready, "post is", "posts are") + " approved and waiting to go out. Nothing on this page posts anything, so tell your AI what to do with " +
         (ready === 1 ? "it:" : "them:") : "") }));
     if (ready) NEXT.forEach(function (n) {
-      var words = n[1].replace("[brand]", S.info.brand.name);
-      box.append(h("h3", { text: n[0] }), h("div", { class: "line" }, h("span", { text: "“" + words + "”" }),
+      var words = n[1].replace("[brand]", S.info.brand.name), cut = sayCut(words);
+      box.append(h("h3", { text: n[0] }), h("div", { class: "line" }, h("span", { text: "“" + (cut ? words.slice(0, cut) + " …" : words) + "”" }),
+        cut ? h("button", { type: "button", class: "btn", data: { act: "say-all", words: words }, text: "Show all of it" }) : null,
         h("button", { type: "button", class: "btn", data: { act: "copy-next", words: words }, text: "Copy" })));
     });
     return over;
@@ -1141,6 +1140,7 @@ kbd { font: inherit; font-size: 12px; font-weight: 700; border: 1px solid var(--
       S.rest = !S.rest; drawFeed(); return $("rest").focus();
     }
     if (btn && btn.dataset.act === "copy-next") return copyText(btn.dataset.words);
+    if (btn && btn.dataset.act === "say-all") { btn.previousSibling.textContent = "“" + btn.dataset.words + "”"; return btn.remove(); }
     var el = ev.target.closest(".card");
     if (!el) return;
     var p = S.posts.get(el.dataset.id);

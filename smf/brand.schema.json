@@ -38,6 +38,18 @@
       ],
       "about": "what a win looks like: more people seeing it, more enquiries, or being the trusted name"
     },
+    "goal_target": {
+      "type": "object",
+      "about": "the one number that would make 90 days worth it, in their words, and the date; goal stays as it is",
+      "properties": {
+        "number": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        }
+      }
+    },
     "business": {
       "type": "object",
       "required": [
@@ -67,6 +79,14 @@
             "legal",
             "other"
           ]
+        },
+        "needs_explaining": {
+          "type": "string",
+          "about": "does a buyer need it explained before they would want it"
+        },
+        "customer_room": {
+          "type": "string",
+          "about": "how many new customers they could take on"
         }
       }
     },
@@ -161,6 +181,29 @@
             "type": "string"
           },
           "about": "what customers would do if the brand didn't exist"
+        },
+        "watches": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "about": "who else the buyer watches: accounts, channels, names. Who inspires the owner is influences"
+        },
+        "acquisition": {
+          "about": "how people find them today: a list of {id, value, source}. No type is set on purpose: a brand saved before this was described must still load, however it was written",
+          "items": {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              }
+            }
+          }
         }
       }
     },
@@ -182,6 +225,31 @@
           },
           "about": {
             "type": "string"
+          },
+          "focus": {
+            "type": "boolean",
+            "about": "one of the few that come first when posts are planned"
+          },
+          "circle": {
+            "about": "the person's own mark: close (right next to what they sell) or wide (reaches more people, fewer of them buyers). Anything else counts as not set"
+          },
+          "get": {
+            "type": "string",
+            "about": "what people should get from it"
+          },
+          "words": {
+            "type": "string",
+            "about": "phrases to use"
+          },
+          "always": {
+            "type": "string"
+          },
+          "never": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string",
+            "about": "for one topic only"
           }
         }
       }
@@ -1301,6 +1369,10 @@
           },
           "value": {
             "type": "string"
+          },
+          "owner_view": {
+            "type": "string",
+            "about": "optional: what is really going on, in the person's own words. Never a myth, never a checked fact"
           },
           "source": {
             "type": "string",

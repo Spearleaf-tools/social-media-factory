@@ -9,12 +9,16 @@ from __future__ import annotations
 import json
 import os
 import platform
+import plistlib
 import shlex
+import shutil
 import subprocess
+from pathlib import Path
 
 from smf import bootstrap, timers
 
 NAME = "Social Media Factory"
+LOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "icon")      # .icns for a Mac, .ico for Windows
 HOST, PORT = "127.0.0.1", 8630               # board_all/server.py uses these; a test keeps them the same
 
 
@@ -70,14 +74,86 @@ end quit
 """ % (said(start), said(wait), said(url))
 
 
+def there(state_dir=None):
+    """Where the icon this copy of the Factory made is, or nothing. A Mac app from before it had the Factory's own mark
+    counts as nothing, so installing makes it again."""
+    path = _record(state_dir or bootstrap.STATE_DIR)[1].get("path") or ""
+    if path.endswith(".app") and _read(os.path.join(path, "Contents", "Resources", "applet.icns")) != _read(LOOK + ".icns"):
+        return ""
+    return path if os.path.lexists(path) else ""
+
+
+def _dress(path, run):
+    """Give the app the Factory's mark instead of the Mac's picture of a script, and sign it again: a Mac refuses an app
+    that was changed after it was signed. True when it worked."""
+    info, inside = os.path.join(path, "Contents", "Info.plist"), os.path.join(path, "Contents", "Resources")
+    os.makedirs(inside, exist_ok=True)
+    shutil.copyfile(LOOK + ".icns", os.path.join(inside, "applet.icns"))
+    if os.path.isfile(os.path.join(inside, "Assets.car")):         # holds the script picture, and would be used first
+        os.unlink(os.path.join(inside, "Assets.car"))
+    with open(info, "rb") as f:
+        said = plistlib.load(f)
+    said.pop("CFBundleIconName", None)
+    with open(info, "wb") as f:
+        plistlib.dump(said, f)
+    return run(["codesign", "--force", "--sign", "-", path]) == 0
+
+
+# ----------------------------------------------------------------------------- the Dock (Mac)
+def _dock_address(path):
+    return Path(path).as_uri() + "/"
+
+
+def _dock(path):
+    """(everything the Dock keeps, the apps in it that are not `path`, how many times `path` is there)"""
+    try:
+        kept = plistlib.loads(subprocess.run(["defaults", "export", "com.apple.dock", "-"], capture_output=True, timeout=20).stdout)
+        apps = kept.get("persistent-apps") or []
+        others = [tile for tile in apps
+                  if ((tile.get("tile-data") or {}).get("file-data") or {}).get("_CFURLString") != _dock_address(path)]
+        return kept, others, len(apps) - len(others)
+    except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError, plistlib.InvalidFileException):
+        return {}, [], 0
+
+
+def in_dock(path):
+    return _dock(path)[2] > 0
+
+
+def _out_of_dock(path):
+    """Take only this icon out of the Dock's list; the Dock shows it once it starts again. A place kept for an app that was
+    made again goes on showing the old picture, so that one is taken out as well. True when it was there."""
+    kept, others, times = _dock(path)
+    if not times:
+        return False
+    try:
+        return subprocess.run(["defaults", "import", "com.apple.dock", "-"], input=plistlib.dumps(dict(kept, **{"persistent-apps": others})),
+                              capture_output=True, timeout=20).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def put_in_dock(path, runner=None):
+    """At the end of the apps in the Dock. The Dock reads its list only when it starts, so it is started again."""
+    if not path:
+        raise AppError("There is no icon to put in the Dock yet.")
+    run = runner or _run
+    tile = ("<dict><key>tile-data</key><dict><key>file-data</key><dict><key>_CFURLString</key><string>%s</string>"
+            "<key>_CFURLStringType</key><integer>15</integer></dict></dict></dict>" % _dock_address(path))
+    if run(["defaults", "write", "com.apple.dock", "persistent-apps", "-array-add", tile]) != 0 or run(["killall", "Dock"]) != 0 \
+            or not in_dock(path):
+        raise AppError("The Mac would not put the icon in the Dock. Drag it there yourself: it is called %s, in the Applications "
+                       "folder inside your home folder." % NAME)
+
+
 def _shortcut_command(path, python):
     quoted = lambda text: "'%s'" % text.replace("'", "''")
     quiet = os.path.join(os.path.dirname(python), "pythonw.exe")       # no black window behind the browser
     script = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut(%s); $s.TargetPath = %s; "
-              "$s.Arguments = %s; $s.WorkingDirectory = %s; $s.Save()"
+              "$s.Arguments = %s; $s.WorkingDirectory = %s; $s.IconLocation = %s; $s.Save()"
               % (quoted(path), quoted(quiet if os.path.isfile(quiet) else python),
                  quoted(subprocess.list2cmdline([os.path.join(bootstrap.ROOT, "factory.py"), "boards"])),
-                 quoted(bootstrap.ROOT)))
+                 quoted(bootstrap.ROOT), quoted(LOOK + ".ico")))
     return ["powershell", "-NoProfile", "-NonInteractive", "-Command", script]
 
 
@@ -118,10 +194,16 @@ def add(confirm=False, system=None, folder=None, python=None, runner=None, state
                          "first time.")
     if not confirm:
         return lines + ["Nothing was added. Run this again with --confirm to add it."]
-    made = {}
+    made, run = {}, runner or _run
     if system == "Darwin":
+        was_in_dock = in_dock(path)
+        if os.path.lexists(path):
+            remove(True, state_dir, restart_dock=False)     # one from before; it stops here when somebody changed that one
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        if (runner or _run)(["osacompile", "-s", "-o", path, "-e", _mac_script(python)]) != 0 or not os.path.isdir(path):
+        if run(["osacompile", "-s", "-o", path, "-e", _mac_script(python)]) != 0 or not os.path.isdir(path):
+            raise AppError("The Mac would not make the app. Nothing else was changed.")
+        if not _dress(path, run):
+            shutil.rmtree(path)                         # made a moment ago, and it would not open
             raise AppError("The Mac would not make the app. Nothing else was changed.")
         for folder_, _dirs, names in os.walk(path):
             for name in names:
@@ -135,10 +217,12 @@ def add(confirm=False, system=None, folder=None, python=None, runner=None, state
     os.makedirs(os.path.dirname(record_path), exist_ok=True)
     with open(record_path, "w", encoding="utf-8") as f:
         json.dump({"path": path, "system": system, "made": made}, f)
+    if system == "Darwin" and was_in_dock:
+        put_in_dock(path, runner)
     return lines
 
 
-def remove(confirm=False, state_dir=None, system=None, folder=None):
+def remove(confirm=False, state_dir=None, system=None, folder=None, restart_dock=True):
     record_path, record = _record(state_dir or bootstrap.STATE_DIR)
     path, made = record.get("path"), record.get("made") or {}
     if not path:
@@ -164,4 +248,6 @@ def remove(confirm=False, state_dir=None, system=None, folder=None):
             if not os.listdir(folder):
                 os.rmdir(folder)
     os.unlink(record_path)
+    if record.get("system") == "Darwin" and _out_of_dock(path) and restart_dock:
+        _run(["killall", "Dock"])
     return ["Removed." + (" If it is still open, quit it." if record.get("system") == "Darwin" else "")]

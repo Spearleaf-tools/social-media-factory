@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest import mock
 
@@ -30,8 +31,16 @@ from smf.scripts import paths as P                            # noqa: E402
 from smf.scripts import teleprompter as T                     # noqa: E402
 from smf.scripts import validate as V                         # noqa: E402
 from smf.scripts.scripts_cli import cli_scripts               # noqa: E402
-from smf.studio import grounding                              # noqa: E402
+from smf.studio import grounding, journal                     # noqa: E402
 from tests.test_brands import BAKERY, CLINIC                  # noqa: E402
+
+TAKE = "Everyone blames the wrong thing first."                # what the owner said, in the journal of both brands
+
+
+def their_take(brand):
+    """The owner's words, saved in their journal, as a new pitch gives them."""
+    entry = journal.add(brand, TAKE, when=date(2026, 6, 11))
+    return {"take": TAKE, "take_ref": "journal:%s" % entry["id"]}
 
 BATCH = "week 1"
 
@@ -149,6 +158,8 @@ class ScriptsCase(unittest.TestCase):
                                 "hold_terms": ["shockwave therapy"], "disclaimer": "This is general information.",
                                 "sign_off_by": "Tomas Okafor"}
         self.clinic = brands.create("stride-physio", "Stride Physio", clinic)
+        self.take = their_take(self.bakery)
+        self.assertEqual(their_take(self.clinic), self.take)                       # the same pointer works in both
 
     def tearDown(self):
         for p in self.patches:
@@ -158,7 +169,7 @@ class ScriptsCase(unittest.TestCase):
     # -- helpers ---------------------------------------------------------------------------
     def pitch(self, title="Why a loaf comes out dense", topic="dense-loaf", **kw):
         p = {"title": title, "job": "trust", "speaker": "person", "topic_id": topic,
-             "source_ref": "audience.questions_they_ask[0]", "hook": "Dense loaf? Check the proof"}
+             "source_ref": "audience.questions_they_ask[0]", "hook": "Dense loaf? Check the proof", **self.take}
         p.update(kw)
         return p
 
@@ -476,8 +487,64 @@ class TestManifestSteps(ScriptsCase):
         added, skipped = M.add_pitches(self.bakery, "week 2", [self.pitch(), self.pitch("Normal ovens", "oven")])
         self.assertEqual([e["title"] for e in added], ["Normal ovens"])
         self.assertIn("week 1/01", skipped[0][1])
-        again, _ = M.add_pitches(self.bakery, "week 2", [self.pitch()], allow_repeat=True)
-        self.assertEqual(len(again), 1)
+
+    def test_a_winner_is_made_again_only_when_the_pitch_names_the_earlier_piece(self):
+        for brand, title in ((self.bakery, "Why a loaf comes out dense"), (self.clinic, "Why heel pain comes back")):
+            source = "What people ask us most"
+            self.batch_with([self.pitch(title, "asked-a-lot", source_ref=source), self.pitch("Something else", "other", source_ref=source)],
+                            brand=brand, approve=False)
+            M.set_status(brand, BATCH, ["01"], "approved")
+            before = Path(P.manifest_path(brand, BATCH)).read_bytes()
+            M.create_batch(brand, "week 2")
+            plain = self.pitch(title, "asked-a-lot", source_ref=source)
+            self.assertEqual(M.add_pitches(brand, "week 2", [plain, dict(plain, repeat_of=" ")])[0], [])    # an ordinary repeat is held back
+            for nothing in ("week 1/09", "week 9/01", "01", "no-such-topic", "week 1/02"):                  # 02 is an idea nobody said yes to
+                with self.assertRaises(M.ManifestError) as cm:
+                    M.add_pitches(brand, "week 2", [dict(plain, repeat_of=nothing)])
+                self.assertIn("no earlier script or topic by that name", str(cm.exception))
+            self.assertEqual(M.load(brand, "week 2")["scripts"], [])
+            # naming one piece lets through that piece's subject, and nothing else's
+            other = self.pitch("Something else", "other", source_ref=source, repeat_of="week 1/01")
+            added, skipped = M.add_pitches(brand, "week 2", [other, dict(plain, repeat_of="week 1/1")])
+            self.assertEqual(([e["title"] for e in added], len(skipped)), ([title], 1))
+            self.assertEqual((added[0]["status"], added[0]["made_again"]),                                  # it waits for a yes like any other
+                             ("pitched", '"%s" (script 01 of week 1), with a new example' % title))
+            sheet = Path(I.pitch_sheet(brand, "week 2")).read_text(encoding="utf-8")
+            self.assertIn('Made again on purpose: "%s"' % title, sheet)
+            self.assertEqual(Path(P.manifest_path(brand, BATCH)).read_bytes(), before)
+            self.assertNotIn("made_again", M.load(brand, BATCH)["scripts"][0])
+
+    def test_a_topic_made_again_is_marked_and_carries_its_mark_into_the_pitch(self):
+        from smf.studio import topics, writing_cli
+        ask = "audience.questions_they_ask[0]"
+
+        def add(run, *more):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = writing_cli.cli_topics(["add", "--brand", "maple-and-main", "--run", run, "--title",
+                                               "Why a loaf comes out dense", "--source-ref", ask, *more])
+            return code, out.getvalue()
+        self.assertEqual(add("w1")[0], 0)
+        first = topics.load_run(self.bakery, "w1")[0]
+        self.assertNotIn("repeat_of", first)
+        code, said = add("w2", "--repeats", first["topic_id"])                                              # nobody said yes to it yet
+        self.assertEqual((code, topics.load_run(self.bakery, "w2")), (1, []))
+        self.assertIn("no earlier script or topic by that name", said)
+        topics.set_status(self.bakery, "w1", first["topic_id"], "approved")
+        self.batch_with([self.pitch("Dense loaves, explained", first["topic_id"])])
+        self.assertEqual(add("w2", "--repeats", first["topic_id"])[0], 0)
+        again = topics.load_run(self.bakery, "w2")[0]
+        self.assertEqual((again["status"], again["repeat_of"]), ("proposed", first["topic_id"]))
+        self.assertIn("with a new example", again["made_again"])
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            writing_cli.cli_topics(["list", "--brand", "maple-and-main", "--run", "w2"])
+        self.assertIn("Made again on purpose", out.getvalue())
+        topics.set_status(self.bakery, "w2", again["topic_id"], "approved")
+        M.create_batch(self.bakery, "week 2")
+        pitches = os.path.join(self.tmp.name, "pitches.json")
+        Path(pitches).write_text(json.dumps([self.pitch("Dense loaves, explained", again["topic_id"])]), encoding="utf-8")
+        self.assertEqual(self.run_cli("pitch", "--brand", "maple-and-main", "--batch", "week 2", "--from", pitches, "--run", "w2")[0], 0)
+        self.assertEqual([e["repeat_of"] for e in M.load(self.bakery, "week 2")["scripts"]], [first["topic_id"]])
 
     def test_a_recording_batch_takes_one_pitch_per_body(self):
         cut_list = self.bakery.path("Inputs", "Recordings", "counter chat", "cut-list.md")
@@ -809,12 +876,13 @@ class TestTheSingleVariableRule(unittest.TestCase):
         self.assertEqual(test["moved_together_with"], ["the format"])
         self.assertIn("the format", test["hold_still"])
 
-    def test_a_clear_winner_means_repeat_its_shape_and_change_only_the_subject(self):
+    def test_a_clear_winner_is_made_again_with_only_a_new_example(self):
         batch = rows((900, "a question", "hands in frame", "save"), (100, "a question", "hands in frame", "save"),
                      (95, "the result first", "talking to camera", "save"), (105, "the result first", "talking to camera", "save"))
         test, _ = A.propose_test(batch, "views", A.outliers({r["id"]: r["value"] for r in batch}))
-        self.assertEqual((test["kind"], test["variable"]), ("repeat", "subject"))
-        self.assertEqual(test["hold_still"], list(A.VARIABLES.values()))
+        self.assertEqual((test["kind"], test["variable"]), ("repeat", "example"))
+        self.assertIn("same topic and the same shape, with a new example", test["change"])
+        self.assertEqual(test["hold_still"], ["the topic"] + list(A.VARIABLES.values()))
 
     def test_no_clear_gap_or_a_single_example_proposes_nothing(self):
         alike = rows((100, "a question", "hands in frame", "save"), (104, "a question", "hands in frame", "save"),
@@ -850,6 +918,18 @@ class TestAuditOnABatch(ScriptsCase):
         self.assertEqual(report.count("## The one thing to test next"), 1)
         self.assertIn("The stop", report)
         self.assertNotIn("\u2014", report)
+
+    def test_the_one_test_is_saved_as_data_and_the_next_plan_gets_it(self):
+        from smf.studio import topics
+        self.assertIsNone(topics.planning_inputs(self.bakery)["last_review"])
+        result = A.run(self.bakery, BATCH, supplied={"%02d" % n: {"views": 3000 if n <= 3 else 1000} for n in range(1, 7)})
+        A.write(self.bakery, BATCH, result)
+        got = topics.planning_inputs(self.bakery)["last_review"]
+        self.assertEqual((got["batch"], got["test"], got["why"]), (BATCH, result["test"]["change"], result["test"]["because"]))
+        self.assertTrue(got["made_at"])
+        A.write(self.bakery, BATCH, dict(result, test=None, no_test_because="Nothing separates them."))      # a re-run replaces it
+        got = topics.planning_inputs(self.bakery)["last_review"]
+        self.assertEqual((got["test"], got["why"]), ("", "Nothing separates them."))
 
     def test_no_numbers_means_no_pattern_and_nothing_is_made_up(self):
         result = A.run(self.bakery, BATCH)

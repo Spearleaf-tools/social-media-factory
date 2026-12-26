@@ -46,8 +46,9 @@ class TestWhenNothingIsWaiting(PageCase):
         self.assertIn("Free, and needs no account", page["done"])
         prompts = {i["id"]: i["prompt"].replace("[brand]", self.brand.name) for i in whats_next.catalogue()["items"]}
         self.assertEqual(page["copied"], [prompts["O03"], prompts["O02"]])          # book them, save them
-        for words in page["copied"]:
-            self.assertIn(words, page["done"])
+        for words in page["copied"]:                                # a long one shows its opening, and all of it is copied
+            self.assertIn(words[:words.index(". ", 60) + 1] + " …", page["done"])         # its first sentence
+            self.assertNotIn(words, page["done"])
 
     def test_it_is_not_there_while_a_post_still_waits(self):
         for name, change in (("not read yet", {}), ("a problem to fix", {"lint_errors": ["[ERROR] x: y"]}),

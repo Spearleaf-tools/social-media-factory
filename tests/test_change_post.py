@@ -656,6 +656,67 @@ class TestAPostSavedToPutUpByHand(ChangeCase):
         self.assertEqual((rc, self.the_post().scheduled_time_iso), (1, "2030-01-05T15:00:00Z"))
 
 
+class TestAnApprovedPostGetsItsOwnDay(ChangeCase):
+    """Approved and booked nowhere: a day of its own, on this computer only, that planning the batch again leaves alone."""
+
+    def said(self, tool, args):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = tool(args)
+        return rc, out.getvalue()
+
+    def test_it_is_listed_previewed_and_moved_with_its_yes_and_stays_there(self):
+        from smf.studio import batch_cli
+        posts = [self.post(self.bakery, pid, text="Rye, %s." % pid, topic_id=pid, when="2099-01-0%dT14:00:00Z" % n) for n, pid in ((5, "one"), (6, "two"))]
+        path = self.batch(self.bakery, posts, "week.json")
+        read = lambda: {p.id: p for p in P.load_batch(path, self.bakery.id)[0]}
+        run = lambda *more: self.said(CH.cli_change_post, ["--brand", self.bakery.id] + list(more))
+        self.assertIn("approved, not booked yet", run("--day", "2099-01-05")[1])
+        rc, said = run("--post", "one", "--move-to", "2099-02-10 11:30")
+        self.assertEqual((rc, read()["one"].scheduled_time_iso[:10]), (0, "2099-01-05"), said)
+        rc, said = run("--post", "one", "--move-to", "2099-02-10 11:30", "--confirm")
+        now = read()["one"]
+        self.assertEqual((rc, now.scheduled_time_local, now.status, P.approval_state(now)), (0, "2099-02-10 11:30", "approved", "current"), said)
+        self.assertIn("not booked yet", " ".join(said.split()))
+        self.assertIn("nothing to take back", run("--post", "one", "--pull-back")[1])
+        rc, said = self.said(batch_cli.main, ["schedule", "--brand", self.bakery.id, "--batch", "week", "--start", "2099-03-02"])
+        self.assertEqual((rc, read()["one"].scheduled_time_local, read()["two"].scheduled_time_local[:10]), (0, "2099-02-10 11:30", "2099-03-02"), said)
+        self.assertIn("Left on the day that was chosen", said)
+
+    def test_a_time_that_is_taken_and_a_post_being_sent_are_refused(self):
+        posts = [self.post(self.bakery, "one", text="First.", topic_id="a", when="2099-01-05T14:00:00Z"),
+                 self.post(self.bakery, "two", text="Second.", topic_id="b", when="2099-01-06T14:00:00Z")]
+        path = self.batch(self.bakery, posts, "week.json")
+        twin = self.batch(self.bakery, [self.post(self.bakery, "one", text="Another batch, the same id.", topic_id="c", when="2099-01-08T14:00:00Z")], "other.json")
+        for at in ("2099-01-05 09:00", "2099-01-08 09:00"):
+            self.assertIn("exactly that time", CH.move_saved(self.bakery, path, posts[1] if at < "2099-01-06" else posts[0], at, confirm=True)["say"], at)
+        self.assertTrue(os.path.isfile(twin))
+        led, real = Ledger(self.bakery), CH._same_minute
+
+        def claimed_meanwhile(*args):                                       # a run starts to send it after this one looked
+            led.reserve(posts[1], "metricool", 101, batch="week.json")
+            return real(*args)
+        with mock.patch.object(CH, "_same_minute", claimed_meanwhile):
+            row = CH.move_saved(self.bakery, path, posts[1], "2099-03-01 09:00", confirm=True)
+        self.assertEqual(row["outcome"], "refused", row)
+        self.assertEqual(P.load_batch(path, self.bakery.id)[0][1].scheduled_time_iso, "2099-01-06T14:00:00Z")
+
+    def test_only_a_day_finds_a_free_time_and_a_changed_post_is_not_moved(self):
+        windows = self.bakery.posting_windows
+        posts = [self.post(self.bakery, "there", text="First.", topic_id="a", when="2099-01-05T14:00:00Z"),
+                 self.post(self.bakery, "comes", text="Second.", topic_id="b", when="2099-01-06T14:00:00Z"),
+                 self.post(self.bakery, "changed", text="Third.", topic_id="c", when="2099-01-07T14:00:00Z")]
+        posts[2].text = "Other words."
+        path = self.batch(self.bakery, posts, "week.json")
+        read = lambda: {p.id: p.scheduled_time_local for p in P.load_batch(path, self.bakery.id)[0]}
+        before = read()
+        rows = [CH.move_saved(self.bakery, path, p, "2099-01-05", confirm=True) for p in posts[1:]]
+        self.assertEqual([r["outcome"] for r in rows], ["moved", "refused"], rows)
+        after = read()
+        self.assertEqual((after["comes"][:10], after["comes"][11:] in windows, after["changed"]), ("2099-01-05", True, before["changed"]))
+        self.assertNotEqual(after["comes"], after["there"])
+
+
 class TestADayWithBothKinds(ChangeCase):
     def test_an_unclear_cancellation_stops_the_posts_put_up_by_hand_too(self):
         self.book()

@@ -59,6 +59,10 @@ before anything is filmed. Small channels usually put in almost none.
   words of text at most. A plain, bold image does better than a carefully designed one.
 - **A real picture out-clicks stock.** The cut loaf, the real chart, the actual foot on the actual treadmill.
 - **Always test.** Two or three variants, one element changed.
+- **Ten titles before choosing.** Write at least ten rough ones, fast. The best three to five go on to
+  `youtube-packaging.md`, section 2.
+- **The pair has to sell it.** The picture adds what the title leaves out. If a stranger would pass over the two
+  together, try another pair. If no pair works, drop the video: nothing has been filmed yet.
 
 ### Stage 1. The first 5 to 30 seconds
 Holding 70 percent of viewers at the 30 second mark is strong. Introductions longer than about 20
@@ -155,6 +159,33 @@ Final minute         One ask (a checklist, a class, a booking). End screen.
 5:00-end    One common mistake, one ask, end screen.
 ```
 
+**From the title to the parts: the promise list.** Before choosing a skeleton, write down what must be true by the
+end for the title to be true. Ask the same of each answer, until every line is something you can say or show. That
+list, in order, is the outline. Good material that is not on it is kept for another video.
+
+*Bakery.* "How do I know when dough has proofed enough?" is kept when the viewer can do the poke test, can tell its
+results apart, and knows what to do after each one. Those are the parts.
+
+**The viewer's questions, ranked.** List what a viewer would be wondering, the most pressing first. Answer the top
+two or three early: someone who came with a question leaves when it has to wait. What you hold back for later is the
+part they did not know to ask about.
+
+**The loop list.** A long script holds more than one open question, and they should not all be the same length: one
+that runs the whole video, and one or two short ones that close on the way, so the viewer is paid something while the
+big answer is still coming. Write them down beside the script:
+
+| What is left open | Where it opens | Where it closes |
+|---|---|---|
+| Which one fault did more harm than all the others | 1:10, the starting state | 9:40, the fault is named |
+| Why the second loaf is still under its cloth | 3:00 | 5:30, the cloth comes off |
+
+Name the subject and hold back only the answer. When a loop closes, point back at it in nearly the words that opened
+it, so the viewer feels it land. A loop with no closing line on the list is cut: an unanswered question costs more
+than it earned. Craft guidance, like the rest of this section.
+
+**A picture beside every line.** Before filming, write what is on screen next to each spoken line. It becomes the
+filming list, and it saves the editor guessing. A run of lines with nothing to show is a part to rethink.
+
 **Chapters.** Add timestamps to every video. People who skip stay, and clearly labelled segments
 are what search and AI tools link into. Name chapters as questions or claims ("Why your starter
 smells of nail varnish"), never "Part 2".
@@ -201,6 +232,9 @@ video and what AI tools can lift from it.
 - **Shorts on their own track.** Treat them as a funnel of their own, and link each one to the long video.
 - **A mix of three kinds:** answers to searched questions (evergreen), tests and breakdowns that win
   on title and thumbnail (reach), and worked examples with real results (for people close to buying).
+- **Search or browse: decide before the title.** A search video answers what someone typed. It suits a new channel, and
+  finding customers. A browse video is offered to people who were not looking. It suits a channel that already has
+  viewers. When a browse video goes quiet, it can take a search title, if it really answers that question.
 - **About four in five videos in a proven skeleton,** one in five an experiment.
 - **Give a video a quarter or two before judging it.** Suggested and Search build slowly.
 
@@ -234,3 +268,20 @@ Decisions to make per brand:
 - **Reply to every real comment.** Comments feed satisfaction, and commenters are warm leads.
 - **Regulated brand?** Demonstrate and explain. No outcome promises. Include the brand's standing
   disclaimer in the video and the description.
+
+**Before a script is started,** all of these exist:
+
+- One buyer, and where they are: learning, comparing or ready.
+- The title and the thumbnail idea, chosen. The search phrase, if it is a search video.
+- Their take, in their own words, and the evidence with its sources (`topics-and-pillars.md`, section 6).
+- The promise list, in order, and the viewer's top two or three questions.
+- One next step.
+- One thing to learn from this video, written as a question: "Does cutting the loaf first keep more people past the
+  first minute?"
+
+**How to tell a video worked:**
+
+- **At three hours:** its click rate beside this channel's other videos at the same age. Look, and change nothing.
+  Some teachers swap the title that day; `youtube-packaging.md`, section 10, waits, and says when a change is due.
+- **At two days:** where people left, and which parts they watched again. Answer the one question you set.
+- **After a quarter or two:** the verdict (section 5).

@@ -227,7 +227,7 @@ class TestTheMenu(MissionCase):
     def test_it_is_always_last_and_says_what_is_unfinished(self):
         one = {"mark": "20300102-030405", "name": "<i>Kayak</i>", "brand": None, "state": "answering", "saved": "2030-01-02T03:04:05+00:00"}
         for clients in ("", "SNAP.clients = [...SNAP.clients, {...SNAP.clients[0], key: 'x', name: 'X'}];"):
-            for setups, words in (([], "Five short steps"), ([one], "One setup is not finished yet"), ([one, one], "2 setups are not finished yet")):
+            for setups, words in (([], "Six short steps"), ([one], "One setup is not finished yet"), ([one, one], "2 setups are not finished yet")):
                 html = self.page(self.MENU % (json.dumps(setups), clients), example_board.build())
                 self.assertIn("Add a brand", html.split('class="swopt"')[-1])
                 self.assertIn(words, html)

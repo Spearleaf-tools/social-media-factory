@@ -60,7 +60,33 @@ Add `--stage learning`, `comparing` or `ready`: where the viewer is. It decides 
 
 Then ask the four questions from the playbook (does anyone ask this, would a stranger get it, can
 you picture the title and thumbnail, do several wordings lead to it) and say plainly: make,
-reshape or drop. Dropping a weak idea is a good outcome.
+reshape or drop. Dropping a weak idea is a good outcome. To reshape one, use sections 5 and 6 of
+`playbooks/topics-and-pillars.md`: the same topic with another format or angle is often the answer.
+
+If `factory.py library list` shows sources, also run the search it gives for the step you are on, here and at the
+titles, the opening and the script. It is free. It tells you how to choose, never what to say: a library is not a
+topic's source, and its words never go into a title or a script.
+
+**What the writer gets.** Before the title, collect these in one JSON file and save it with
+`factory.py youtube set --brand <id> --video <id> --packet <file>` (or `--packet` on `new`):
+
+- `take` and `take_ref`: what they believe about the subject, one passage word for word, and where they said it. Look first with
+  `factory.py scripts phrases --brand <id> --about "<the subject>"`. If it is not there, ask these **one at a time**: "What do
+  you know about this that most people don't?", "What do you believe about this that most people would disagree
+  with?", "What did the video that did well leave out?" (only when there is one), "What would a beginner still be
+  wondering?" Save each answer word for word with `factory.py journal add --brand <id> --asked "<your question>" --text "<their words>"`,
+  and point to it as `journal:<id>`. Words that are not at that place are refused.
+- `also_answers`: the viewers' questions as a list, the most important first. Answer the top two or three early. The
+  description lists them as answered, so take out any the finished video does not answer.
+- `promise_list`: what must be true by the end for the title to be true. Fill it in once the title is chosen: it
+  becomes the outline, and the parts of the structure in step 5 come from it.
+- `learn_from`: one or two videos that did well, as `<study name>/vNN` or a link. Their shape, never their words, and
+  never proof that a claim is true.
+- `testing`: the one thing this video tries out, in one sentence.
+- `leftovers`: good material that did not fit. Add to it while you write, for a later video.
+
+Only the lines in the file change, so save it again as you learn more. All of it is optional. **An empty line is
+named, never guessed:** the command lists what is still empty, and `brief.md` shows it. Tell the person.
 
 ## 2. Is there demand?
 
@@ -206,8 +232,8 @@ tell the viewer the route) and `persona` (the words that say who it is for). `pr
 the proof line. Within 30 seconds the viewer must be looking at what the thumbnail showed them.
 Patterns are in `playbooks/hooks.md`. No greeting, no biography, no list of degrees.
 
-**The structure.** Pick a skeleton and a length, and name the counted parts as questions or claims
-(they become the chapters):
+**The structure.** Start from the promise list. Pick a skeleton and a length, and name the counted parts as questions
+or claims (they become the chapters):
 
     factory.py youtube set --brand <id> --video <id> --hook <file> --structure straight-answer --minutes 7 --parts "Why a clock cannot tell you|The poke test, step by step|When the test misleads you"
 
@@ -231,7 +257,7 @@ none, close on the next video and suggest adding an offer with **onboard-brand**
 
 ## 7. The script: their words, refined for speaking
 
-**Get them talking.** Ask them to talk the video through: a voice note, a recording, or answers
+**Get them talking.** Start from their take, if there is one. Ask them to talk the video through: a voice note, a recording, or answers
 here, part by part. Use their recordings and `Brand/voice-samples.md`. Never hand them a blank outline.
 Interview them, part by part, with neutral questions and follow-ups: where do you stand on this, and why? What have
 you seen? What would you compare it to? What do people get wrong? What should they do first, and how can they

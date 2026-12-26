@@ -55,7 +55,8 @@ def _calendar(today):
               "brand": "", "caption": title + ".", "piece": "", "status": "scheduled" if views is None else "posted", "says": "Booked" if views is None else "Went out",
               **({} if views is None else {"views": views, "url": ""})}
              for away, time, platform, title, views in CALENDAR for day in [today + timedelta(days=away)]]
-    return {"start": M._first_day(today).isoformat(), "days": 28, "today": today.isoformat(), "posts": posts, "failed": [],
+    start, days = M.month_days(today.isoformat()[:7])
+    return {"month": today.isoformat()[:7], "start": start.isoformat(), "days": days, "waiting": [], "ahead": [], "today": today.isoformat(), "posts": posts, "failed": [],
             "failed_checked": None, "could_not_read": []}
 
 

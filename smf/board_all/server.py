@@ -2,6 +2,7 @@
 
     python factory.py boards                 open it (or say it is already open)
     python factory.py boards --always on     keep it open from the moment they log in (a preview; --confirm does it)
+    python factory.py boards --install       icon, Dock and always on in one go (install.py; also a preview)
     python factory.py boards --stop          close it
 
 What it answers, on 127.0.0.1 only:
@@ -36,7 +37,7 @@ from flask import Flask, Response, jsonify, redirect, request
 from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
 from smf import bootstrap, brands, timers
-from smf.board_all import appicon, door, help_view, mission, settings
+from smf.board_all import appicon, door, help_view, install, mission, settings
 from smf.board_all.door import APP_NAME, PORT, TAKEN, URL, copy_mark as _copy_mark, who_has
 from smf.onboarding_page import session as onboarding, summary as brand_summary, voice, whats_next
 from smf.posting import overview
@@ -47,7 +48,7 @@ from smf.studio.review import server as review
 from smf.studio.review.store import Refusal
 from smf.studio.review_cli import all_batches
 
-WAIT_SECONDS = 30
+WAIT_SECONDS = 5                                # how soon the always-on page takes over from one that was closed
 LISTEN = re.compile(r"/setup/[^/]+/api/listen")
 LONGEST_POST = voice.MAX_BYTES + 64 * 1024      # onboarding's own limit: one recorded answer
 SETUP_TIMEOUT = 90                              # seconds; a recording may take 60 to come back as words
@@ -144,6 +145,7 @@ def create_app():
 
     mission.add_routes(app, brand_ids)
     settings.add_routes(app)                            # Settings: /api/settings/..., with a stricter rule of its own
+    install.add_routes(app, settings.only_this_page, settings.sent)
     help_view.add_routes(app)                   # the Help tab: its words, and the two guide pages
 
     def could_not_open(brand_id, why):
@@ -287,7 +289,7 @@ def create_app():
 
 
 # ----------------------------------------------------------------------------- running it
-def serve(open_browser=True, service=False, port=PORT, at="", what="The page of all brands"):
+def serve(open_browser=True, service=False, port=PORT, at="", what="The Social Media Factory"):
     """Run until stopped, or say it is already open. `service` is how the computer starts it by itself: never a
     browser, and if the address is busy it waits for it instead of giving up. `at` opens one page inside it, for
     example "b/maple-and-main/board", and `what` names that page."""
@@ -333,6 +335,9 @@ def serve(open_browser=True, service=False, port=PORT, at="", what="The page of 
 USAGE = """python factory.py boards                        open one page for every brand on this computer
 python factory.py boards --no-browser           the same, without opening the browser
 python factory.py boards --stop                 close it
+python factory.py boards --install              say what installing it would add: always on, an icon, and the Dock
+python factory.py boards --install --confirm    install it
+python factory.py boards --install off          take it away again (add --confirm)
 python factory.py boards --always on            say what keeping it always on would add; changes nothing
 python factory.py boards --always on --confirm  keep it on from the moment they log in
 python factory.py boards --always off           turn that off (add --confirm)
@@ -345,17 +350,19 @@ python factory.py boards --app off              remove it (add --confirm)"""
 def cli_boards(args):
     opts, words, rc = bootstrap.read_options(
         args, "boards", USAGE,
-        flags=("--no-browser", "--stop", "--confirm", "--other-computer-is-gone", "--service", "--all", "--app"),
+        flags=("--no-browser", "--stop", "--confirm", "--other-computer-is-gone", "--service", "--all", "--app", "--install"),
         values=("--always",), words=True)               # --service and --all are how the automatic job runs it
     if rc is not None:
         return rc
-    if words and not ("--app" in opts and words == ["off"]):
+    if words and not (("--app" in opts or "--install" in opts) and words == ["off"]):
         print("'%s' is not something boards takes. Nothing was done." % " ".join(words))
         return 2
     if "--stop" in opts:
         code, said = door.close()
         print(said)
         return code
+    if "--install" in opts:
+        return install.cli(bool(words), "--confirm" in opts)
     if "--app" in opts:
         try:
             made = (appicon.remove if words else appicon.add)("--confirm" in opts)

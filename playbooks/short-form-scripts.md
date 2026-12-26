@@ -197,6 +197,17 @@ header, as `Open loop:`, for example "two loaves under cloths, only one lifted; 
 lifted in the call to action". When the loop is something seen, the last shot shows it finished, and
 that is the line to name. A person judges it, as with the hook test.
 
+**A second, shorter loop, when there is room.** A script of about 45 seconds or more may open one small
+question in the body and close it a few lines later, while the first loop is still open. The viewer
+gets a small answer on the way to the big one, so the wait never feels empty. *Bakery:* "So how do you
+know it is ready? Not the clock." Two lines later a finger presses the dough. *Clinic:* Tomas asks which
+hurts more, going up the stairs or coming down, and says why two lines later. Two loops at most. The
+small one never goes in the opening, which still raises one question. Name both in the same header
+line, each with the line that closes it: `Open loop: two loaves under cloths, the second lifted in
+line 9; small: "not the clock", answered in line 6`. **If you cannot point to the closing line, cut the
+loop.** This is a habit of good writers, not a tested rule: use it when the script has room, and leave
+it out when it does not.
+
 **Two things an opening never does.**
 
 - *It never states a fact the brand cannot back.* A number or a result in the opening must trace
@@ -370,6 +381,17 @@ Editor: an arrow from the date on the lid to the dough. On screen: "Yesterday's 
 - Passing every check is not the same as being good. Checks catch faults. They do not find the line
   that makes someone stop.
 
+**Show it, then name it.** A technical word comes last. Let the viewer watch the thing happen, or
+hear it in plain words, and only then give it its name: the finger presses the dough, the dent comes
+back slowly, and then "that slow dent is what bakers call the poke test". A name heard first is a word
+to get past. A name heard afterwards is a label for something they already understand. It is the same
+order as the person's own names in section 2: the plain version first, then "I call it ...".
+
+**One phrase they could repeat.** When the person has a short phrase of their own for the idea
+(section 2), let it come back: once early, once where the point lands. It can be the last line. Said
+twice, it is the part a viewer passes on. It has to be theirs, found in what they have really said. If
+they have none for this subject, the script has none. Never coin one for them.
+
 **Write pictures an editor could shoot.** A good `Show:` names a thing, an action and a framing:
 "Close on a floured finger pressing into shaped dough." A weak one names a mood: "Ava looking
 thoughtful." Change the picture with every line. Hands doing something hold the eye better than a
@@ -477,7 +499,11 @@ The aim of a first session is to finish, not to be good. Skill comes from finish
 
 - Pick the format you could repeat every week. If the lens frightens you, film your hands and
   talk over them. That format is also one of the strongest for teaching.
-- Two or three scripts in one session. Setting up is the slow part. Once it is done, the second
+- One first, or a few? Good teachers disagree. One at a time at the start means a mistake is not
+  repeated across a whole batch, and each video teaches the next: how it was to make, and whether it
+  sounds like you. Several in one sitting saves a busy person's time and keeps the look the same.
+  Either is a good answer. If you are unsure, start with one.
+- Filming a few? Two or three scripts in one session. Setting up is the slow part. Once it is done, the second
   video costs a fraction of the first.
 - Read each teleprompter file out loud once. Where you trip, change the script and check it
   again. Do not train yourself to say a sentence you would never say.
@@ -506,6 +532,10 @@ The aim of a first session is to finish, not to be good. Skill comes from finish
 numbers, then look at them together. The audit does this for you from your own numbers and never
 fills a gap with a guess.
 
+**Compare videos at the same age.** An older video has had longer to collect views. Take each one's
+numbers the same number of days after it went out, 7 days for a short, and compare those. A video
+younger than that is still moving: mark it as early, and judge it later.
+
 **Four moments, in the order a viewer lives them.** Each one leaves a number behind.
 
 | Moment | The viewer decides | The number it leaves | What in the script moves it |
@@ -522,6 +552,18 @@ never watched.
 one runaway video drags an average and barely moves a middle value. A script stands out when it
 did about three times typical or more, or a third of typical or less.
 
+**When one video does badly, look in this order, and stop at the first no.**
+
+1. **The topic.** Was there proof people care about it: a customer's real question, or others doing
+   well with it?
+2. **The angle.** Was ours different from what is already out there?
+3. **The opening.** Was it clear in the first seconds what the video was about?
+
+The first no is the likely cause, and nothing after it can be judged: a clear opening does not save a
+topic nobody wanted. Three yeses, and the four moments above say where it lost people. This gives one
+thing to watch for in the next batch. It is not a reason to change the plan: one video is still not a
+pattern.
+
 **The single-variable rule.** An audit ends in one thing to change. Not three. If the opening,
 the length and the ending all change at once and the numbers move, nobody can say which change
 did it, and the next batch teaches nothing.
@@ -532,9 +574,23 @@ did it, and the next batch teaches nothing.
 - If two things always changed together in your batch, the numbers cannot separate them. Test
   the one that acts earlier in the video and hold the other still.
 
-**When one script clearly wins, make it again.** Same opening pattern, same kind of first picture,
-same format, same length, same kind of ending. Change only the subject. If the next ones also do
-well, you have found a shape worth repeating. If they do not, the first was its subject, or luck.
+**Before repeating a winner, ask two things.** Did it bring the right people: the ones who could buy,
+going by who commented, who followed and who got in touch? And is this something the brand wants to be
+known for? Two yeses, and it is worth making again. A no to either, and it stays a one-off, however big
+it was: a hit that fills the account with the wrong followers makes every later video harder to aim.
+*Clinic.* A video about a famous runner's injury does ten times typical, and nobody who watched has a
+sore knee.
+
+**When one of the brand's own scripts clearly wins, make it again.** Same topic and same shape: the same
+opening pattern, kind of first picture, format, length and kind of ending. Only the example is new. If
+that one wins too, change one of the two, the topic or the shape, and hold the other. Never both at
+once. If it does not win, the first was its example, or luck.
+
+**When it is somebody else's winner, take the topic only.** Never their words or their example.
+Learning how one creator lays a video out is a separate job, chosen on purpose, and never a repeat.
+
+This is a working habit, not a proven rule. Teachers differ on how much to hold still: some keep the
+whole shape, others only the topic.
 
 **What not to conclude.**
 

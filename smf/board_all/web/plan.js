@@ -5,7 +5,7 @@ const folds = new Set();                                    // the fold-outs a p
 const fold = (id, title, body) => `<details class="box fold" data-fold="${esc(id)}" ${folds.has(id) ? 'open' : ''}><summary>${title}</summary>${body}</details>`;
 document.addEventListener('toggle', e => { const id = e.target.dataset && e.target.dataset.fold; if (id) e.target.open ? folds.add(id) : folds.delete(id); }, true);
 // The three tabs under Plan are drawn by help.js. The saved topics are a page of their own, opened from the first tab and from Home.
-const PLAN_TABS = {make: 'What you can make', styles: 'Content styles', skills: 'Skills'};
+const PLAN_TABS = {make: 'What you can make', pillars: 'Pillars', styles: 'Content styles', skills: 'Skills'};
 const planTabs = on => `<div class="subnav-wrap plantabs"><nav class="subnav" aria-label="Plan">${Object.entries(PLAN_TABS).map(([k, l]) => `<a href="#${k}" data-help-tab="${k}" aria-current="${k === on ? 'page' : 'false'}">${l}</a>`).join('')}</nav></div>`;
 const planBack = inApp ? '<div class="wrap planback"><a href="#make">Back to what you can make</a></div>' : '';
 let examplePlan = null;                                     // a made-up bakery's plan, while a person with no plan looks at it
@@ -20,7 +20,7 @@ function topicRow(client, t) {
   const go = t.stand && t.stand.go;
   const where = t.where.map(w => `${w.who ? esc(w.who) + ', ' : ''}${esc(NET[w.platform] || w.platform)}${w.as ? ` <small>as ${esc(w.as)}</small>` : ''}`).join('<br>');
   const rows = [['For', esc(t.for.join(', '))], ['Looks like', esc(t.looks.join(', '))], ['Where', where], ['Your note', esc(t.note)]].filter(([, v]) => v);
-  return `<div class="topic"><div><b>${esc(t.title)}</b>${t.from ? `<small>From: ${esc(t.from)}</small>` : ''}</div>
+  return `<div class="topic"><div><b>${esc(t.title)}</b>${t.from ? `<small>From: ${esc(t.from)}</small>` : ''}${t.again ? `<br><small>Made again on purpose: ${esc(t.again)}</small>` : ''}</div>
     ${rows.length ? `<dl class="dl">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>` : `<p class="note-sm">${t.status === 'proposed' ? 'Say yes to it in the chat, and your AI plans the picture and the networks.' : ''}</p>`}
     <div class="stand">${go === 'review' ? `<a class="btn sm" href="${esc(brandPage(client, ''))}">${esc(words)}</a>` : go ? `<a class="btn sm" href="#${esc(go)}" data-scope-go="${esc(client)}">${esc(words)}</a>` : `<span class="chip ${look}">${esc(words)}</span>`}</div></div>`;
 }
@@ -30,7 +30,7 @@ function runHTML(client, r) {
   return `<section class="sec"><div class="sec-h"><h2>${esc(r.week ? r.week.title : r.run)}</h2><span class="note-sm">${said}</span></div><div class="box snug">${r.topics.map(t => topicRow(client, t)).join('') || '<p class="lead" style="padding:12px 0">No topics are left in this one.</p>'}</div></section>`;
 }
 function noPlan() {
-  return hero('Plan', 'What are you making in <em>the next 30 days?</em>', 'Nothing is planned yet. One sentence gets you started.') + planBack + `<div class="wrap narrow">${sayBox(SNAP.asks.plan)}
+  return hero('What are you making in <em>the next 30 days?</em>', 'Nothing is planned yet. One sentence gets you started.') + planBack + `<div class="wrap narrow">${sayBox(SNAP.asks.plan)}
     ${noBrandYet() ? '<p class="note-box2">No brand is set up yet, so your AI will do that with you first. <a href="#home">See how that goes</a></p>' : ''}
     <section class="sec"><span class="label">What happens then</span><div class="box snug">${[
       ['1. It looks for topics in your own material', 'Your subjects, what you sell, and the questions customers ask you.'],
@@ -45,7 +45,7 @@ SCREENS.plan = () => {
   const c = current(); if (c && !c.connected) return notConnected(c);
   const asked = scope, key = scope + '|' + SNAP.generated;
   if (planFor !== key) { planFor = key; askFor('plan', 'api/plan?client=' + encodeURIComponent(scope), d => { planData = d; planScope = asked; }, () => { planFor = null; }); }
-  if (!planData || planScope !== scope) return hero('Plan', 'What you are making', '') + planBack + '<div class="wrap"><p class="lead">Loading…</p></div>';
+  if (!planData || planScope !== scope) return hero('What you are making') + planBack + '<div class="wrap"><p class="lead">Loading…</p></div>';
   const cs = planData.clients, runs = cs.flatMap(x => x.runs), bad = cs.flatMap(x => x.could_not_read.map(w => cs.length > 1 ? `${x.name}: ${w}` : w));
   const warn = bad.length ? `<div class="box"><b>Not the whole picture.</b> ${esc(bad.join(' '))}</div>` : '';
   if (!runs.length && !bad.length && !cs.some(x => x.later.length)) return noPlan();
@@ -53,9 +53,9 @@ SCREENS.plan = () => {
   const write = yes.some(t => !t.stand || t.stand.words === 'Ready to write');      // a chosen topic nothing is made from yet: that comes next
   const choose = runs.some(r => r.topics.some(t => t.status === 'proposed')), says = [write && SNAP.asks.write, choose && SNAP.asks.choose].filter(Boolean);
   const mix = ['New people', 'Enquiries', 'Trust'].map(l => [l, yes.filter(t => t.for.includes(l)).length]).filter(([, n]) => n);
-  return hero(`${esc(scopeName())} · what you're making`, `The next 30 days: <em>${soon.length ? nTopics(soon.length) : 'nothing planned yet'}</em>`,
+  return hero(`The next 30 days: <em>${soon.length ? nTopics(soon.length) : 'nothing planned yet'}</em>`,
       soon.length ? `You have chosen ${yes.length}.${wait ? ` ${wait} more ${wait === 1 ? 'is' : 'are'} yours to choose, in the chat.` : ''}` : 'What was planned before, and plans with no week in their name, are below.',
-      mix.length ? `<div class="timebox"><span class="label">What the chosen topics are for</span><div class="mix">${mix.map(([l, n]) => `<span><b class="num">${n}</b> ${l}</span>`).join('')}</div></div>` : '') + planBack +
+      mix.length ? `<div class="mix" role="group" aria-label="What the chosen topics are for">${mix.map(([l, n]) => `<span><b class="num">${n}</b> ${l}</span>`).join('')}</div>` : '') + planBack +
     `<div class="wrap">${warn}<div class="${says.length > 1 ? 'split even' : ''}" id="planSay">${(says.length ? says : [SNAP.asks.plan]).map((s, i) => sayBox(s, i)).join('')}</div>
     <div class="stack" id="plan">${cs.map(x => {
       const list = keep => x.runs.filter(keep).map(r => runHTML(x.client, r)).join(''), over = r => r.week && r.week.over;

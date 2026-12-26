@@ -27,6 +27,7 @@ from datetime import datetime, timezone
 
 from smf import bootstrap, brands
 from smf.scripts import manifest as SM
+from smf.studio import edits
 from smf.studio.files import StudioError, as_brand
 from smf.studio.review.store import Refusal
 
@@ -319,6 +320,8 @@ def decide(brand, item_id, rev, action, words=None, note="", opening=None):
         except UnicodeError:
             raise Refusal("Those words hold a character that cannot be saved. Nothing was changed.", item=now)
         _save(brand, DECISIONS, rows)
+        if now["kind"] in ("script", "post") and "edit" in (action, now["last"] if action == "undo" else ""):
+            edits.record(brand, now["kind"], "from before, %s" % item_id, now["words"], rows[-1]["after"])
         return item(brand, item_id)
 
 

@@ -50,7 +50,7 @@ BLOCKS = {
     "bar-undo": [("pressed", r'<div class="toast" id="toast".*?id="tUndo".*?</div>')],
     "bar-are-you-sure": [("pressed", r'<div id="approvebar".*?id="approveYes".*?id="approveNo".*?</div>')],
     "welcome-yes": [("welcome", r"Nothing goes out until you say yes\.")],
-    "home-count": [("home", r"<h1>[^\n]*?<em>\d+</em> waiting on you</h1>"), ("home", r'<div class="timebox">.*?</div>')],
+    "home-count": [("home", r"<h1>[^\n]*?<em>\d+</em> waiting on you</h1>"), ("home", r'<p class="sub">.*?</p>')],
     "home-unreadable": [("home", r'<div class="banner">.*?</button></div>'), ("everyone", r'<div class="banner">.*?</button></div>')],
     "home-refused": [("home", r'<p class="lead" id="failed">.*?</p>'), ("everyone", r'<p class="lead" id="failed">.*?</p>')],
     "home-tasks": [("home", r'<div class="tasks">.*?</section>'), ("everyone", r'<div class="tasks">.*?</section>')],
@@ -61,8 +61,8 @@ BLOCKS = {
     "home-brand-unreadable": [("everyone", r'<div class="tile dim".*?Could not be read.*?</p></div>')],
     "plan-unreadable": [("plan", NOT_WHOLE)],
     "plan-choose": [("plan", r'<div class="topic">.*?Choose in the chat</span></div></div>'), ("plan", r"1 more is yours to choose, in the chat\."),
-                    ("plan", r'<p class="say-line">[^<]*show me the topics that need my yes[^<]*</p>')],
-    "pipeline-waits": [("pipeline", r"<h1><em>\d+</em> waiting on you in the pipeline</h1>"), ("pipeline", r'<div class="timebox">.*?</div></div>')],
+                    ("plan", r'<p class="say-line">[^<]*show me the topics that need my yes.*?</p>')],        # a long one folds its rest into a span
+    "pipeline-waits": [("pipeline", r"<h1><em>\d+</em> waiting on you in the pipeline</h1>"), ("pipeline", r'<p class="sub">.*?</p></div><div class="hero-side">.*?</div>')],
     "pipeline-unreadable": [(page, NOT_WHOLE) for page in ("pipeline", "scripts", "final", "shoot", "results")],
     "pipeline-cards": [("pipeline", r'<div class="card2 need.*?</div>'), ("pipeline", r"<button[^>]*data-card-act=.*?</button>"),
                        ("pipeline", r"<button[^>]*data-item-act=.*?</button>")],
@@ -210,7 +210,7 @@ class TestMissionControl(Drawn, MissionCase):
     def answers(self):
         urls = ["api/snapshot", "api/tour", "api/help"]
         urls += ["api/%s?client=%s%s" % (what, who, more) for who in (BAKERY, "all")
-                 for what, more in (("calendar", "&days=28"), ("plan", ""), ("history", "&limit=400"))]
+                 for what, more in (("calendar", "&month="), ("plan", ""), ("history", "&limit=400"))]
         snap = self.get("/api/snapshot")
         urls += ["api/item?client=%s&id=%s" % (BAKERY, quote(i["id"], safe="!*'()~")) for c in snap["clients"] if c["key"] == BAKERY
                  for b in c["batches"] for i in b["items"]]

@@ -13,6 +13,8 @@ A study's folder:
         list.md           the same as a page to read
         videos/v01/       words.json (words with times), pictures/ (sheets of stills), breakdown.json
         shape.json, formula.md      made by pattern.py
+
+cards.py reads the breakdowns of every study together.
 """
 from __future__ import annotations
 

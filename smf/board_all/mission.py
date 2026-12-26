@@ -25,16 +25,20 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from flask import jsonify, request, send_file, send_from_directory
+from flask import Response, jsonify, request, send_file, send_from_directory
 
 from smf import bootstrap, brands, status
 from smf.board_all import calendar_view as CV
+from smf.board_all import going_out as GO
 from smf.board_all import history as HI
+from smf.board_all import map_view as MV
 from smf.board_all import path as PA
+from smf.board_all import pillars as PI
 from smf.board_all import plan_view as PV
 from smf.board_all import videos as V
 from smf.onboarding_page import session as onboarding
 from smf.posting import accounts as A
+from smf.posting import change as CHANGE
 from smf.posting import channels as CH
 from smf.posting import finished as FIN
 from smf.posting import flow as F
@@ -46,6 +50,7 @@ from smf.scripts import manifest as SM
 from smf.scripts import paths as SP
 from smf.shoot import cli as SH
 from smf.studio import earlier as E
+from smf.studio import posts as P
 from smf.studio import readers
 from smf.studio import topics as T
 from smf.studio.files import StudioError
@@ -123,7 +128,7 @@ def events(brand):
     except (OSError, ValueError):
         out = [None]
     if not all(_is_event(e) for e in out):
-        raise StudioError("The record of what was pressed in Mission Control (%s in the brand's _state folder) is "
+        raise StudioError("The record of what was pressed on these pages (%s in the brand's _state folder) is "
                           "damaged. Nothing was changed. Ask your AI to repair it." % LOG)
     return out
 
@@ -573,11 +578,11 @@ def history(brand):
     """Every press here, plus what the brand's own records say happened. The same press is never listed twice."""
     evs = events(brand)
     undone = {e["undoes"]: e["ts"] for e in evs if e.get("undoes")}
-    out = [dict(e, client=brand.id, client_name=brand.name, by={"kind": "person", "name": ""}, can_undo=e["op"] != "undo",
+    out = [dict(e, client=brand.id, client_name=brand.name, by={"kind": "person", "name": ""}, can_undo=e["op"] not in ("undo", "day"),
                 **({"undone_at": undone[e["id"]]} if e["id"] in undone else {})) for e in evs]
     pressed = defaultdict(list)
     for e in evs:
-        for title in e.get("titles", []):
+        for title in e.get("titles", []) if e["op"] != "day" else ():       # no other record says that one, so it hides none
             pressed[" ".join(title.split())[:80]].append(O._when(e["ts"]))
     for _what, source in HI.SOURCES:
         try:
@@ -724,8 +729,7 @@ def _results(brand, rows, now, tz):
     post once): saving the results of some posts never takes away the others."""
     today = now.astimezone(tz).date()
     since = (now - timedelta(days=WINDOW_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    archive, unreadable = R.load_archive(brand)
-    posts = R.latest_by_post(archive)
+    posts, unreadable, _ids = R.latest_saved(brand)
     out = [r["day"] for r in rows if r["state"] == "out"] + [day for r in rows for day in r.get("more_out", ())]
     undated = sum(not O._when(r.get("published_at")) and r.get("source") != "typed" for r in posts)
     recent = [(max(R._number(r, "views"), 0) or R._number(r, "reach"), r) for r in posts
@@ -928,14 +932,14 @@ def _card(brand_id):
 
 # ----------------------------------------------------------------------------- kept for a few seconds
 MAX_AGE = 30                                                # files changed by a tool show within this many seconds
-_KEPT, _KEEP = {}, threading.Lock()
+_KEPT, _KEEP, _KEEP_PICTURES = {}, threading.Lock(), threading.Lock()
 
 
-def _signature(brand_id):
+def _signature(brand_id, places=(brands.MASTER, "_state", os.path.join("Studio", "scripts"), os.path.join("Output", "batches"))):
     """Changes when a decision was saved, here or by a tool."""
     home = os.path.join(brands.CLIENT_DIR, brand_id)
     out = []
-    for name in (brands.MASTER, "_state", os.path.join("Studio", "scripts"), os.path.join("Output", "batches")):
+    for name in places:
         path = os.path.join(home, name)
         for folder, _dirs, files in os.walk(path) if os.path.isdir(path) else [(home, [], [name])]:
             for f in files:
@@ -952,6 +956,20 @@ def card(brand_id, fresh=False):
         kept = _KEPT.get(brand_id)
         if fresh or not kept or kept[0] != sig or time.time() - kept[1] > MAX_AGE:
             kept = _KEPT[brand_id] = (sig, time.time(), _card(brand_id))
+        return kept[2]
+
+
+PICTURE_AGE = 300                                           # a booked post whose time passes moves within this many seconds
+_PICTURES = {}
+
+
+def picture(kind, brand, build):
+    """What Explore draws, as the text that is sent. Made again only when something was saved for the brand, or after PICTURE_AGE."""
+    sig, key = _signature(brand.id) + _signature(brand.id, (os.path.join(*MV.FILE),)), (brands.CLIENT_DIR, brand.id, kind)
+    with _KEEP_PICTURES:
+        kept = _PICTURES.get(key)
+        if not kept or kept[0] != sig or time.time() - kept[1] > PICTURE_AGE:
+            kept = _PICTURES[key] = (sig, time.time(), json.dumps(build(brand, _now()), ensure_ascii=False, separators=(",", ":")))
         return kept[2]
 
 
@@ -1006,12 +1024,14 @@ def open_setup():
         and onboarding.server_answers(session, timeout=1) else None
 
 
-def snapshot(ids, fresh=False):
+def snapshot(ids, fresh=""):
+    """`fresh` is "1" to read every brand's files again, or the one brand to read again. The others are read again when something
+    was saved for them, or what is kept is older than MAX_AGE."""
     helper, named = _look().get("helper"), _named()
     ids = [i for i in named if i in ids] + [i for i in ids if i not in named]
     return {"generated": _now().isoformat(timespec="seconds"), "stages": STAGES, "made": MADE,
             "helper": helper if isinstance(helper, str) and helper.strip() else "Your AI",
-            "clients": [dict(c, kind=str(named.get(c["key"]) or c["kind"])) for c in (card(i, fresh) for i in ids)], "unread": [u for i in ids for u in unread(i)],
+            "clients": [dict(c, kind=str(named.get(c["key"]) or c["kind"])) for c in (card(i, fresh in ("1", i)) for i in ids)], "unread": [u for i in ids for u in unread(i)],
             "path": PA.names(), "asks": PA.ASKS}
 
 
@@ -1032,17 +1052,55 @@ def plans(ids, now=None):
 
 
 # ----------------------------------------------------------------------------- the calendar
-def _first_day(today):
-    """The Sunday that starts the week of a week ago."""
-    week_ago = today - timedelta(days=7)
-    return week_ago - timedelta(days=week_ago.isoweekday() % 7)
+def month_days(month):
+    """(the Sunday its first week starts on, how many days its whole weeks have) for "YYYY-MM"."""
+    try:
+        first = datetime.strptime(month, "%Y-%m").date()
+        start = first - timedelta(days=first.isoweekday() % 7)
+        past = (first + timedelta(days=31)).replace(day=1)
+    except (ValueError, OverflowError):
+        raise Refusal("That is not a month the calendar can open.")
+    return start, -(-(past - start).days // 7) * 7
 
 
-def calendar(ids, days=28, now=None):
-    """One window of days for every brand on the page. Where it is already tomorrow for one of them, "today" is the earliest
-    of their days: a post that still goes out today is never shown as past."""
+def _unbooked(brand, now):
+    """Approved posts that are booked nowhere yet, as lines of the calendar. "day" is "" when no time is planned, or it has passed.
+    One that was changed since the yes is left out: it waits on the review page, not for a day."""
+    names, out = CV.page_names(brand), []
+    here = now.astimezone(ZoneInfo(brand.timezone)).strftime("%Y-%m-%d %H:%M")
+    for path, p in CHANGE.unbooked(brand):
+        if P.approval_state(p) != "current":
+            continue
+        when = "" if P.future_time_problem(p, 0, now) else SEND.local_time(p, brand)
+        title = (p.youtube or {}).get("title") or next((line for line in p.text.splitlines() if line.strip()), "")
+        r = {"day": when[:10] or here[:10], "when": when[11:16], "platform": p.platform, "title": " ".join(title.split())[:100],
+             "page": names.get(p.identity, p.identity)}
+        out.append(dict(_row(brand, r), day=when[:10], status="planned", says=CV.PLANNED, caption=p.text, piece=p.topic_id,
+                        batch=os.path.basename(path), id=p.id, rev=p.rev))
+    return out
+
+
+def give_day(brand, batch, post_id, day, at="", rev=None):
+    """Plan one approved post for a day, and a time when the person chose one. On this computer only: nothing is booked or sent."""
+    if not all(isinstance(x, str) for x in (batch, post_id, day, at)) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) \
+            or not re.fullmatch(r"(\d{2}:\d{2})?", at):
+        raise Refusal("That did not arrive in the shape the page sends. " + _WHAT_NEXT)
+    found = CHANGE.unbooked(brand, post_id=post_id, batch=batch)
+    if len(found) != 1 or found[0][1].rev != rev:           # another tab, a run or the chat was there first
+        raise Refusal("That post changed after this page showed it, so nothing was moved. Look at the calendar again. " + _WHAT_NEXT, 409)
+    path, post = found[0]
+    row = CHANGE.move_saved(brand, path, post, " ".join((day, at)).strip(), confirm=True)
+    if row["outcome"] != "moved":
+        raise Refusal(row["say"], 409)
+    return dict(_log(brand, "day", ["day:" + post.id], [" ".join(post.text.split())[:80]], "Planned for %s" % row["when"]),
+                when=row["when"], check=row["warnings"])
+
+
+def calendar(ids, month="", now=None):
+    """One month, in whole weeks, for every brand on the page, and how much is still to come in each month. Where it is already
+    tomorrow for one of the brands, "today" is the earliest of their days: a post that still goes out today is never shown as past."""
     now = now or _now()
-    posts, failed, checked, bad, found = [], [], [], [], []
+    posts, failed, checked, bad, found, waiting, ahead = [], [], [], [], [], [], Counter()
     for brand_id in ids:
         try:
             brand = brands.load(brand_id)
@@ -1050,29 +1108,38 @@ def calendar(ids, days=28, now=None):
         except Exception:                                   # its own card says why
             bad.append(brand_id)
             continue
+        try:
+            waiting += _unbooked(brand, now)
+        except Exception:                                   # one damaged record hides no other
+            unread = unread + ["The approved posts that are not booked yet could not be read."]
         bad += ["%s: %s" % (brand.name, why) for why in unread]
         found.append((brand, rows, now.astimezone(ZoneInfo(brand.timezone)).date()))
     today = min((t for _b, _r, t in found), default=now.date())
-    start, end = _first_day(today).isoformat(), (_first_day(today) + timedelta(days=days)).isoformat()
+    month = month or today.isoformat()[:7]
+    first, days = month_days(month)
+    start, end = first.isoformat(), (first + timedelta(days=days)).isoformat()
     for brand, rows, its_today in found:
-        links = {(r.get("platform"), PAST.words_key(r.get("text"))[:60]): r for r in R.latest_by_post(R.load_archive(brand)[0])}
+        links = {(r.get("platform"), PAST.words_key(r.get("text"))[:60]): r for r in R.latest_saved(brand)[0]}
         last = CH.last_result(brand) if A.provider_name(brand) != "none" else None
         if last:
             checked.append(last["checked_at"])
         failed += _failed(brand, rows, its_today)
+        ahead.update(r["day"][:7] for r in rows if r["state"] in ("booked", "by-hand") and r["day"] >= its_today.isoformat())
         for r in rows:
             if r["state"] not in ("failed", "unsure") and start <= r["day"] < end:
                 seen = links.get((r["platform"], PAST.words_key(r["text"])[:60])) if r["state"] == "out" else None
                 more = {"url": seen.get("url") or "", "views": int(R._number(seen, "views"))} if seen else {}
                 posts.append(dict(_row(brand, r), status={"out": "posted", "by-hand": "by-hand"}.get(r["state"], "scheduled"),
                                   says=CV.SAYS[r["state"]], caption=r["caption"], piece=r["piece"], **more))
+    ahead.update(p["day"][:7] for p in waiting if p["day"])
+    posts += [p for p in waiting if start <= p["day"] < end]
     posts.sort(key=lambda p: p["time"])
-    return {"start": _first_day(today).isoformat(), "days": days, "today": today.isoformat(), "posts": posts,
-            "failed": failed, "failed_checked": min(checked) if checked else None, "could_not_read": bad}
+    return {"month": month, "start": start, "days": days, "today": today.isoformat(), "posts": posts, "waiting": waiting,
+            "ahead": [{"month": m, "posts": n} for m, n in sorted(ahead.items())], "failed": failed, "failed_checked": min(checked) if checked else None, "could_not_read": bad}
 
 
 # ----------------------------------------------------------------------------- the addresses
-PATHS = ("/api/snapshot", "/api/version", "/api/item", "/api/history", "/api/calendar", "/api/plan", "/api/tour", "/api/action", "/api/edit", "/api/undo")
+PATHS = ("/api/snapshot", "/api/version", "/api/item", "/api/history", "/api/calendar", "/api/plan", "/api/map", "/api/pillars", "/api/going-out", "/api/tour", "/api/action", "/api/edit", "/api/undo", "/api/day")
 WEB_POLICY = ("default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; "
               "script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
@@ -1145,13 +1212,13 @@ def add_routes(app, ids):
     def mc_snapshot():
         # `own` counts hidden brands too: somebody who has one is never told they have none.
         now = open_setup()
-        return jsonify(dict(snapshot(shown(), request.args.get("refresh") == "1"), setup_open=bool(now),
+        return jsonify(dict(snapshot(shown(), request.args.get("refresh", "")), setup_open=bool(now),
                             setup_brand=now.get("brand") if now else None, setups=onboarding.setups(),
                             own=any(i not in status.EXAMPLE_BRANDS for i in ids()), examples=list(status.EXAMPLE_BRANDS)))
 
     @app.get("/api/version")
     def mc_version():
-        return jsonify({"sig": [_signature(i) for i in shown()]})
+        return jsonify({"sig": [_signature(i) + _signature(i, (os.path.join(*MV.FILE),)) for i in asked()]})
 
     @app.get("/api/item")
     def mc_item():
@@ -1171,11 +1238,34 @@ def add_routes(app, ids):
 
     @app.get("/api/calendar")
     def mc_calendar():
-        return jsonify(calendar(asked(), number("days", 28, 90)))
+        return jsonify(calendar(asked(), request.args.get("month", "")))
 
     @app.get("/api/plan")
     def mc_plan():
         return jsonify(plans(asked()))
+
+    @app.get("/api/pillars")
+    def mc_pillars():
+        try:
+            return jsonify(PI.view(known(request.args.get("client"))))
+        except StudioError as e:
+            raise Refusal(str(e), 409)
+
+    @app.post("/api/pillars")
+    def mc_save_pillars():
+        def work(brand, data):
+            if not isinstance(data.get("seen"), str):
+                raise Refusal("That change does not say which version it was made on. Reload the page.")
+            return PI.view(PI.save(brand, data.get("rows"), data["seen"], data.get("declined") or ()))
+        return saved(work)
+
+    @app.get("/api/map")
+    def mc_map():
+        return Response(picture("map", known(request.args.get("client")), MV.build), mimetype="application/json")
+
+    @app.get("/api/going-out")
+    def mc_going_out():
+        return Response(picture("going-out", known(request.args.get("client")), GO.build), mimetype="application/json")
 
     @app.get("/api/tour")
     def mc_tour():
@@ -1196,6 +1286,10 @@ def add_routes(app, ids):
     @app.post("/api/edit")
     def mc_edit():
         return saved(lambda b, d: edit(b, d.get("id"), d.get("text"), d.get("visual"), d.get("seen")))
+
+    @app.post("/api/day")
+    def mc_day():
+        return saved(lambda b, d: give_day(b, d.get("batch"), d.get("id"), d.get("day"), d.get("at") or "", d.get("rev")))
 
     @app.post("/api/undo")
     def mc_undo():

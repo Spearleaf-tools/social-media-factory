@@ -68,7 +68,7 @@ class TestTheQuestions(unittest.TestCase):
         self.assertIn('label: "More inquiries"', engine)
         for gone in ("No regulator", "signs off before", "enquiries", "Skip anything"):
             self.assertNotIn(gone, engine)
-        self.assertIn("Five short steps. Five answers get you started; you can skip the rest.", engine)
+        self.assertIn("short steps. Five answers get you started; you can skip the rest.", engine)      # how many: test_onboarding_pillars
 
     def test_question_29_no_longer_holds_how_people_find_you(self):
         engine = (STATIC / "v2-common.js").read_text(encoding="utf-8")

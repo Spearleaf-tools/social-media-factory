@@ -35,8 +35,8 @@ import os
 from collections import Counter
 
 from smf.video import gate
-from smf.video.common import (Transcript, VideoError, as_brand, decodes_cleanly, lcs, outrun, output_dir, read_json,
-                              stream_of, tokens_of, words_in_clip, write_json_atomic)
+from smf.video.common import (CHANGED_MEANWHILE, LISTENING_AT_ONCE, Transcript, VideoError, as_brand, decodes_cleanly, file_stamp, lcs, outrun, output_dir, read_json,
+                              several, stream_of, tokens_of, words_in_clip, write_json_atomic)
 from smf.video.rough_cut import speech_model
 
 THRESHOLD = 0.55       # share of the quoted words that must be heard, in order
@@ -161,18 +161,21 @@ def validate(brand, recording, which="auto", only=None, say=None, hear=None):
 
     wanted = {o.upper() for o in only} if only else None
     results = []
-    for clip in report.get("clips", []):
-        if not clip.get("file") or (wanted is not None and clip["id"].upper() not in wanted):
-            continue
+    todo = [c for c in report.get("clips", []) if c.get("file") and (wanted is None or c["id"].upper() in wanted)]
+    there = [p for p in (os.path.join(folder, c["file"]) for c in todo if c.get("status") == "ok") if os.path.isfile(p)]
+    heard_in = dict(zip(there, several(lambda p: (file_stamp(p), hear(p) if decodes_cleanly(p) else None), there, LISTENING_AT_ONCE)))
+    for clip in todo:
         entry = {"id": clip["id"], "file": clip["file"], "checks": {}, "problems": [], "unchecked": {}}
         path = os.path.join(folder, clip["file"])
         if clip.get("status") != "ok" or not os.path.isfile(path):
             entry["problems"].append("it was not made properly (status: %s)" % clip.get("status", "missing"))
-        elif not decodes_cleanly(path):
+        elif path not in heard_in or heard_in[path][0] != file_stamp(path):
+            entry["problems"].append(CHANGED_MEANWHILE)
+        elif heard_in[path][1] is None:
             entry["problems"].append("the file does not play all the way through; it was probably interrupted "
                                      "while being made")
         else:
-            heard = hear(path)
+            heard = heard_in[path][1]
             total = float(clip.get("actual_duration") or 0.0)
             entry["checks"] = judge(clip, heard, total, entry["unchecked"])
             if not heard:

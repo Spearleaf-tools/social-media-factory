@@ -91,7 +91,7 @@ class IntersectionObserver {                // every card is in full view, so ea
   observe(target) { const r = {height: 100}; this.f([{target, isIntersecting: true, boundingClientRect: r, rootBounds: {height: 900}, intersectionRect: r}]); }
   disconnect() {}
 }
-const page = {console, URLSearchParams, showing, IntersectionObserver, CSS: {escape: s => s}, document: doc, location, setTimeout, clearTimeout, setInterval: f => every.push(f),
+const page = {console, URLSearchParams, showing, IntersectionObserver, CSS: {escape: s => s}, document: doc, location, setTimeout, clearTimeout, setInterval: f => every.push(f), clearInterval: n => { if (n) every[n - 1] = () => {}; },
   localStorage: {getItem: k => k === 'mc-tour' ? 'done' : null, setItem() {}}, sessionStorage: {getItem: () => null, setItem() {}, removeItem() {}},
   history: {replaceState() {}}, navigator: {clipboard: {writeText: async t => { copied.push(t); }}}, scrollTo() {}, innerHeight: 800, innerWidth: 1200, scrollY: 0, getComputedStyle: () => ({}),
   matchMedia: () => ({matches: false, addEventListener() {}}), addEventListener: (k, f) => (onWindow[k] = onWindow[k] || []).push(f), DOMParser: class { parseFromString() { return {}; } },

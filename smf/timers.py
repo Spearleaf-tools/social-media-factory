@@ -1,9 +1,11 @@
-"""timers.py - one job this computer starts by itself. Off until a person turns it on.
+"""timers.py - one job this computer starts by itself. Off until a person turns it on, except the two that only
+fetch: those come on with the first connected account (posting/daily.py, turn_on).
 
     add("channels", None, at="08:30")            preview: every day at 08:30
     add("channels", None, at="08:30", confirm=True)
     add(verb, "maple-and-main", at=None)         keep it running, from the moment they log in
     show("channels") ; remove("channels", confirm=True)
+    add_unasked("results", "07:45")              for every brand, unless it is there or a person turned it off
 
 WHAT MAY RUN
 Only a verb listed in JOBS, only as written there, for one brand or for all of them. Nothing in JOBS
@@ -18,7 +20,7 @@ keys file, and the preview says so when they are not there.
 ONE COMPUTER HOLDS A JOB
 A brand's folder is often shared between computers. Each brand the job covers gets a note in
 _state/scheduled-jobs.json saying which computer holds it, and a second computer refuses to add the
-same one. The job's own details are in .factory/jobs/. An update is a NEW folder with the brands copied
+same one, except for a job marked "each" in JOBS. The job's own details are in .factory/jobs/. An update is a NEW folder with the brands copied
 into it, while the job keeps starting the old one: the note leads this copy to that job, so it can say
 so and take it over.
 
@@ -57,8 +59,8 @@ JOBS = {
                          "not (also when you quit it yourself), and say so on this computer", "keys": (),
                 "options": ("--service",)},
     "boards": {"about": "keep the page of all your brands open to this computer's own browser, at one address. It sends "
-                        "nothing anywhere", "keys": (), "options": ("--service",)},
-}
+                        "nothing anywhere", "keys": (), "options": ("--service",), "each": True},
+}                                       # "each": every computer may hold its own, because it only serves that computer
 NOTE_FILE = "scheduled-jobs.json"
 OFFERED = ("Darwin", "Windows")
 MAC_PROTECTS = ("Documents", "Desktop", "Downloads", os.path.join("Library", "CloudStorage"),
@@ -82,6 +84,26 @@ NO_ANSWER = ("This computer did not answer when it was asked about the job, so n
              "minute.")
 
 
+def _machine(system):
+    """Something that is the same every time on this computer. Its network number, unless Python had to make one up (newer
+    Macs hide it): that one is new in every run, so the computer's own mark is asked for instead."""
+    node = uuid.getnode()
+    if not (node >> 40) & 1:                                # the bit that marks a made-up one
+        return str(node)
+    if system == "Darwin":
+        found = re.search(r'"IOPlatformUUID" = "([^"]+)"', _run(["/usr/sbin/ioreg", "-rd1", "-c", "IOPlatformExpertDevice"])[1])
+        if found:
+            return found.group(1)
+    elif system == "Windows":
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography") as key:
+                return str(winreg.QueryValueEx(key, "MachineGuid")[0])
+        except (ImportError, OSError):
+            pass
+    return platform.node()
+
+
 class Computer(object):
     """This computer, or a stand-in for one."""
 
@@ -96,7 +118,7 @@ class Computer(object):
         self.user = user                        # a user number on a Mac, a user name on Windows
         # Two computers can carry the same name, so the note also holds a short mark made from the machine.
         self.id = computer_id or hashlib.sha256(
-            ("%s|%s" % (uuid.getnode(), os.path.expanduser("~"))).encode("utf-8")).hexdigest()[:12]
+            ("%s|%s" % (_machine(self.system), os.path.expanduser("~"))).encode("utf-8")).hexdigest()[:12]
 
     @property
     def domain(self):
@@ -149,6 +171,18 @@ def _covered_to_turn_off(verb, brand_id):
 
 def _notes(brand):
     return S.StateFile(brand, NOTE_FILE, "which computer runs the automatic jobs", fresh={"jobs": {}})
+
+
+def _key(pc, verb):
+    """What a brand's note is kept under. A job every computer may hold has one note for each of them."""
+    return "%s@%s" % (verb, pc.id) if JOBS[verb].get("each") else verb
+
+
+def _note(pc, brand, verb):
+    """The brand's note about this job, or None. A note from before each computer had its own still counts here."""
+    jobs = _notes(brand).read()["jobs"]
+    old = jobs.get(verb)
+    return jobs.get(_key(pc, verb)) or (old if not JOBS[verb].get("each") or (old or {}).get("computer_id") == pc.id else None)
 
 
 def _record_path(pc, name):
@@ -215,7 +249,7 @@ def _labels(pc, name):
     return sorted(set(re.findall(r"social-media-factory\.%s\.[0-9a-f]{8}(?![0-9a-f])" % re.escape(name), said)))
 
 
-def _same_note(folder, brand, verb, note):
+def _same_note(pc, folder, brand, verb, note):
     """Is the job of that other folder the one this note is about? Yes when the same brand there holds the same note:
     this folder was copied from it. Also when that folder is not there (deleted after an update, or on a drive that is
     not plugged in); nobody can ask it, so everything said about such a job names the folder. Another copy's own job is
@@ -226,7 +260,8 @@ def _same_note(folder, brand, verb, note):
         return True
     try:
         with open(os.path.join(folder, "Client", brand.id, "_state", NOTE_FILE), "r", encoding="utf-8") as f:
-            theirs = json.load(f)["jobs"][verb]
+            jobs = json.load(f)["jobs"]
+        theirs = jobs.get(_key(pc, verb)) or jobs[verb]
         return (theirs["job"], theirs["added_at"]) == (note.get("job"), note.get("added_at"))
     except (OSError, ValueError, KeyError, TypeError):
         return False
@@ -239,9 +274,22 @@ def _from_earlier_folder(pc, verb, name, noted):
         if note.get("job") != name or note.get("computer_id") != pc.id:
             continue
         labels = [note["label"]] if note.get("label") else [
-            n for n in _labels(pc, name) if n != own and _same_note(_folder(pc, name, n), brand, verb, note)]
+            n for n in _labels(pc, name) if n != own and _same_note(pc, _folder(pc, name, n), brand, verb, note)]
         found += [n for n in labels if n != own and n not in found and _there(pc, n) is not False]
     return found
+
+
+def is_on(verb, pc=None):
+    """Does this computer hold the job for every brand, and does that job start this folder?"""
+    pc = pc or Computer()
+    name = _name(verb, None)
+    folder = _folder(pc, name, _label_in_use(pc, name)) if _is_here(pc, name) else None
+    return bool(folder) and os.path.realpath(folder) == os.path.realpath(bootstrap.ROOT)
+
+
+def log_of(verb, pc=None):
+    """Where the job for every brand writes what it says (Mac only; Windows keeps none)."""
+    return os.path.join((pc or Computer()).jobs_dir, _name(verb, None) + ".log")
 
 
 def _whose(pc, name, label):
@@ -268,7 +316,7 @@ def _for_everyone(pc, verb):
     after it was turned on, which has no note of its own. Another computer's job says nothing about the brands here:
     it covers the brands on that one."""
     for brand in _covered_to_turn_off(verb, None)[0]:
-        note = _notes(brand).read()["jobs"].get(verb)
+        note = _note(pc, brand, verb)
         if note and note.get("job") == _name(verb, None) and note.get("computer_id") == pc.id:
             return brand, note
     return None
@@ -347,8 +395,10 @@ def _stop(pc, label):
 def _forget(pc, verb, name, covered, *definitions):
     for brand in covered:
         with _notes(brand).edit() as data:
-            if (data["jobs"].get(verb) or {}).get("job") == name:
-                del data["jobs"][verb]
+            for key in {verb, _key(pc, verb)}:
+                note = data["jobs"].get(key) or {}
+                if note.get("job") == name and (key == _key(pc, verb) or note.get("computer_id") == pc.id):
+                    del data["jobs"][key]
     for path in definitions + (_record_path(pc, name),):
         if os.path.isfile(path):
             os.unlink(path)
@@ -357,8 +407,7 @@ def _forget(pc, verb, name, covered, *definitions):
 # ----------------------------------------------------------------------------- add, remove, show
 def _warnings(pc, verb):
     out = []
-    in_file = keys.parse_env_file(keys.KEYS_FILE)[0]             # only the names are used
-    missing = [k for k in JOBS[verb]["keys"] if not in_file.get(k)]
+    missing = keys.for_a_job(JOBS[verb]["keys"])
     if missing:
         out.append("It would NOT work yet: %s %s not in the keys file. A job that starts by itself cannot see keys kept "
                    "anywhere else, such as a terminal's settings or a password program."
@@ -368,6 +417,25 @@ def _warnings(pc, verb):
         out.append("The Factory's folder is in a place a Mac protects (Documents, Desktop, Downloads or a cloud drive), "
                    "so the Mac may ask for permission the first time, or block it. Look the next day whether it ran.")
     return out
+
+
+def _turned_off(pc, name):
+    """The mark that a person turned this job off here, so nothing turns it on again by itself."""
+    return os.path.join(pc.jobs_dir, name + ".off")
+
+
+def add_unasked(verb, at, pc=None):
+    """Add the job for every brand without being asked. True when it was added, False when it is there already or a person
+    turned it off. Raises TimerError, in plain words, when it could not work here."""
+    pc = pc or Computer()
+    if os.path.isfile(_turned_off(pc, _name(verb, None))) or _for_everyone(pc, verb):
+        return False
+    missing = keys.for_a_job(JOBS[verb]["keys"])
+    if missing:
+        raise TimerError("%s %s not in the keys file, and a job that starts by itself cannot see keys kept anywhere else."
+                         % (" and ".join(missing), "is" if len(missing) == 1 else "are"))
+    add(verb, None, at, confirm=True, pc=pc)
+    return True
 
 
 def add(verb, brand_id=None, at=None, confirm=False, pc=None):
@@ -388,7 +456,7 @@ def add(verb, brand_id=None, at=None, confirm=False, pc=None):
         raise TimerError(NO_ANSWER)
     everyone, noted = _for_everyone(pc, verb), []
     for brand in covered:
-        note = _notes(brand).read()["jobs"].get(verb)
+        note = _note(pc, brand, verb)
         if note:
             noted.append((brand, note))
         elif everyone:
@@ -401,7 +469,10 @@ def add(verb, brand_id=None, at=None, confirm=False, pc=None):
                              "off there first." % (note.get("computer"), brand.name))
     earlier = _from_earlier_folder(pc, verb, name, noted)
     old_labels, label = ([_label_in_use(pc, name)] if here else []) + earlier, _label(name)
-    command = [pc.python, os.path.join(bootstrap.ROOT, "factory.py"), verb] + (
+    python, quiet = pc.python, os.path.join(os.path.dirname(pc.python), "pythonw.exe")
+    if pc.system == "Windows" and at is None and os.path.isfile(quiet):
+        python = quiet                          # no black window, which would stop the job when somebody closes it
+    command = [python, os.path.join(bootstrap.ROOT, "factory.py"), verb] + (
         ["--brand", brand_id] if brand_id else ["--all"]) + list(JOBS[verb]["options"])
     definition, log = _definition_path(pc, name, label), os.path.join(pc.jobs_dir, name + ".log")
     lines = ["%s one automatic job on this computer (%s):" % ("Added" if confirm else "This would add", pc.name),
@@ -433,7 +504,7 @@ def add(verb, brand_id=None, at=None, confirm=False, pc=None):
     # Written down first, so a job can never be running that nothing here knows about.
     for brand in covered:
         with _notes(brand).edit() as data:
-            data["jobs"][verb] = note
+            data["jobs"][_key(pc, verb)] = note
     S._write_atomic(_record_path(pc, name), (json.dumps(dict(note, command=command), indent=2,
                                                         ensure_ascii=False) + "\n").encode("utf-8"))
     S._write_atomic(definition, content)
@@ -444,6 +515,8 @@ def add(verb, brand_id=None, at=None, confirm=False, pc=None):
             _forget(pc, verb, name, covered, definition)
             raise TimerError("The computer refused to add the job, so nothing will run by itself. It said: %s"
                              % (" ".join(keys.redact(said).split())[:300] or "nothing"))
+    if os.path.isfile(_turned_off(pc, name)):
+        os.unlink(_turned_off(pc, name))
     return lines
 
 
@@ -452,7 +525,7 @@ def remove(verb, brand_id=None, confirm=False, other_computer_is_gone=False, pc=
     pc = pc or Computer()
     covered, unread = _covered_to_turn_off(verb, brand_id)
     name = _name(verb, brand_id)
-    noted = [(b, n) for b, n in ((b, _notes(b).read()["jobs"].get(verb)) for b in covered) if n and n.get("job") == name]
+    noted = [(b, n) for b, n in ((b, _note(pc, b, verb)) for b in covered) if n and n.get("job") == name]
     notes = [n for _b, n in noted]
     here = _is_here(pc, name)
     if here is None:
@@ -481,6 +554,8 @@ def remove(verb, brand_id=None, confirm=False, other_computer_is_gone=False, pc=
             raise TimerError("The computer would not turn the job off, or did not answer, so it may still be on. Try again in "
                              "a minute.")
     _forget(pc, verb, name, covered, *[_definition_path(pc, name, label) for label in labels])
+    if not brand_id and not other:
+        S._write_atomic(_turned_off(pc, name), b"A person turned this job off.\n")
     return ["The job of the other computer was forgotten here." if other else
             "Turned off. It no longer runs by itself." + whose + _another_copy(pc, name)] + (
         ["The note about it could not be read in: %s. It may still say this computer does it. Once that is repaired, "
@@ -510,7 +585,7 @@ def show(verb, brand_id=None, pc=None):
     pc = pc or Computer()
     lines, everyone = [], _for_everyone(pc, verb)
     for brand in _covered(verb, brand_id):
-        held = (brand, _notes(brand).read()["jobs"].get(verb))
+        held = (brand, _note(pc, brand, verb))
         if not held[1]:
             held = everyone
         if not held:

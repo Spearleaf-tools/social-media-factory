@@ -117,8 +117,8 @@ Topics come from the brand's own pillars, its audience's real questions, its off
 
 ### Research what is working
 
-- **You can say:** "what's working on YouTube for ...", "study this creator", "what are people asking about ...", "rank the questions people ask", "pull the facts out of this video"
-- **You get:** Creator studies, YouTube demand and outliers, Reddit and X listening, demand reports, search results, a mined video, and one ranked list of the questions people ask (free, from what is already saved, with search counts if you add a keyword file). The cost is shown before every paid run.
+- **You can say:** "what's working on YouTube for ...", "study this creator", "what are people asking about ...", "rank the questions people ask", "pull the facts out of this video", "check my watch list"
+- **You get:** Creator studies, YouTube demand and outliers, Reddit and X listening, demand reports, search results, a mined video, and one ranked list of the questions people ask (free, from what is already saved, with search counts if you add a keyword file). A saved watch list of accounts, pulled and ranked together in one list. The cost is shown before every paid run.
 - **It needs:** an account: Apify (free plan to start, then fractions of a cent per result), an onboarded brand
 - **Behind it:** skill `research`; commands `research`
 
@@ -128,6 +128,13 @@ Topics come from the brand's own pillars, its audience's real questions, its off
 - **You get:** A short ranked list of TikTok and Instagram videos in your field, each with why it was chosen and a suggested angle. You write and post every comment; the Factory never comments, likes, follows or signs in. The cost is shown before anything is collected.
 - **It needs:** an account: Apify (free plan to start, then fractions of a cent per result), an onboarded brand
 - **Behind it:** skill `research`; commands `research`
+
+### Your pillars: what you want to be known for
+
+- **You can say:** "suggest my pillars", "what should I be known for", "change my pillars", "build my topical map"
+- **You get:** One table of the subjects you want to be known for, with the topics inside each, how many posts you have about it, and how you want to talk about it. Your AI fills it in from what you do and post, and you correct it. Planning, posts, scripts and the Topics map all follow it.
+- **It needs:** an onboarded brand
+- **Behind it:** skill `plan-content`; commands `pillars`
 
 ---
 
@@ -261,10 +268,17 @@ One page, on your own computer, with every post and picture. Approve, edit, turn
 
 ### See every brand on one page
 
-- **You can say:** "show me all my clients", "open the board for everyone", "keep the board always on", "let me watch the finished videos", "how many days do we have booked", "put the page in my Dock"
-- **You get:** Mission Control: one page for every brand on this computer, or one at a time. What is waiting on you, where everything stands and how far ahead posts are booked; script review, a final check of finished videos, a shoot day view, the calendar, results and history. Only you press the buttons, and History can undo them. It can be opened from the Dock or Start menu, and can stay on from the moment you log in; that is off until you say yes.
+- **You can say:** "show me all my clients", "open the board for everyone", "keep the board always on", "install it on my computer", "keep it open when I close the chat", "let me watch the finished videos", "how many days do we have booked", "put the page in my Dock"
+- **You get:** One page for every brand on this computer, or one at a time. What is waiting on you, where everything stands and how far ahead posts are booked; script review, a final check of finished videos, a shoot day view, the calendar, results and history. Only you press the buttons, and History can undo them. You can install it, so it stays open by itself when you close the chat, with an icon in your Dock or Start menu; that is off until you say yes.
 - **It needs:** an onboarded brand
 - **Behind it:** skill `review`; commands `boards`
+
+### See everything you have posted as a map
+
+- **You can say:** "show me my content map", "sort my posts for the Map", "what have I not talked about", "what do I post about most"
+- **You get:** Explore, then Topics, in the Social Media Factory: a sky of everything a brand has posted or booked, grouped by its own subjects and topics. Click a subject, a topic, a network or one post to see what is in it and where it went. Your AI sorts the posts once; after that new ones can be sorted every morning by themselves.
+- **It needs:** an onboarded brand
+- **Behind it:** skill `review`; commands `map`
 
 ### Bring in work from another system
 
@@ -276,7 +290,7 @@ One page, on your own computer, with every post and picture. Approve, edit, turn
 ### See the whole brand on one board
 
 - **You can say:** "show me the board", "show me everything I'm making", "what's waiting on me", "let me read the scripts", "I want to change a script", "I'm ready to film"
-- **You get:** Mission Control for one brand: every post, script, set of clips, YouTube video, film and topic idea, sorted by where it stands, with what is waiting on you on top. You can say yes or no to a script idea, read a script, change the words, say yes to the exact words, send it back, film from a large-text view and mark it filmed, and undo each of these. Nothing leaves the computer.
+- **You get:** One brand on its own: every post, script, set of clips, YouTube video, film and topic idea, sorted by where it stands, with what is waiting on you on top. You can say yes or no to a script idea, read a script, change the words, say yes to the exact words, send it back, film from a large-text view and mark it filmed, and undo each of these. Nothing leaves the computer.
 - **It needs:** an onboarded brand
 - **Behind it:** skill `review`; commands `board`
 
@@ -366,17 +380,24 @@ Did it really go out, and how did it do. Keeps a permanent copy of the numbers o
 
 **Who usually owns it:** A social media manager or analyst. Weekly.
 
+### Watch your posts go out
+
+- **You can say:** "show me my posts going out", "open Explore", "which posts took off"
+- **You get:** Explore, then Going out, in the Social Media Factory: every post leaving for its network and staying where it lands, bigger the more views it got. Point at any one to read it and see where else it went. It can fill the screen when you want to show somebody.
+- **It needs:** an onboarded brand
+- **Behind it:** skill `review`; commands `boards`
+
 ### Did my posts go out, and how did they do
 
 - **You can say:** "did my posts go out", "how did last week do", "what's working"
-- **You get:** Posts the networks refused and why, the numbers for the ones that went out, your last videos scored against your own usual, and a permanent local copy of those numbers. It can save the numbers every day by itself; that is off until you say yes.
+- **You get:** Posts the networks refused and why, the numbers for the ones that went out, your last videos scored against your own usual, and a permanent local copy of those numbers. Once an account is connected it saves the numbers every morning by itself; say so to stop it.
 - **It needs:** an account: Metricool (Advanced plan or higher), an onboarded brand
 - **Behind it:** skill `check-results`; commands `results`
 
 ### Check every channel
 
 - **You can say:** "is every channel all right", "is anything running out", "check my channels every morning"
-- **You get:** Every post on each linked account, whoever booked it: refused or stuck posts with the reason, posts waiting for a confirmation, channels with nothing tomorrow, and how far ahead each one is booked. It can run every day by itself and show a notice on your screen when something is new; that is off until you say yes.
+- **You get:** Every post on each linked account, whoever booked it: refused or stuck posts with the reason, posts waiting for a confirmation, channels with nothing tomorrow, and how far ahead each one is booked. Once an account is connected it runs every morning by itself and shows a notice on your screen when something is new; say so to stop it.
 - **It needs:** an account: Metricool (Advanced plan or higher), an onboarded brand
 - **Behind it:** skill `check-results`; commands `channels`
 
@@ -393,6 +414,13 @@ Did it really go out, and how did it do. Keeps a permanent copy of the numbers o
 - **You get:** Links to your own website say which post they were in. Bring in an export from your website's analytics, or say the numbers, and the summary shows visits and leads for each post beside its views. It cannot see people who come later by search, phone calls or the link in your bio.
 - **It needs:** an onboarded brand, your website's address in the brand's settings, and some website analytics that can count visits by tag (utm_content), such as Google Analytics
 - **Behind it:** skill `check-results`; commands `results`
+
+### Talk to a coach about your content
+
+- **You can say:** "coach me", "I'm stuck, what do I do next?", "is this a good plan?", "why did this post do badly?"
+- **You get:** Honest feedback on anything you have made or decided (a plan, your pillars, your results, what happens after someone watches), and a way forward when you are stuck. It looks at your own files and numbers first, then tells you what is working, the one thing to change first and why, and what to do next. It works from the built-in rulebooks, says so when good teachers disagree, and draws on your private library too if you keep one. Nothing of yours is changed.
+- **It needs:** an onboarded brand
+- **Behind it:** skill `coach`; commands `posting`, `feedback`
 
 ---
 

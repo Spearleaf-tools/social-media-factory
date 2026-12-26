@@ -11,7 +11,7 @@ import os
 import sys
 import unittest
 import unittest.mock
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -21,6 +21,7 @@ from smf import brands                                                    # noqa
 from smf.posting import channels as CH                                    # noqa: E402
 from smf.posting.ledger import Ledger                                    # noqa: E402
 from smf.studio import earlier as E                                       # noqa: E402
+from smf.studio import posts as P                                         # noqa: E402
 from tests.test_board_all import PageCase, needs_flask                    # noqa: E402
 from tests.test_control_room import REL, FinishedCase                     # noqa: E402
 from tests.test_overview import snapshot                                  # noqa: E402
@@ -302,7 +303,7 @@ class TestLooking(MissionCase):
         waits = self.post(self.bakery, "waits", text="Post me by hand. " * 9, status="exported", approved=False, when="2030-01-15T15:00:00Z")
         self.batch(self.bakery, posts + [changed, late, whole, second, waits], "w.json")
         out = self.M.calendar([BAKERY], now=now)
-        self.assertEqual((out["start"], out["days"], datetime.fromisoformat(out["start"]).strftime("%A")), ("2029-12-30", 28, "Sunday"))
+        self.assertEqual((out["start"], out["days"], datetime.fromisoformat(out["start"]).strftime("%A")), ("2029-12-30", 35, "Sunday"))
         on = lambda day: {p["platform"]: p for p in out["posts"] if p["day"] == day}
         both = on("2030-01-12")
         self.assertEqual({k: p["caption"] for k, p in both.items()}, words)
@@ -313,6 +314,85 @@ class TestLooking(MissionCase):
         self.assertEqual(on("2030-01-16")["instagram"]["caption"], paragraphs)            # line breaks and all
         self.assertEqual(on("2030-01-17")["instagram"]["caption"], paragraphs[:80] + "\u2026")
         self.assertEqual(on("2030-01-15")["instagram"]["caption"], waits.text)          # nothing was sent: it is the batch's own words
+
+    def test_a_press_reads_again_only_the_brand_it_was_for(self):
+        self.get("/api/snapshot")
+        with unittest.mock.patch.object(self.M, "_card", side_effect=self.M._card) as read:
+            self.get("/api/snapshot?refresh=" + BAKERY)
+            self.assertEqual([c.args[0] for c in read.call_args_list], [BAKERY])
+            read.reset_mock()
+            self.write(self.clinic, ("_state", "note.txt"), "Something was saved for the other one.")
+            self.get("/api/snapshot?refresh=" + BAKERY)
+            self.assertEqual({c.args[0] for c in read.call_args_list}, {BAKERY, CLINIC})
+            read.reset_mock()
+            self.get("/api/snapshot?refresh=1")
+            self.assertGreaterEqual({c.args[0] for c in read.call_args_list}, {BAKERY, CLINIC})
+
+    def test_the_kept_results_are_the_archive_as_it_stands(self):
+        from smf.posting import results as R
+        row = lambda pid, at, views, **kw: dict({"brand": BAKERY, "platform": "instagram", "post_id": pid, "captured_at": at, "metrics": {"views": views}}, **kw)
+        self.write(self.bakery, ("_state", "metrics", "2030-01.jsonl"), "".join(json.dumps(r) + "\n" for r in (
+            row("a", "2030-01-02", 1, provider_post_id="77"), row("b", "2030-01-02", 5), row("a", "2030-01-09", 9), dict(row("x", "2030-01-02", 1), brand="another"))) + "torn\n")
+        self.write(self.bakery, ("_state", "metrics", "2030-02.jsonl"), json.dumps(row("b", "2030-02-01", 50)) + "\n")
+
+        def same():
+            rows, bad = R.load_archive(self.bakery)
+            got, got_bad, ids = R.latest_saved(self.bakery)
+            self.assertEqual((got, got_bad, ids), (R.latest_by_post(rows), bad, {str(r["provider_post_id"]) for r in rows if r.get("provider_post_id")}))
+            return got
+        first = same()
+        self.assertEqual({r["post_id"]: r["metrics"]["views"] for r in first}, {"a": 9, "b": 50})
+        first[0]["platform"] = "changed by whoever asked"                    # what is kept is not theirs to change
+        same()
+        from smf.posting import state
+        state.append_lines(os.path.join(R.metrics_dir(self.bakery), "2030-02.jsonl"), [row("c", "2030-02-02", 3, provider_post_id="78")])
+        self.assertEqual(len(same()), 3)
+        os.remove(os.path.join(R.metrics_dir(self.bakery), "2030-01.jsonl"))
+        self.assertEqual(len(same()), 2)
+
+    def test_any_month_opens_and_says_what_is_still_to_come_in_the_others(self):
+        now = datetime(2030, 1, 10, 15, tzinfo=timezone.utc)
+        by_hand = [self.post(self.bakery, "h%s" % n, text="By hand %s." % n, status="exported", approved=False, when=when)
+                   for n, when in enumerate(("2030-01-20T15:00:00Z", "2030-03-02T15:00:00Z", "2030-03-31T15:00:00Z", "2030-01-02T15:00:00Z"))]
+        self.batch(self.bakery, by_hand, "h.json")
+        march = self.M.calendar([BAKERY], "2030-03", now=now)
+        self.assertEqual((march["month"], march["start"], march["days"]), ("2030-03", "2030-02-24", 42))       # it needs six weeks
+        self.assertEqual([p["day"] for p in march["posts"]], ["2030-03-02", "2030-03-31"])
+        self.assertEqual(march["ahead"], [{"month": "2030-01", "posts": 1}, {"month": "2030-03", "posts": 2}])     # one that has passed is not to come
+        self.assertEqual(self.M.month_days("2026-02"), (date(2026, 2, 1), 28))
+        for wrong in ("2030-13", "soon", "0001-01", "9999-12"):
+            self.assertEqual(self.client.get("/api/calendar?month=" + wrong).status_code, 400, wrong)
+
+    def test_an_approved_post_can_be_given_a_day_from_the_calendar(self):
+        posts = [self.post(self.bakery, "rye", text="Rye on a day I choose.", when="2030-01-05T14:00:00Z"),
+                 self.post(self.bakery, "buns", text="Buns too.", when="2099-02-03T14:00:00Z"),
+                 self.post(self.bakery, "unread", text="Nobody said yes to this.", when="2099-02-04T14:00:00Z", approved=False)]
+        path = self.batch(self.bakery, posts, "week.json")
+        got = self.M.calendar([BAKERY], "2099-02", now=datetime(2030, 2, 1, 15, tzinfo=timezone.utc))      # after rye's time, before buns'
+        self.assertEqual({p["id"]: p["day"] for p in got["waiting"]}, {"rye": "", "buns": "2099-02-03"})
+        self.assertEqual([(p["id"], p["status"], p["says"]) for p in got["posts"]], [("buns", "planned", "Approved, not booked yet")])
+        rev = lambda: P.load_batch(path, BAKERY)[0][0].rev
+        ask = lambda **kw: self.client.post("/api/day", json=dict({"client": BAKERY, "batch": "week.json", "id": "rye", "day": "2099-02-10", "rev": rev()}, **kw))
+        self.assertEqual(ask(rev=rev() - 1).status_code, 409)                               # a tab that was left open
+        said = ask()
+        self.assertEqual((said.status_code, said.json["when"]), (200, "2099-02-10 09:00"))
+        after = {p.id: p for p in P.load_batch(path, BAKERY)[0]}
+        self.assertEqual((after["rye"].scheduled_time_local, after["rye"].status, P.approval_state(after["rye"]), after["rye"].chosen_day),
+                         ("2099-02-10 09:00", "approved", "current", True))
+        self.assertEqual(ask(day="2099-02-03", at="09:00").status_code, 409)                # buns is there at that minute
+        self.assertEqual(ask(day="2099-02-03").json["when"][:10], "2099-02-03")             # so the Factory picks another
+        self.assertNotEqual(P.load_batch(path, BAKERY)[0][0].scheduled_time_local, "2099-02-03 09:00")
+        for wrong, status in (({"id": "unread"}, 409), ({"id": "gone"}, 409), ({"day": "2020-01-01"}, 409), ({"day": "soon"}, 400), ({"at": "25:99"}, 409), ({"client": CLINIC}, 409)):
+            self.assertEqual(ask(**wrong).status_code, status, wrong)
+        changed = P.load_batch(path, BAKERY)
+        changed[0][0].text = "Other words since the yes."
+        P.save_batch(changed[0], path, changed[1])
+        self.assertNotIn("rye", [p["id"] for p in self.M.calendar([BAKERY])["waiting"]])     # it waits for a yes, not for a day
+        with unittest.mock.patch.object(self.M.CHANGE, "unbooked", side_effect=ValueError("damaged")):
+            damaged = self.M.calendar([BAKERY])
+        self.assertIn("approved posts that are not booked yet could not be read", " ".join(damaged["could_not_read"]))
+        first = self.get("/api/history?client=" + BAKERY)[0]
+        self.assertEqual((first["op"], first["titles"], first["can_undo"]), ("day", ["Rye on a day I choose."], False))
 
     def test_home_leaves_out_a_refusal_that_was_put_right_and_keeps_every_other(self):
         now = datetime(2030, 1, 10, 15, tzinfo=timezone.utc)
@@ -798,7 +878,7 @@ class TestWhatAPersonReads(MissionCase):
         self.assertIn("One brand at a time. This is ", decide)
         self.assertIn("${[failedDays(fs), ", cal)
         self.assertIn("ps.every(p => p.status === 'posted'", cal)            # bold only when it went out
-        self.assertIn("p.status === 'scheduled' && new Date(p.time) > Date.now()", cal)   # queued means still to come
+        self.assertIn("p.status === s && new Date(p.time) > Date.now()", cal)   # booked means still to come
         self.assertIn("160px repeat(7,minmax(160px,1fr))", self.served("/mc/app.css"))   # every stage fits a 1440 screen
 
     def test_the_page_stays_readable(self):

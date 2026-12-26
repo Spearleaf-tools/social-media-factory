@@ -21,8 +21,8 @@ A topic record:
 
 `source_ref` is free text, because good ideas also come from a phone call or a comment. When it
 LOOKS like a pointer into the brand's files (a path, "pillar:<id>", "offer:<id>", "proof:<id>",
-"fact:<id>", "journal:<entry id>", "step:<id>", "mistake:<id>", "audience.questions_they_ask[2]") it is checked, and a pointer to
-nothing is reported. A pointer to a PRIVATE journal entry is refused: private thinking is never a post.
+"fact:<id>", "journal:<entry id>", "step:<id>", "mistake:<id>", "audience.questions_they_ask[2]", "customer_journey") it is
+checked, and a pointer to nothing is reported. A pointer to a PRIVATE journal entry is refused: private thinking is never a post.
 
 The owner's influences (the people who inspire them) are shown to planning for two things: the
 subject areas the owner cares about, and structure and format. Never their words, titles,
@@ -39,6 +39,7 @@ import unicodedata
 from datetime import date, timedelta
 
 from smf.research import store
+from smf.scripts import audit
 from smf.studio import grounding
 from smf.studio import journal
 from smf.studio.files import (StudioError, as_brand, inside, locked, own_text, read_json, read_text, relative,
@@ -57,7 +58,7 @@ INFLUENCE_RULE = ("Their subject areas can suggest topics the owner cares about,
                   "inspire needs the owner's own view, saved in their journal, as its source.")
 
 _RUN_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,60}$")
-_AUDIENCE_REF = re.compile(r"^audience\.(problems|questions_they_ask)\[(\d+)\]$")
+_AUDIENCE_REF = re.compile(r"^audience\.(problems|questions_they_ask|alternatives)\[(\d+)\]$")
 
 
 class TopicError(StudioError):
@@ -70,12 +71,13 @@ def planning_inputs(brand):
 
     Returns a dict with the brand's own answers (pillars, audience, offers), its written material
     (`material`: files under Brand/ and Inputs/Questions with the blank-template lines removed),
-    what it already has (`existing_topics`, `proof`), and `gaps`: plain sentences about what is
-    missing, so a thin brand gets an honest "add this first" instead of made-up subjects."""
+    what it already has (`existing_topics`, `proof`), what its last batch review said to test
+    (`last_review`, or None), and `gaps`: plain sentences about what is missing, so a thin brand gets
+    an honest "add this first" instead of made-up subjects."""
     brand = as_brand(brand)
     data = brand.data
     audience = data.get("audience") or {}
-    pillars = [p for p in (data.get("pillars") or []) if isinstance(p, dict)]
+    pillars = [{k: v for k, v in p.items() if k != "circle" or circle(p)} for p in (data.get("pillars") or []) if isinstance(p, dict)]
     offers = [o for o in (data.get("offers") or []) if isinstance(o, dict)]
 
     material, used = [], 0
@@ -121,7 +123,8 @@ def planning_inputs(brand):
     proof = [{"proof_id": p["proof_id"], "kind": p["kind"], "title": p["title"], "may_publish": p["may_publish"]}
              for p in grounding.list_proof(brand)]
     facts, fact_notes = grounding.load_facts(brand)
-    gaps += fact_notes
+    last_review, review_notes = audit.newest(brand)
+    gaps += fact_notes + review_notes
 
     if not pillars:
         gaps.append("No content pillars yet: the three to five subjects this brand could talk about for a year.")
@@ -136,12 +139,12 @@ def planning_inputs(brand):
 
     return {"brand": brand.id, "name": brand.name, "goal": data.get("goal", ""),
             "business": data.get("business") or {},
-            "pillars": pillars,
+            "pillars": pillars, "inside_pillars": inside_pillars(brand), "pillar_mix_note": mix_note(pillars),
             "audience": {"who": audience.get("who", ""), "problems": list(audience.get("problems") or []),
                          "questions_they_ask": list(audience.get("questions_they_ask") or []),
                          "objections": objections(brand),
                          "by_platform": dict(audience.get("by_platform") or {})},
-            "teaching": teaching(brand),
+            "teaching": teaching(brand), "buying": buying(brand), "last_review": last_review,
             "offers": offers, "material": material, "journal": journal_part,
             "influences": influences(brand), "influence_rule": INFLUENCE_RULE,
             "facts": [{"id": f["id"], "claim": f["claim"], "source": f["source"]} for f in facts],
@@ -153,20 +156,104 @@ def planning_inputs(brand):
                     "where on this page it came from. If the page is thin, say what is missing instead of inventing."}
 
 
+# How the brand talks about one pillar (smf/board_all/pillars.py is where a person writes it).
+PILLAR_SAYS = (("get", "What people should get from it"), ("words", "Phrases to use"), ("always", "Always"), ("never", "Never"), ("note", "For one topic only"))
+
+
+# The person's own mark on a pillar, in the words the Pillars page uses. A habit for seeing their mix, never a score.
+CIRCLES = {"close": "likely buyers", "wide": "more people"}
+MOSTLY_WIDE = ("Most of what you are focusing on reaches widely: some teachers say subjects next to what you sell bring more customers, "
+               "others say wide subjects do, and your own results will show which.")
+
+
+def circle(pillar):
+    """"close", "wide", or "" when it is not set or says anything else."""
+    return pillar.get("circle") if pillar.get("circle") in tuple(CIRCLES) else ""
+
+
+def mix_note(pillars):
+    """MOSTLY_WIDE when more than half of the marked focus pillars are wide, and at least two are marked. The page shows it by the same rule (pillars.js)."""
+    marks = [circle(p) for p in pillars if p.get("focus") and circle(p)]
+    return MOSTLY_WIDE if len(marks) > 1 and marks.count("wide") * 2 > len(marks) else ""
+
+
+def pillar_says(brand, pillar_id):
+    """[(label, text)] of the instructions for one pillar. Empty when it has none, or the brand has no such pillar."""
+    p = next((p for p in as_brand(brand).data.get("pillars") or [] if isinstance(p, dict) and pillar_id and p.get("id") == pillar_id), {})
+    return [(label, str(p[k]).strip()) for k, label in PILLAR_SAYS if str(p.get(k) or "").strip()]
+
+
+def inside_pillars(brand):
+    """{pillar id: [the topics inside it]}: the list posts are sorted under. A list that cannot be read is none here; its own page says so."""
+    out = {}
+    try:
+        kept = read_json(as_brand(brand).path("Studio", "content-map.json"), "The topics").get("topics")
+    except (StudioError, AttributeError):
+        return out
+    for topic, pillar in (kept.items() if isinstance(kept, dict) else ()):
+        if isinstance(pillar, str):
+            out.setdefault(pillar, []).append(topic)
+    return out
+
+
 TEACHING = (("step", "steps_to_result", "The steps they take people through, in order"),
             ("mistake", "mistakes", "Mistakes people make"),
             ("myth", "myths", "Things people believe that are not so"))
 
 
+OWNER_VIEW = "What is really going on, as they see it (their own view in their own words: not a myth, not a checked fact): %s"
+
+
 def teaching(brand):
-    """What the owner said they teach: [{"title", "items": [{"ref", "text"}]}], from the brand settings."""
+    """What the owner said they teach: [{"title", "items": [{"ref", "text"}]}], from the brand settings. A myth they gave
+    their own view on carries it apart from its text, as "owner_view", with a label that says what it is."""
     out = []
     for kind, key, title in TEACHING:
-        rows = [{"ref": "%s:%s" % (kind, x.get("id")), "text": str(x["value"]).strip()}
+        rows = [{"ref": "%s:%s" % (kind, x.get("id")), "text": str(x["value"]).strip(),
+                 **({"owner_view": OWNER_VIEW % " / ".join(str(x["owner_view"]).strip().splitlines())}
+                    if key == "myths" and str(x.get("owner_view") or "").strip() else {})}
                 for x in as_brand(brand).data.get(key) or [] if isinstance(x, dict) and str(x.get("value") or "").strip()]
         if rows:
             out.append({"title": title, "items": rows})
     return out
+
+
+def teaching_lines(items, with_ref=False):
+    """One group's items as lines to read, each owner's view indented under the myth it answers."""
+    return [line for x in items for line in
+            ["- %s%s" % (x["ref"] + "  " if with_ref else "", x["text"])] + (["  " + x["owner_view"]] if x.get("owner_view") else [])]
+
+
+def buying(brand):
+    """How buyers buy, how big the plan is and what it is for: [{"title", "items": [{"ref", "text"}]}]. Each title says what
+    the answer is for. An item with no ref aims the plan and is no topic's source. What was not answered is left out."""
+    data = as_brand(brand).data
+    audience, business, capacity, target = (data.get(k) or {} for k in ("audience", "business", "capacity", "goal_target"))
+
+    def rows(values, ref=""):
+        values = [values] if isinstance(values, str) else values or []      # a hand-typed answer may be one line, not a list
+        said = [(i, x.get("value") if isinstance(x, dict) else x) for i, x in enumerate(values)]
+        return [{"ref": ref.replace("#", str(i)), "text": " / ".join(str(x).strip().splitlines())}
+                for i, x in said if str(x or "").strip()]
+
+    week = [words % capacity[k] for words, k in (("%s hours a week", "hours_per_week"), ("%s posts a week", "posts_per_week"),
+                                                 ("Who helps: %s", "helpers")) if capacity.get(k) not in (None, "")]
+    number, by = (str(target.get(k) or "").strip() for k in ("number", "by"))
+    groups = (
+        ("How someone goes from stranger to customer. Topics can come from any step",
+         rows([data.get("customer_journey")], "customer_journey")),
+        ("What buyers would do instead. Topics can come from here too", rows(audience.get("alternatives"), "audience.alternatives[#]")),
+        ("Whether a buyer needs it explained first. If so, leave room in the plan to explain it", rows([business.get("needs_explaining")])),
+        ("How people find them now. This aims the plan", rows(audience.get("acquisition"))),
+        ("Where buyers spend time. This aims the plan", rows(audience.get("hangouts"))),
+        ("Who else buyers watch. This shows what holds their attention: never copy their words or use them as a source",
+         rows(audience.get("watches"))),
+        ("What they can keep up. This sets the size of the plan", rows(week)),
+        ("The number for the next 90 days. The plan is judged by it",
+         rows([number and number + (" (by: %s)" % by if by else "")])),
+        ("How many new customers they can take. If that is a small number, the right few people matter more than reach",
+         rows([business.get("customer_room")])))
+    return [{"title": title, "items": items} for title, items in groups if items]
 
 
 def objections(brand):
@@ -181,12 +268,30 @@ def planning_brief(brand):
     """The same inputs as a page the assistant (or a person) can read top to bottom."""
     p = planning_inputs(brand)
     out = ["# Planning inputs for %s" % p["name"], "", p["rule"], ""]
+    if p["last_review"]:
+        r = p["last_review"]
+        out += ["## What the last review said to test",
+                "The batch '%s', reviewed %s: %s" % (r["batch"], r["made_at"][:10], r["test"] or "no test was proposed."),
+                "Why: %s" % r["why"],
+                "The Social Media Factory worked this out from their numbers. It is not their words and not a topic's source. "
+                "The person decides whether this plan carries it.", ""]
     business = p["business"]
     if business.get("what_we_do"):
         out += ["## The business", business["what_we_do"], ""]
     out.append("## Pillars")
-    out += ["- pillar:%s  %s%s" % (x.get("id"), x.get("name"), (": " + x["about"]) if x.get("about") else "")
-            for x in p["pillars"]] or ["- (none yet)"]
+    if any(x.get("focus") for x in p["pillars"]):
+        out.append("The ones marked FOCUS come first: most of what you propose sits under those.")
+    for x in p["pillars"]:
+        out.append("- pillar:%s  %s%s%s" % (x.get("id"), x.get("name"), "  FOCUS" if x.get("focus") else "", (": " + x["about"]) if x.get("about") else ""))
+        if circle(x):
+            out.append("  Reaches: %s (%s)" % (CIRCLES[x["circle"]], x["circle"]))
+        if p["inside_pillars"].get(x.get("id")):
+            out.append("  Topics inside it: " + ", ".join(p["inside_pillars"][x["id"]]))
+        out += ["  %s: %s" % (label, " / ".join(text.splitlines())) for label, text in pillar_says(brand, x.get("id"))]
+    if not p["pillars"]:
+        out.append("- (none yet)")
+    if p["pillar_mix_note"]:
+        out.append("A note for the person, never a stop: " + p["pillar_mix_note"])
     out += ["", "## Audience", p["audience"]["who"] or "(not described yet)", "", "Problems:"]
     out += ["- audience.problems[%d]  %s" % (i, t) for i, t in enumerate(p["audience"]["problems"])] or ["- (none yet)"]
     out.append("Questions they ask:")
@@ -197,7 +302,11 @@ def planning_brief(brand):
     if p["teaching"]:
         out += ["", "## What they teach"]
         for group in p["teaching"]:
-            out += [group["title"] + ":"] + ["- %s  %s" % (x["ref"], x["text"]) for x in group["items"]]
+            out += [group["title"] + ":"] + teaching_lines(group["items"], with_ref=True)
+    if p["buying"]:
+        out += ["", "## How buyers buy, and what this plan is for", "Only a line with a pointer can be a topic's source."]
+        for group in p["buying"]:
+            out += [group["title"] + ":"] + ["- %s%s" % (x["ref"] and x["ref"] + "  ", x["text"]) for x in group["items"]]
     out += ["", "## Offers"]
     out += ["- offer:%s  %s%s" % (o.get("id"), o.get("name"), (": " + o["what"]) if o.get("what") else "")
             for o in p["offers"]] or ["- (none yet)"]
@@ -236,7 +345,8 @@ def planning_brief(brand):
         out += ["- %s%s" % (i["name"], (": " + i["why"]) if i["why"] else "") for i in p["influences"]]
         out.append("")
     if p["existing_topics"]:
-        out += ["## Topics they already have: used, waiting or turned down (do not propose these again)"]
+        out += ["## Topics they already have: used, waiting or turned down (do not propose these again, unless "
+                "the person asks to make one again)"]
         out += ["- %s  [%s, %s] %s" % (t["topic_id"], t["run"] or "kept for later", t["status"], t["title"])
                 for t in p["existing_topics"]]
         out.append("")
@@ -303,9 +413,12 @@ def resolve_source_ref(brand, ref):
     m = _AUDIENCE_REF.match(ref)
     if m:
         items = (brand.data.get("audience") or {}).get(m.group(1)) or []
-        ok = int(m.group(2)) < len(items)
+        ok = int(m.group(2)) < len(items) and (m.group(1) != "alternatives" or bool(str(items[int(m.group(2))]).strip()))
         return {"kind": "audience", "ok": ok,
                 "detail": items[int(m.group(2))] if ok else "the brand settings have no such entry"}
+    if ref == "customer_journey":
+        text = str(brand.data.get(ref) or "").strip()
+        return {"kind": "audience", "ok": bool(text), "detail": text or "the brand settings have no such entry"}
     for prefix, group, words in [("pillar:", "pillars", "name"), ("offer:", "offers", "name")] + [
             (kind + ":", key, "value") for kind, key, _title in TEACHING]:
         if ref.lower().startswith(prefix):

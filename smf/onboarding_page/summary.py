@@ -35,7 +35,7 @@ OPEN_NAMES = {
     "identities": "Who speaks in your posts", "voice_samples": "A few things you've written or said",
     "colours": "Your colours", "rules": "Any rules your posts must follow", "make": "What you want to make",
     "why_started": "Why you started", "voice": "How you sound, and what you always or never do",
-    "positioning": "What you stand for", "teach": "What you teach: the myths, the mistakes and the steps",
+    "positioning": "What you stand for", "teach": "What you teach: what customers get wrong, their mistakes and the steps",
     "ladder": "What you sell", "goal": "What a win looks like for you", "platforms": "Where you'll post",
     "capacity": "How much you can keep up each week", "show": "What you can show: real work, results or examples",
 }

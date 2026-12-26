@@ -145,7 +145,7 @@ WORDS_PAGE = """<!DOCTYPE html>
 <title>Social Media Factory review</title><link rel="stylesheet" href="/mc/app.css">%(theme)s
 <style>%(style)s</style></head><body>
 %(bar)s
-<div class="hero"><div class="hero-in"><div><p class="eyebrow">Social Media Factory review</p><h1>%(title)s</h1></div></div></div>
+<div class="hero"><div class="hero-in"><h1>%(title)s</h1></div></div>
 <main><div class="card first">%(words)s</div><p style="display:flex;flex-wrap:wrap;gap:10px;margin-top:16px">%(links)s</p></main>%(script)s</body></html>
 """
 

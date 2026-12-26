@@ -21,6 +21,7 @@ import re
 import subprocess
 import tempfile
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 
 from smf.studio.files import as_brand          # noqa: F401  (re-exported: every tool starts with it)
@@ -406,6 +407,44 @@ def run(cmd, what, binary=False):
     return r
 
 
+# How many videos to save, and how many clips to listen to, at the same time. One video program does not keep a computer with many
+# cores busy, but each one holds pictures in memory, so a small computer still does one at a time.
+CORES = os.cpu_count() or 2
+SAVING_AT_ONCE = max(1, min(3, CORES // 3))
+LISTENING_AT_ONCE = max(1, min(4, CORES // 2))
+
+
+def one_by_one(work, items, at_once):
+    """Each work(item), in the order of `items`, as soon as it and the ones before it are done; a few run at a time. The first one
+    that fails is raised, and what has not begun by then is left."""
+    items = list(items)
+    if at_once < 2 or len(items) < 2:
+        yield from map(work, items)
+        return
+    broken = []
+
+    def begin(item):                                        # they begin in order, so whatever is skipped comes after the one that failed
+        if broken:
+            return None
+        try:
+            return work(item)
+        except BaseException:
+            broken.append(True)
+            raise
+
+    with ThreadPoolExecutor(at_once) as pool:
+        jobs = [pool.submit(begin, item) for item in items]
+        try:
+            for job in jobs:
+                yield job.result()
+        finally:
+            broken.append(True)
+
+
+def several(work, items, at_once):
+    return list(one_by_one(work, items, at_once))
+
+
 _measured = {}
 
 
@@ -531,6 +570,9 @@ def fps_text(fps):
     return "%d/%d" % (exact.numerator, exact.denominator)
 
 
+CHANGED_MEANWHILE = "it was changed while it was being checked. Check it again"
+
+
 def decodes_cleanly(path):
     """Play the whole file to nowhere. A render that was interrupted can keep its name, a sensible
     size and a readable header while the pictures inside are broken; only a full decode shows it."""
@@ -570,10 +612,16 @@ def join_parts(parts, out_path, what, sound=("-c:a", "copy")):
                 pass
 
 
+# The end of a saved part's name says how its picture was packed. Parts are joined as they are, so parts packed in two ways must
+# never meet in one clip: change how rough_cut.encode_part packs them, and change this.
+PACKED = "-p2.mov"
+
+
 def cut_mark(clip):
-    """Changes whenever a rough cut is made differently: its stretches, or the footage they came from. The rough cut
-    writes it, and the fine cut keeps the one it was made from."""
-    made = json.dumps([[s.get("cut"), s.get("part")] for s in clip.get("segments") or []], sort_keys=True)
+    """Changes whenever a rough cut is made differently: its stretches, or the footage they came from, and not when only the packing
+    of its parts did. The rough cut writes it, and the fine cut keeps the one it was made from."""
+    made = json.dumps([[s.get("cut"), s["part"].replace(PACKED, ".mov") if s.get("part") else s.get("part")]
+                       for s in clip.get("segments") or []], sort_keys=True)
     return hashlib.sha1(made.encode("utf-8")).hexdigest()[:16]
 
 

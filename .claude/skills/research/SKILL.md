@@ -1,6 +1,6 @@
 ---
 name: research
-description: Find out what is working and what people are asking for, so a brand's content is built on real demand instead of guesses. Use when the person says "research", "what's working", "what should I post about", "what are people asking", "study this creator", "how does this account do it", "is this topic worth a video", "find YouTube outliers", "what's on Reddit about X", "what does Google show for X", "pull the facts out of this video", "mine this video", "find studies on X", or "find me videos worth commenting on". Says the cost before spending anything, saves the results inside the brand's own folder, then reads them WITH the person and turns what they choose into topics. Research is for learning structure and demand, never for copying someone's words.
+description: Find out what is working and what people are asking for, so a brand's content is built on real demand instead of guesses. Use when the person says "research", "what's working", "what should I post about", "what are people asking", "study this creator", "how does this account do it", "is this topic worth a video", "find YouTube outliers", "what's on Reddit about X", "what does Google show for X", "pull the facts out of this video", "mine this video", "find studies on X", "find me videos worth commenting on", "watch these accounts", or "check my watch list". Says the cost before spending anything, saves the results inside the brand's own folder, then reads them WITH the person and turns what they choose into topics. Research is for learning structure and demand, never for copying someone's words.
 ---
 
 # Research
@@ -29,13 +29,18 @@ Ask one question: **"What do you want to find out?"** Then map it yourself.
 | How a short-form creator builds their videos (Instagram, TikTok, YouTube Shorts) | `creator` | a little |
 | Whether a topic is worth a YouTube video right now | `youtube --keyword` | a little |
 | Which of a channel's videos beat its own normal | `youtube --channel` | a little |
+| What is working across all the accounts they watch, in one list | `watch-round` (section 5) | about 80 cents for 10 accounts |
 | What people say, ask and complain about, in their own words (Reddit, X) | `listen` | a little |
 | A "what people are asking for" report from that listening | `demand` | free |
 | One ranked list of the questions people ask, from everything saved so far | `questions` | free |
 | What Google shows for a question, and the follow-up questions people ask | `serp` | a little |
 | The facts, numbers and lessons inside ONE video | `video` | free |
 | Published studies on a question | `papers` | free |
-| TikTok and Instagram videos worth leaving a comment on | `comments` (read [comment-targets.md](comment-targets.md) and follow it instead of steps 4 to 6) | about $1 |
+| TikTok and Instagram videos worth leaving a comment on | `comments` (read [comment-targets.md](comment-targets.md) and follow it instead of steps 4 to 7) | about $1 |
+
+**Ask the library how, if there is one.** If `factory.py library list` shows sources, search it once in the words
+of what they want to find out (`factory.py library search "outliers validate topic smaller channels"`). It is
+free. It tells you how to look, never what is true, and its words never go into a brand's folder.
 
 If they are vague ("I don't know what to post"), start with `listen` on two or three words their
 customers would use, then `demand`. That is the shortest road from nothing to a list of topics.
@@ -81,6 +86,8 @@ Use plain commands only: no pipes, no `&&`. Quote anything with a space in it.
     research creator  --brand <id> --platform instagram --handle <name> [--limit 30]
     research youtube  --brand <id> --keyword "<topic>" [--keyword "<another>"] [--limit 40]
     research youtube  --brand <id> --channel @<handle> [--limit 40]
+    research watch-list  --brand <id>
+    research watch-round --brand <id> [--each 30]
     research listen   --brand <id> --term "<words>" [--source reddit] [--community <name>] [--since year]
     research demand   --brand <id> [--latest 3]
     research questions --brand <id> [--keywords "<export.csv>"]
@@ -103,7 +110,47 @@ loud**: the order then shows how many places raised a question, not how many peo
 be THEIR OWN, given by them. Never make one up and never reuse one from somewhere else. Without
 it the search still works.
 
-## 5. Read the results WITH them
+## 5. The watch list
+
+A saved list of accounts for this brand, and one command that pulls them all and ranks every video together.
+
+**Build it once, one yes at a time.**
+
+1. Ask: **"Which accounts do the people who buy from you already watch?"** Start with about 10. Small and
+   middle-sized accounts teach more than famous ones: a famous face pulls views whatever the topic.
+2. `factory.py research watch-list --brand <id>` shows the list, and names already in the brand's own file
+   that could join it. Suggest those, and others you know of. Say why for each, and never say an account
+   exists, or how big it is, unless you know. Instagram gives no follower count, so ask them for the size.
+3. **Each account needs its own yes.** Only then add it, one command per account:
+   `factory.py research watch-add --brand <id> --handle <name> --platform instagram --same buyer --why "<why>"`
+   Use `--same buyer` when the same people would buy from this brand, `--same style` when only the way the
+   videos are made is close. Add `--size "<what they said>"` if they gave one. For YouTube, add
+   `--videos shorts` or `--videos long`; a channel with both can be added twice.
+4. To take one off: `factory.py research watch-remove --brand <id> --handle <name>`.
+
+LinkedIn and X accounts cannot go on it. The tool says why; tell them, and offer `listen` for X.
+
+**Pull a round. Price first, as always.** `factory.py research watch-round --brand <id>` shows the accounts, the
+videos for each, the number of runs, and the estimated and highest price, and stops. Tell them, wait for
+the yes, then run the same command with `--confirm`. It can take several minutes a run, so start it the way
+your tool keeps a program running, and let it finish. Ten accounts at 30 videos is about 80 cents; twenty is
+about $1.60. Once a month is plenty; twenty accounts every week can go past Apify's free monthly credit.
+
+If it says accounts are **missing**, what did arrive is saved. Do not run the whole round again, which pays
+twice: offer `creator` or `youtube --channel` for only the missing ones, with that price first.
+
+**Then do two things with the round's `summary.md`, and show them the second:**
+
+1. **Screen and name.** Go down the list. Leave out what is not one of the brand's own subjects. Give each video
+   that stays a topic of three to five words, in your words, with its score and its link. A video marked too new
+   to judge stays, with that mark. For same-style accounts keep how it was made, not what it was about.
+2. **Group and rank.** Put the topics into 8 to 15 groups, fewer if there is not enough to fill them, strongest
+   first. Beside each, say **how many different accounts** are in it. About four is proof. Mark any group that
+   rests on **one account only**: it may be that account's audience, not the topic.
+
+They choose. What they keep goes to section 7. A popular video shows people care; it never proves a claim.
+
+## 6. Read the results WITH them
 
 Every run lands in its own dated folder inside the brand's folder, under Inputs, then Research,
 then the job's name. Tell them it is "in the Research folder inside your brand's Inputs folder"
@@ -137,7 +184,10 @@ out.**
 5. If the video gives a figure without saying where it comes from, write **source not stated**.
    That is the speaker's claim, not a fact, and it stays `unverified`.
 
-## 6. Turn what they choose into topics
+## 7. Turn what they choose into topics
+
+`playbooks/topics-and-pillars.md`, section 4, says how much proof is enough: how far above its channel's usual
+a video has to be, and how many from different channels make a pattern. One strong video is not a pattern.
 
 Research is only useful once it becomes something to talk about. For each idea they keep, add a
 topic to the brand's topic bank (the `plan-content` skill owns the bank) and **give it a
@@ -154,7 +204,7 @@ for the problem is useful in a title ("dense crumb"). Their sentences are not yo
 brand's ANSWER comes from the brand's own files and what the person tells you, never from the
 posts.
 
-## 7. What never happens
+## 8. What never happens
 
 - **Nothing is invented.** No made-up statistic, quote, result or source. Thin research is
   reported as thin.

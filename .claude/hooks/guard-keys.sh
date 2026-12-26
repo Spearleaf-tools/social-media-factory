@@ -211,14 +211,17 @@ re='smf\.keys|from[[:space:]]+smf[[:space:]]+import[^;|&]*keys|parse_env_file|KE
 # rg '.*' smf | cat the quoted pattern still belongs to rg. `unq` is the command with every quoted
 # character turned into a space (same length, so a position means the same in both).
 unq=""
+flat=""                    # the command again, same length, with each space ; & | < > inside quotes turned into _
 q=""
 n=${#check}
-[[ $n -gt 4000 ]] && unq=$check            # very long: keep the quotes, which only checks more
+[[ $n -gt 4000 ]] && unq=$check && flat=$check     # very long: keep the quotes, which only checks more
 # The command is still JSON-escaped here: a shell backslash is \\ and a shell " is \", so the
 # shell's own \" is \\\". An escaped character is never a quote.
 i=0
 while [[ $n -le 4000 && $i -lt $n ]]; do
+    flat=$flat${check:${#flat}:i-${#flat}}      # what the last turn stepped over in one go
     c=${check:i:1}
+    [[ -n $q && $c == [\;\&\|\<\>[:space:]] ]] && flat=${flat}_
     two=${check:i:2}
     four=${check:i:4}
     if [[ -z $q ]]; then
@@ -238,6 +241,7 @@ while [[ $n -le 4000 && $i -lt $n ]]; do
     fi
     i=$((i + 1))
 done
+[[ $n -le 4000 ]] && flat=$flat${check:${#flat}}
 [[ $unq == *"$nl"* ]] && { swap "$unq" "$nl" ";" 1; unq=$out; }
 re_ps_files='^[[:space:]]*(get-content|gc|type|cat|copy-item|cp|move-item|mv|select-string|sls|get-item|gi|import-csv|more)([[:space:]]|$)'
 pat=""
@@ -280,11 +284,29 @@ swap "$out" "[\"'\`;|&<=,]" " " 1
 # splitting k[e(]ys.env would hide it.
 whole=$out
 swap "$out" "[>()]" " " 1
+# The folder the command starts in, when the tool says. One that moves somewhere else first is judged as before: then nobody
+# here knows which smf the * is in.
+project=${CLAUDE_PROJECT_DIR:-$PWD}
+starts_in=$project
+re='"cwd"[[:space:]]*:[[:space:]]*"(([^"\]|\\.)*)"'
+[[ $input =~ $re ]] && starts_in=${BASH_REMATCH[1]}
+[[ $starts_in == "$project" || ( $starts_in == "$project"/* && $starts_in != *..* ) ]] || starts_in=""
+re='(^|[^[:alnum:]_-])(cd|pushd|popd|chdir|set-location|push-location|pop-location|sl)([^[:alnum:]_-]|$)'
+[[ $check =~ $re ]] && starts_in=""
+in_subfolder() {   # $1 = a word; true for "everything in" a folder inside this project (smf/*) that has no keys file in it
+    local re='^([A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*)/\*$' dir name
+    [[ -n $starts_in && $1 =~ $re ]] || return 1
+    dir=$starts_in/${BASH_REMATCH[1]}
+    [[ -d $dir ]] || return 1
+    for name in $keyfiles; do [[ -e $dir/$name ]] && return 1; done
+    return 0
+}
 for word in $whole $out; do
     case $word in *\**|*\?*|*\[*) ;; *) continue ;; esac
     swap "$word" '\\' / 1
     base=${out##*/}
     [[ -n $base ]] || continue
+    in_subfolder "$out" && continue
     for name in $keyfiles; do
         # shellcheck disable=SC2053  # the right-hand side is a pattern on purpose
         [[ $name == $base ]] || continue
@@ -310,7 +332,7 @@ broad() {   # $1 = a search target; true when it means "this whole folder" or mo
     swap "$1" '\\' / 1
     t=$out
     while [[ $t == *//* ]]; do t=${t//\/\///}; done
-    while [[ $t == ?*/ ]]; do t=${t%/}; done
+    while [[ $t == ?*[/\)] ]]; do t=${t%?}; done         # the ) of (cd smf && grep -r x ..) may touch it
     case $t in
         .|..|../*|*/..|~*|/*|[A-Za-z]:*|\$*|\*) return 0 ;;
     esac
@@ -328,8 +350,7 @@ excluded() {   # the command itself leaves keys files out of the search
 }
 search_block() {
     local note=""
-    [[ $check == *\|* ]] && note="This check cuts a command at every |, even one inside quotes: if you did name the folders, look for one word at a time."
-    [[ $check == *\>* ]] && note="${note:+$note }It also takes the file after a > for a folder to search: leave the > out and read the answer here."
+    [[ $check == *\|* ]] && note="This check cuts a command at every |, except in the quoted words of grep or rg: if you did name the folders, look for one word at a time."
     block "this searches the whole folder, keys files included, or is written in a way this check cannot tell apart from that. Name the folders to search, for example: rg <word> smf tests" "$note"
 }
 
@@ -412,12 +433,29 @@ while IFS= read -r line; do
         fi
     done
 done <<< "$pipes"
-swap "$check" "[;&|]" $'\n' 1
+# What grep and its kin look for is text and never a command, so its quoted words stay in one piece here: a | or a space in
+# them ends nothing. Not when the text holds $( or a `, which the shell runs, nor in any other command (bash -c "...").
+# Nor over a line break or a $'...', where one odd quote in a comment (# what's here) would swallow the next command, nor in
+# PowerShell, where a \ before the closing quote is only a \.
+re_search='^[[:space:]({]*((command|builtin|exec|time|nice|nohup|sudo)[[:space:]]+)*(grep|egrep|fgrep|zgrep|rg|ack|git[[:space:]]+grep)[[:space:]]'
+search=""
+start=0
+parts="$unq;"
+IFS=';|&'
+for part in $parts; do
+    len=${#part}
+    piece=${check:start:len}
+    [[ -z $powershell && $part =~ $re_search && $piece != *\`* && $piece != *'$('* && $piece != *"$nl"* && $piece != *"\$'"* ]] && piece=${flat:start:len}
+    search=$search$piece${check:start+len:1}
+    start=$((start + len + 1))
+done
+IFS=$' \t\n'
+swap "$search" "[;&|]" $'\n' 1
 segs=$out
 # A line break inside quotes does not end a command, nor does one after a ` in PowerShell, so text of
 # several lines is also judged as one line.
-if [[ $check == *"$nl"* ]]; then
-    swap "$check" "\`$nl" " " 2
+if [[ $search == *"$nl"* ]]; then
+    swap "$search" "\`$nl" " " 2
     swap "$out" "$nl" " " 1
     swap "$out" "[;&|]" "$nl" 1
     segs=$segs$nl$out
@@ -452,7 +490,20 @@ re_diff_names='[[:space:]](--brief|-[a-z]*q[a-z]*)[[:space:]]'
 re_unignore='^(--no-ignore.*|--unrestricted|-[nilwcvshop0.]*u.*)$'     # -nu is -n and -u; -tlua is a file type
 while IFS= read -r seg; do
     words=()
-    for w in $seg; do bare "$w"; words+=("$out"); done
+    skip=""
+    for w in $seg; do
+        # The file after a > is written to, not searched. A > in quotes, or after a \, is text.
+        [[ -n $skip ]] && { skip=""; continue; }
+        before=${w%%>*}
+        if [[ $before != "$w" && $before != *[\"\'\\]* ]]; then
+            [[ ${w#"$before"} == '>' || ${w#"$before"} == '>>' ]] && skip=1
+            case $before in ""|[0-9]) continue ;; esac
+            w=$before
+        fi
+        bare "$w"
+        [[ ${#words[@]} -eq 0 ]] && while [[ $out == [\(\{\!]* ]]; do out=${out#?}; done       # (grep ...) and ! grep ... are grep
+        [[ -n $out || ${#words[@]} -gt 0 ]] && words+=("$out")
+    done
     [[ ${#words[@]} -gt 0 ]] || continue
     # Words that only start another command (command grep, sudo grep, xargs grep, NAME=value grep).
     while [[ ${#words[@]} -gt 1 ]]; do

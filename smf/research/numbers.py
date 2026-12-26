@@ -16,9 +16,10 @@ THE GUARDS (each one exists because the bare ratio misleads without it)
                        given; the reason is given instead.
   tiny account         when the normal is under MIN_MEDIAN views, 40 views against a normal of
                        10 is "4x" and means nothing. No score is given.
-  recency              a video a few days old is still collecting views. It is kept OUT of the
-                       baseline (it would drag the normal down) and its own score is marked
-                       provisional, because it understates where the video will end up.
+  recency              a new video is still collecting views: under 7 days for shorts, under 14 for
+                       long videos. It is kept OUT of the baseline (it would drag the normal down)
+                       and its own score is marked provisional, because it understates where the
+                       video will end up.
   pinned               pinned videos are hand-picked old hits. They are scored, but kept out of
                        the baseline so they cannot inflate the normal.
   zero / missing       a video with no view count is never scored and never counted as zero.
@@ -33,7 +34,10 @@ from datetime import datetime, timedelta, timezone
 MIN_SAMPLE = 8
 MIN_MEDIAN = 100
 SETTLE_DAYS = 7
-OUTLIER_AT = 2.0
+OUTLIER_AT = 2.0            # worth a look
+STRONG_AT = 5.0
+LONG = {"settle_days": 14, "strong_at": 3.0}      # what long videos need instead of the two numbers for shorts
+LOOK_BACK_DAYS = {"shorts": 183, "long": 365}     # how far back a watch list round asks for
 UNDER_AT = 0.5
 FRESH_DAYS = 365
 OLD_DAYS = 730
@@ -112,13 +116,13 @@ def spread(values):
 
 def score_against_own_normal(videos, group_key, now=None, metric="views", when_key="posted_at",
                              when_text_key=None, min_sample=MIN_SAMPLE, min_median=MIN_MEDIAN,
-                             settle_days=SETTLE_DAYS):
+                             settle_days=SETTLE_DAYS, strong_at=STRONG_AT):
     """Give every video an outlier score against ITS OWN group's median (group = account/channel).
 
     Returns (videos, groups). Each video gains: age_days, outlier_score (or None), score_note,
-    provisional, standing ("outlier" | "typical" | "under" | None). `groups` maps each group to
+    provisional, standing ("outlier" | "typical" | "under" | None), strong. `groups` maps each group to
     its baseline, how many videos made the baseline, and why there is no score when there is none.
-    The input list is not changed.
+    The input list is not changed. For long videos, pass **LONG.
     """
     now = now or utc_now()
     out, by_group = [], {}
@@ -149,12 +153,14 @@ def score_against_own_normal(videos, group_key, now=None, metric="views", when_k
                         "scored": why is None, "why_not": why}
         for v in vids:
             v["outlier_score"], v["standing"], v["provisional"], v["score_note"] = None, None, False, why
+            v["strong"] = False
             if why is not None:
                 continue
             if v[metric] is None:
                 v["score_note"] = "no view count"
                 continue
             v["outlier_score"] = round(v[metric] / base, 2)
+            v["strong"] = v["outlier_score"] >= strong_at
             v["score_note"] = None
             if v["age_days"] is not None and v["age_days"] < settle_days:
                 v["provisional"] = True

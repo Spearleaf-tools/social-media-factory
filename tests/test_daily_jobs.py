@@ -23,8 +23,10 @@ from tests.posting_fakes import brand_answers, target
 from tests.test_brands import BAKERY, CLINIC
 from tests.test_timers import TimerCase
 
+TURN_ON = D.turn_on                                  # the real one; the shared test base puts a stand-in in its place
 
-class TestDailyNumbers(TimerCase):
+
+class NumbersCase(TimerCase):
     BAKERY_ANSWERS = brand_answers(BAKERY, targets=[target("person", "tiktok", 101), target("company", "tiktok", 102)])
     CLINIC_ANSWERS = brand_answers(CLINIC, targets=[target("person", "tiktok", 555)])
 
@@ -59,6 +61,8 @@ class TestDailyNumbers(TimerCase):
     def rows(self, brand):
         return len(R.load_archive(brand)[0])
 
+
+class TestDailyNumbers(NumbersCase):
     def test_every_brand_is_saved_once_a_day_and_nothing_is_written_to_the_service(self):
         for _twice in range(2):
             code, said = self.run_cli("--all", "--service")
@@ -93,6 +97,61 @@ class TestDailyNumbers(TimerCase):
         self.assertEqual(len(self.system.jobs), 1)
         self.assertEqual(self.run_cli("--all", "--daily", "off", "--confirm")[0], 0)
         self.assertEqual((self.system.jobs, self.rows(self.bakery)), (set(), 0))
+
+
+class TestTheMorningPull(NumbersCase):
+    """It comes on by itself with the first connected account, and only then."""
+
+    def setUp(self):
+        NumbersCase.setUp(self)
+        self.write_keys("METRICOOL_USER_TOKEN=invented\nMETRICOOL_USER_ID=1\n")
+
+    def write_keys(self, text):
+        with open(T.keys.KEYS_FILE, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def turn_on(self):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            TURN_ON(self.pc)
+        return out.getvalue()
+
+    def test_it_comes_on_once_and_says_so(self):
+        self.assertIn("It only reads", self.turn_on())
+        self.assertEqual(len(self.system.jobs), 2)
+        self.assertEqual((self.turn_on(), len(self.system.jobs)), ("", 2))
+
+    def test_a_person_who_turned_it_off_is_not_overruled(self):
+        self.turn_on()
+        for verb in ("results", "channels"):
+            T.remove(verb, confirm=True, pc=self.pc)
+        self.assertEqual((self.turn_on(), self.system.jobs), ("", set()))
+        T.add("results", None, "09:00", confirm=True, pc=self.pc)               # their own yes counts again
+        self.assertFalse(T.os.path.exists(T._turned_off(self.pc, "results-all")))
+
+    def test_without_a_key_a_job_can_see_nothing_is_added_and_it_says_why(self):
+        self.write_keys("")
+        self.assertIn("not in the keys file", self.turn_on())
+        self.assertEqual(self.system.jobs, set())
+
+    def test_doppler_counts_when_the_keys_file_turns_it_on(self):
+        self.write_keys("FACTORY_USE_DOPPLER=1\n")
+        both = {"METRICOOL_USER_TOKEN": "invented", "METRICOOL_USER_ID": "1"}
+        with mock.patch.object(T.keys, "_from_doppler", lambda: both):
+            self.turn_on()
+        self.assertEqual(len(self.system.jobs), 2)
+
+    def test_nobody_connected_means_no_job_and_no_daily_alarm(self):
+        with mock.patch.object(A, "provider_name", lambda brand: "none"):
+            self.assertEqual((self.turn_on(), self.system.jobs), ("", set()))
+        with mock.patch.object(type(self.clinic), "targets", lambda brand, connected_only=False: []):
+            self.assertEqual(self.turn_on(), "")
+            self.assertIsNone(D._save(self.clinic.id, True))
+
+    def test_connecting_an_account_fetches_at_once_and_turns_it_on(self):
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(A, "open_provider", self.open), \
+                mock.patch.object(D, "turn_on") as on:
+            D.first_pull(self.bakery.id)
+        self.assertEqual((self.rows(self.bakery), self.rows(self.clinic), on.call_count, self.writes()), (2, 0, 1, []))
 
 
 class TestTheNotice(unittest.TestCase):

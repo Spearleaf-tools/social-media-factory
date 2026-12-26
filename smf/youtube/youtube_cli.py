@@ -24,6 +24,7 @@ import json
 import os
 
 from smf import brands
+from smf.scripts.brief import EMPTY
 from smf.studio.files import StudioError, relative
 from smf.studio.links import tag_words, untagged
 from smf.studio.posts import standing_comment
@@ -75,15 +76,23 @@ def _where(brand, video_id):
 # ----------------------------------------------------------------------------- the steps
 def do_new(brand, a):
     brief = V.new_video(brand, topic=a.topic, source_ref=a.source_ref or "", keyword=a.keyword or "",
-                        identity=a.identity, stage=a.stage, topic_id=a.topic_id, run=a.run)
+                        identity=a.identity, stage=a.stage, topic_id=a.topic_id, run=a.run,
+                        packet=_json(a.packet, "The writer's file") if a.packet else None)
     _say(["Started the video '%s'." % brief["video_id"], "It is in %s." % _where(brand, brief["video_id"])])
     if not brief["source_ref"]:
         _say("It does not yet say where in the brand's own material this topic comes from. Add that before it is packaged.")
     if brief["keyword"]:
         _say("Search phrase, never to be reworded: \"%s\"." % brief["keyword"])
+    _say_empty(brief)
     _say("Demand has not been checked. With the research key, `factory.py research youtube --brand %s --keyword ...` "
          "says whether recent videos on this are being watched; without it, this step is skipped." % brand.id)
     return 0
+
+
+def _say_empty(brief):
+    empty = [label for label, text in V.packet_lines(brief) if text == EMPTY]
+    if empty:
+        _say("What the writer gets is still empty here: %s." % "; ".join(empty))
 
 
 def do_titles(brand, a):
@@ -145,6 +154,9 @@ def _set(brand, a):
     if a.source_ref:
         brief["source_ref"] = a.source_ref.strip()
         done.append("where the topic comes from")
+    if a.packet:
+        V.set_packet(brand, brief, _json(a.packet, "The writer's file"))
+        done.append("what the writer gets")
     if a.hook:
         hook = _json(a.hook, "The opening file")
         brief["hook"] = {k: str(hook.get(k) or "").strip() for k in V.HOOK_FIELDS}
@@ -195,12 +207,14 @@ def _set(brand, a):
         release["first_comment"] = a.first_comment.strip()
         done.append("the first comment")
     if not done:
-        raise YouTubeError("Nothing was given to set. Options: --hook, --structure, --stage, --description, "
+        raise YouTubeError("Nothing was given to set. Options: --packet, --hook, --structure, --stage, --description, "
                            "--chapters, --tags, --source-ref, --demand-run, --final-video, --thumbnail-file, "
                            "--made-for-kids, --category, --first-comment.")
     _tag_links(brand, brief, a)
     V.save(brand, brief)
     _say("Saved %s." % ", ".join(done))
+    if a.packet:
+        _say_empty(brief)
     _say(V.check(brand, brief).lines())
     return 0
 
@@ -612,6 +626,7 @@ def _parser():
     p.add_argument("--source-ref", dest="source_ref")
     p.add_argument("--identity")
     p.add_argument("--stage", default="learning", choices=sorted(V.STAGES))
+    p.add_argument("--packet", metavar="FILE", help="a JSON file of what the writer gets: %s" % ", ".join(V.PACKET_FIELDS))
 
     p = step("titles", "patterns, scores and a video's title options")
     p.add_argument("--video")
@@ -629,6 +644,7 @@ def _parser():
     p = step("set", "fill in the opening, structure, ask, description, tags")
     p.add_argument("--video", required=True)
     p.add_argument("--source-ref", dest="source_ref")
+    p.add_argument("--packet", metavar="FILE", help="a JSON file of what the writer gets: %s" % ", ".join(V.PACKET_FIELDS))
     p.add_argument("--hook")
     p.add_argument("--structure", choices=sorted(V.STRUCTURES))
     p.add_argument("--minutes", type=float)

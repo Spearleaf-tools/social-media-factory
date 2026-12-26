@@ -232,6 +232,13 @@ def pitch_sheet(brand, batch):
             decision.get(e["status"], "yes")))
     out += ["", "Jobs: reach means new people see you. Leads means the right people take a next step. "
                 "Trust means the people already watching believe you a little more.", ""]
+    given = [(e, B.packet(e)) for e in data["scripts"] if e["status"] != "cut"]
+    if any(lines for _e, lines in given):                          # a sheet from before these lines stays as it was
+        out += ["## What the writer gets for each one", ""]
+        for e, lines in given:
+            if lines:
+                out += ["%s, %s:" % (e["id"], e.get("title", ""))] + ["- %s: %s" % (label, " ".join(text.split()))
+                                                                      for label, text in lines] + [""]
     path = os.path.join(P.batch_dir(brand, batch), P.PITCHES_NAME)
     P.write_text(path, "\n".join(out))
     return path

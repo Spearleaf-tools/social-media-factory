@@ -596,6 +596,18 @@ class TestShellCommandsCannotShowAKey(unittest.TestCase):
         "cat > a.md <<'EOF'\na\nEOF\nenv", "cat > a.md <<'EOF'\na\nEOF\nexport\nEOF", "bash <<'EOF'\nls\nexport\nEOF", "cat > a.md <<EOF\n$(env)\nEOF",
         "git commit -m \"$(cat <<'EOF'\na\nEOF\nexport\nEOF\n)\"", "git commit -m \"$(cat <<'EOF'\na\n)\"\nexport\n\"\nEOF\n)\"",
         "bash -c \"ls\nexport\n\"", "find . ! \\( -name '*.md' \\) | xargs cat", "find . -name '*.md' -o -type f | xargs cat",
+        # what the three allowances of Dec 25 must never let through: a * outside a folder of this project, a | that is a real
+        # pipe or sits in text another shell runs, and a > that hides which folder is searched
+        "cat ./*", "cat smf/../*", "cat ../smf/*", "cat ~/*", "cat $PWD/*", "cat smf/*/../../*", "cat {smf,.}/*", "cat .claude/*", "cat nothere/*",
+        "cat \"$PWD\"/*", "cat smf/* *", "cat (smf/*) ./k*", "grep -rnE \"a|b\" .", "grep -rnE \"a|b\"", 
+        "rg --no-ignore 'a|b'", "bash -c \"ls | grep -r TOKEN .\"", "sh -c 'cd smf; grep -r TOKEN ..'", "grep \"$(ls | grep -r TOKEN . )\" smf",
+        "grep 'a|b' smf/cli.py | grep -r TOKEN .", "grep -rn TOKEN . > out.txt", "grep -rn TOKEN > out.txt", "grep -rn TOKEN 2>&1",
+        "grep -rn '>' .", "grep -rn x\\> / smf", "grep -rn TOKEN >out.txt ..", "> out.txt grep -rn TOKEN .", "grep -rn 'a > b' /tmp/../",
+        "ls | grep 'keys|x' | xargs cat", "grep -rn 'a|b' smf; cat *", "grep -rnE 'a|b' smf && env", "grep -rnE 'a|b' keys.env",
+        "grep -n foo smf/cli.py # what's here\ngrep -rn TOKEN .", "grep -n foo smf/cli.py # the 5\" one\ngrep -rn TOKEN .",
+        "grep -n $'it\\'s' smf/cli.py; grep -rn TOKEN .", "(cd smf/.. && grep -rnE \"TOKEN|b\" .)", "x=$(cd smf/.. && grep -rnE 'TOKEN|b' .)",
+        "rg foo 'smf' ; grep -rn TOKEN ./)", "(grep -rn TOKEN .)", "( grep -rn TOKEN . )", "! grep -rn TOKEN .", "{ grep -rn TOKEN .; }",
+        "cd .. && cat smf/*", "cd ..; ls smf/*", "(cd /tmp && cat smf/*)", "pushd .. && cat smf/*", "Set-Location ..; cat smf/*", "cd ..\ncat smf/*",
     ]
     ALLOWED = [
         "open -t keys.env", "notepad keys.env", "open -t \"keys.env\"",
@@ -620,6 +632,10 @@ class TestShellCommandsCannotShowAKey(unittest.TestCase):
         "env FOO=1 python3 a.py", "/usr/bin/env python3 a.py", "export A=1\nls smf",
         "find . -name '*.md' -not -path './Client/*' | xargs grep -n Joe", "find . -name '*.md' ! -path './.venv/*' | xargs wc -l",
         "python - <<'EOF'\nprint('a\\n')\nx = 2\nEOF", "printf 'a\\nset\\n'", "git status\ngit diff", "ls | cat",
+        # Dec 25, allowed on purpose: a | inside the quoted words of a search, a file after a >, and everything in a named folder
+        "grep -rnE \"approve|reject\" smf tests", "grep -rnE 'a|b' smf | head -5", "rg 'a|b' smf tests", "git grep -n 'a|b'", "grep -rn 'a & b; c' smf",
+        "cd smf && grep -rnE \"a|b\" video", "grep -rn foo smf > ../out.txt", "grep -rn foo smf >/tmp/out.txt", "grep -rn foo smf 2>/dev/null",
+        "grep -rn foo smf >> /tmp/out.txt 2>&1", "grep -rnE 'a|b' smf tests > /tmp/out.txt", "ls smf/*", "wc -l smf/posting/*", "git add smf/video/*", "cp playbooks/* /tmp/out/", "(grep -rnE 'a|b' smf)", "! grep -rn foo smf",
     ]
 
     def test_a_wildcard_that_fits_a_keys_file_really_in_the_folder_is_blocked(self):
@@ -630,6 +646,41 @@ class TestShellCommandsCannotShowAKey(unittest.TestCase):
         self.assertEqual(self.run_guard("cat .e?v.qa", project=ROOT).returncode, 0)   # no such file there
         # rg skips the keys only because of .rgignore: a folder without that file is searched keys and all
         self.assertEqual(self.run_guard("rg TOKEN .", project=project).returncode, 2)
+
+    def test_a_wildcard_for_a_whole_folder_is_blocked_when_a_keys_file_is_in_it(self):
+        project = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, project, ignore_errors=True)
+        for folder in ("plain", "holds"):
+            Path(project, folder).mkdir()
+        Path(project, "holds", "keys.env").write_text("X=1\n", encoding="utf-8")
+        self.assertEqual(self.run_guard("cat plain/*", project=project).returncode, 0)
+        self.assertEqual(self.run_guard("cat holds/*", project=project).returncode, 2)
+
+    def test_a_wildcard_for_a_folder_is_judged_where_the_command_starts(self):
+        """An earlier command may have left the shell in another folder; the tool says which."""
+        outer = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, outer, ignore_errors=True)
+        project = Path(outer, "project")
+        for folder in ("plain", "copy/plain", "copy/holds"):
+            (project / folder).mkdir(parents=True)
+        Path(outer, "plain").mkdir()
+        (project / "copy" / "holds" / "keys.env").write_text("X=1\n", encoding="utf-8")
+
+        def ask(command, cwd):
+            request = json.dumps({"cwd": Path(cwd).as_posix(), "tool_name": "Bash", "tool_input": {"command": command}})
+            env = dict(os.environ, CLAUDE_PROJECT_DIR=project.as_posix(), PATH=os.path.dirname(self.sh) + os.pathsep + os.environ.get("PATH", ""))
+            return subprocess.run([self.sh, "-c", self.command], input=request, env=env, capture_output=True, text=True, timeout=30).returncode
+        for command, cwd, code in (("cat plain/*", project, 0), ("cat plain/*", project / "copy", 0), ("cat holds/*", project / "copy", 2),
+                                   ("cat plain/*", outer, 2), ("cat project/*", outer, 2)):
+            self.assertEqual(ask(command, cwd), code, (command, cwd))
+
+    def test_commands_in_powershell_keep_a_backslash_before_a_quote(self):
+        self.assertEqual(self.run_guard('rg foo "smf\\video\\"; grep -rn TOKEN .', tool="PowerShell").returncode, 2)
+
+    def test_a_wildcard_free_search_for_two_words_with_no_folder_is_blocked(self):
+        # The second word used to count as the folder. (In a command of over 4,000 characters it still does.)
+        for command in ("grep -rn 'a b'", "grep -rn 'a smf|b'"):
+            self.assertEqual(self.run_guard(command).returncode, 2, command)
 
     def test_everyday_ls_into_cat_is_only_a_list_except_in_powershell(self):
         self.assertEqual(self.run_guard("ls | cat").returncode, 0)
@@ -654,10 +705,8 @@ class TestShellCommandsCannotShowAKey(unittest.TestCase):
         self.assertEqual([Path(line).name for line in found.split()], ["code.py"])
 
     def test_everyday_refusals_say_what_to_do_instead(self):
-        # What is refused has not changed; the sentence used to tell the AI to do what it had just done.
-        for command, said in (("grep -rnE \"approve|reject\" smf tests", "even one inside quotes"),
-                              ("grep -rn foo smf > ../out.txt", "leave the > out"),
-                              ("ls smf/*", "name that folder and leave the * out")):
+        for command, said in (("ls | xargs grep foo", "cuts a command at every |"),
+                              ("ls ./*", "name that folder and leave the * out")):
             r = self.run_guard(command)
             self.assertEqual(r.returncode, 2, command)
             self.assertIn(said, r.stderr)

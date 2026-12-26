@@ -57,6 +57,8 @@ networks each has connected. Ask which one is **this** brand. Then ask which voi
 and save it: `factory.py accounts --brand <id> --provider-brand-id <id from the list> --map person=instagram,linkedin --map company=facebook --confirm`.
 **Never guess a match from a similar name.** If a network is not connected in Metricool, they
 connect it there; the Factory cannot. An account that is not linked is simply not posted to.
+Saving the link also fetches the numbers and bookings that are there already, and switches on the morning pull. Tell
+them so in one sentence, with whatever it printed about it (**check-results**, `channels.md`, "The morning pull").
 
 **Also the first time:** ask whether they posted before the Factory, from another tool or by hand. If
 so, bring those posts in first, so nothing goes out twice: `older-posts.md` in this folder.

@@ -5,7 +5,6 @@ a.gear[aria-current="page"]{border:2px solid var(--ink)}
 @media (max-width:700px){.appbar{position:relative}.switch{position:static}.swmenu{left:16px;right:16px;width:auto}#logo{flex:1}
   .swbtn{gap:6px;padding-right:8px}.swbtn #swLabel{max-width:68px}      /* so the gear and the moon stay beside it */
   .grid4.week{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.timebox > .btn{align-self:flex-start}
 .prow .btn,.hrow .btn{justify-self:start}
 
 /* small layout helpers */
@@ -27,6 +26,8 @@ a.gear[aria-current="page"]{border:2px solid var(--ink)}
 .say-row{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;justify-content:space-between}
 .say .say-line{font-size:15px;font-weight:500;line-height:1.45;flex:1 1 200px;margin:0;color:var(--ink);max-width:none}
 .say-line::before{content:"“"}.say-line::after{content:"”"}
+.say-dots:has(+ .say-rest[hidden])::after{content:" …"}       /* a long one shows its opening: Copy gives all of it */
+.say-row .linkbtn{align-self:center}
 .task .say{margin-top:12px}
 #view-settings .say{flex-direction:row}      /* Settings lays its own box out, in settings.css */
 
@@ -68,9 +69,14 @@ a.gear[aria-current="page"]{border:2px solid var(--ink)}
 .cpost{display:block;border:1px solid var(--muted);border-radius:6px;padding:4px 7px;font-size:12px;line-height:1.3;background:var(--paper);min-width:0}
 .cpost.out{background:var(--sand2);border-color:var(--sand2)}
 .cpost.hand{border-style:dashed}
+.cpost.plan{border:1.5px dotted var(--orange)}
+.cday.other{opacity:.6}
+.cday.other:hover,.cday.other:focus-visible,.cday.other[aria-expanded="true"]{opacity:1}
+.ctime{font:inherit;color:inherit;background:var(--paper);border:1px solid var(--muted);border-radius:8px;padding:4px 8px}
+.hero-side [data-month]{min-width:36px;justify-content:center}
 .cpost b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-weight:600;overflow-wrap:anywhere}
 .cpost small,.cmore{font-size:11px;color:var(--ink2)}
-.ckey{display:flex;flex-wrap:wrap;gap:8px;margin:0}
+.ckey{display:flex;flex-wrap:wrap;gap:8px;margin:0;align-items:center}
 .copen{grid-column:1/-1;border:2px solid var(--orange);border-radius:var(--r);padding:18px 20px;display:flex;flex-direction:column;gap:18px;background:var(--paper);scroll-margin:90px 0 20px}
 .cpiece{display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--line);padding-top:14px}
 .cpiece h3{font-size:17px}
@@ -82,7 +88,7 @@ a.gear[aria-current="page"]{border:2px solid var(--ink)}
 .cnet .fold summary{font-weight:400;list-style:none}
 .cnet .fold[open] summary .short{display:none}
 .cap{white-space:pre-line;font-size:14px;line-height:1.45;margin:0;overflow-wrap:anywhere}
-@media (max-width:800px){.cal{grid-template-columns:minmax(0,1fr)}.cweek{display:none}.cday{min-height:0}.cday.past:not(.has){display:none}.cwd{display:inline}}
+@media (max-width:800px){.cal{grid-template-columns:minmax(0,1fr)}.cweek{display:none}.cday{min-height:0}.cday.past:not(.has),.cday.other{display:none}.cwd{display:inline}}
 
 /* the tour: one real part of the screen lit, and a bubble beside it with its tip on it */
 .btnrow{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}

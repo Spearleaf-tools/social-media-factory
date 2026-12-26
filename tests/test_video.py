@@ -1294,6 +1294,13 @@ class TestWithRealVideo(RealVideoCase):
         def hears_the_right_words(_path):
             return [(w["start"], w["end"], w["word"]) for w in common.words_in_clip(clip["pieces"], self.t.words)]
         self.assertEqual(validate_cuts.validate(self.bakery, RECORDING, hear=hears_the_right_words)["failed"], [])
+
+        def replaced_meanwhile(path):
+            heard = hears_the_right_words(path)
+            os.utime(path, (1, 1))                                          # another file has its name now
+            return heard
+        found = validate_cuts.validate(self.bakery, RECORDING, hear=replaced_meanwhile)
+        self.assertEqual((found["failed"], found["clips"][0]["problems"]), (["A2"], [common.CHANGED_MEANWHILE]))
         self.assertEqual(validate_cuts.validate(self.bakery, RECORDING, hear=lambda p: [])["failed"], ["A2"])
         path = os.path.join(out, clip["file"])
         with open(path, "r+b") as f:                                      # right name, plausible size, broken inside
@@ -1364,6 +1371,63 @@ class TestPictureAndSoundStayInStep(BrandCase):
             shown = self.run_it(self.fp, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=avg_frame_rate", "-of", "csv=p=0",
                                 out, text=True).strip().strip(",")
             self.assertEqual(shown, common.fps_text(fps), name)
+
+    def test_a_few_at_a_time_come_back_in_order_and_the_first_failure_stops_the_rest(self):
+        import threading
+        import time
+        now, most, lock = [], [], threading.Lock()
+
+        def work(n):
+            with lock:
+                now.append(n)
+                most.append(len(now))
+            time.sleep(0.02 * (5 - n % 5))
+            with lock:
+                now.remove(n)
+            if n == 6:
+                raise VideoError("number six")
+            return n * 10
+        self.assertEqual(common.several(work, range(6), 3), [0, 10, 20, 30, 40, 50])
+        self.assertEqual(max(most), 3)
+        began = []
+        with self.assertRaisesRegex(VideoError, "number six"):
+            common.several(lambda n: began.append(n) or work(n), range(6, 40), 2)
+        self.assertLess(len(began), 10)
+        self.assertEqual(common.several(work, [1], 3), [10])
+
+    def test_a_late_failure_stops_the_rest_while_an_early_one_is_still_busy(self):
+        import time
+        began = []
+
+        def work(n):
+            began.append(n)
+            time.sleep(0.5 if n == 0 else 0.01)
+            if n == 1:
+                raise VideoError("number one")
+        with self.assertRaisesRegex(VideoError, "number one"):
+            common.several(work, range(40), 2)
+        self.assertLess(len(began), 6)
+
+    def test_the_ear_is_loaded_once_however_many_clips_ask_for_it(self):
+        import sys
+        import time
+        import types
+        loaded = []
+
+        def model(*_a, **kw):
+            time.sleep(0.05)
+            loaded.append(kw["cpu_threads"])
+            return "ear %d" % len(loaded)
+        with mock.patch.dict(rough_cut._model, clear=True), mock.patch.dict(sys.modules, faster_whisper=types.SimpleNamespace(WhisperModel=model)):
+            self.assertEqual(common.several(lambda _n: rough_cut.speech_model(), range(4), 4), ["ear 1"] * 4)
+        self.assertEqual(loaded, [2])
+
+    def test_how_a_part_is_packed_is_in_its_name_and_never_in_what_a_sign_off_goes_by(self):
+        name = rough_cut.part_name(self.recording("a.mp4", "25"), 1.0, 2.0, 25.0)
+        self.assertTrue(name.endswith(common.PACKED))                       # an older part is never joined to a new one
+        clip = lambda part: {"segments": [{"cut": [1.0, 2.0], "part": "parts/" + part}]}
+        self.assertEqual(common.cut_mark(clip(name)), common.cut_mark(clip(name.replace(common.PACKED, ".mov"))))
+        self.assertNotEqual(common.cut_mark(clip(name)), common.cut_mark(clip("other-" + name)))
 
     def test_a_part_rounded_up_to_whole_frames_holds_no_sound_from_past_its_end(self):
         import numpy as np

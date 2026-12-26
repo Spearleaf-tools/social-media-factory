@@ -43,6 +43,10 @@ EXCEPTIONS = {
         ("A paid plan: Claude Pro", "that tool's own plan"),
         ("Say yes when Claude asks", "how to approve the checks in that tool"),
     ],
+    "smf/board_all/map_sort.py": [
+        ('NAME = "Claude Code"', "the one program that can sort posts by itself"),
+        ('startswith(("CLAUDE", "ANTHROPIC"))', "that program's own settings, kept away from it"),
+    ],
     "smf/guide.py": [
         ("Claude and the Grok terminal look in", "where each tool looks for workflows"),
         ("Codex, Antigravity, Perplexity and others", "where each tool looks for workflows"),

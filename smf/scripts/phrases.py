@@ -12,6 +12,7 @@ exactly as it was said, with the place, and nothing found is said plainly: a phr
 
     find(brand, about="dense loaf, proofing")     passages that touch the subject, closest first
     find(brand, exact="watch the dough")          only where these very words were said
+    take(brand, "This pitch", words, ref)         their own words on a subject, or a refusal that says what to ask them
 """
 from __future__ import annotations
 
@@ -20,13 +21,15 @@ import re
 
 from smf.scripts import ScriptsError
 from smf.scripts import validate as V
-from smf.studio import journal
+from smf.studio import journal, topics
 from smf.studio.files import as_brand, own_lines, read_text
 from smf.video import common, gate
 
 AROUND = 2                  # sentences kept either side: the vivid one is often next to the one that names the subject
 MOST = 40                   # passages shown. The rest are counted, never dropped in silence
 SAMPLES = ("Brand", "voice-samples.md")
+ASK = "What do you believe about this that most people would disagree with?"
+_ENDED = re.compile(r"(?<!\.\.)[.!?\u3002\uff01\uff1f][\"'\u201d\u2019\u00bb)\]]*$")      # a sentence is over; "..." is a pause
 _LABEL = re.compile(r"^(?:#{1,6}\s+(.+?)|\*\*(.+?)\*\*)\s*$")
 
 
@@ -51,9 +54,9 @@ def _is_theirs(brand, transcript):
     return test
 
 
-def _recordings(brand, notes):
+def _recordings(brand, notes, only=""):
     runs = []
-    for name in common.list_recordings(brand):
+    for name in [only] if only else common.list_recordings(brand):
         try:
             transcript = common.Transcript.load(brand, name)
         except common.VideoError as e:
@@ -67,7 +70,7 @@ def _recordings(brand, notes):
                 continue
             if last != s["speaker"]:
                 who = "" if transcript.labelled else ", voice not labelled, so check who said it"
-                runs.append({"where": "the recording '%s'%s" % (name, who), "parts": [],
+                runs.append({"where": "the recording '%s'%s" % (name, who), "parts": [], "named": bool(s["speaker"]),
                              "source": "Inputs/Recordings/%s/Transcriptions/%s" % (name, common.TRANSCRIPT_FILE)})
                 last = s["speaker"]
             runs[-1]["parts"].append((s["text"], s["start"]))
@@ -176,3 +179,80 @@ def explain(result, brand, about="", exact=""):
                % (s["recordings"], "the voice samples" if s["voice samples"] else "no voice samples (there are none yet)",
                   s["journal"], "y" if s["journal"] == 1 else "ies"))
     return "\n".join(out + ["  note: %s" % n for n in result["notes"]])
+
+
+# ----------------------------------------------------------------------------- their take
+def _theirs_at(brand, ref):
+    """(runs, why there are none): the stretches of the brand's own voice at the place one pointer leads to."""
+    found, notes = topics.resolve_source_ref(brand, ref), []
+    if not found["ok"]:
+        return [], found["detail"]
+    if found["kind"] == "journal":
+        runs = [r for r in _journal(brand, notes) if r["source"] == "journal:%s" % found["entry"]["id"]]
+        if runs and not found["entry"]["private_lines"]:                # one answer, read straight through its paragraphs
+            runs = [{"parts": [part for r in runs for part in r["parts"]]}]
+        return runs, "that entry is a note from your AI, not their words"
+    parts = found["detail"].split("/") if found["kind"] == "file" else []
+    if parts == list(SAMPLES):
+        return _samples(brand), "the voice samples hold nothing of theirs yet"
+    if len(parts) > 3 and parts[:2] in (["Inputs", "Recordings"], ["Output", "video"]) and (
+            parts[3] == "Transcriptions" or parts[3:] == [common.CUT_LIST_FILE]):
+        return _recordings(brand, notes, only=parts[2]), " ".join(["no voice in that recording is on record as theirs."] + notes)
+    return [], "that is not their journal, a recording of them or their voice samples"
+
+
+def _passage(runs, words):
+    """The first place `words` were said, as the whole sentences they stand in. "" when they were not said in one
+    unbroken stretch, or when another voice breaks into the sentence, so nobody can tell what was meant."""
+    wanted = common.tokens_of(words, keep_numbers=True)
+    for n, run in enumerate(runs):
+        parts = [text for text, _at in run["parts"]]
+        # A recording that does not say who is speaking can suggest a phrase. It cannot prove whose words they are.
+        at = sorted(_said_exactly(run["parts"], wanted)) if wanted and run.get("named", True) else []
+        if not at:
+            continue
+        first = at[0]
+        last = next(i for i in at if i + 1 not in at)
+        while first and not _ENDED.search(parts[first - 1]):            # a pause splits a sentence in a recording
+            first -= 1
+        while last + 1 < len(parts) and not _ENDED.search(parts[last]):
+            last += 1
+        if "named" in run and ((first == 0 and n and not _ENDED.search(runs[n - 1]["parts"][-1][0]))
+                               or (n + 1 < len(runs) and not _ENDED.search(parts[last]))):
+            continue
+        return " ".join(re.sub(r"\[[^\]]*\]", " ", " ".join(parts[first:last + 1])).split())     # [an editor's note] is not speech
+    return ""
+
+
+def take(brand, what, words="", ref="", source_ref=""):
+    """(take, take_ref): the owner's own words on a subject and where they are. What comes back is read from that place,
+    whole sentences at a time, never the words that were typed in. `what` names the pitch or the video in a refusal.
+
+    `source_ref` is where the subject itself comes from. When that is already their own words it counts, and nothing
+    more is asked: a journal entry is the take, and for a recording or the voice samples the take may stay empty."""
+    brand = as_brand(brand)
+    words, ref, source_ref = str(words or "").strip(), str(ref or "").strip(), str(source_ref or "").strip()
+
+    def refuse(why):
+        raise ScriptsError("%s %s. Nothing was saved. Ask them: \"%s\" Save the answer word for word in their journal "
+                           "(factory.py journal add), and give that entry as 'take_ref' (journal:<id>)."
+                           % (what, why.rstrip("."), ASK))
+
+    place = ref or source_ref
+    runs, why = _theirs_at(brand, place) if place else ([], "")
+    if not runs:
+        if ref:
+            refuse("gives '%s' as where their take was said, but %s" % (ref, why))
+        refuse("gives a take and does not say where they said it" if words else
+               "does not have %s's own take on the subject yet" % brand.name)
+    if not words:
+        if place.lower().startswith("journal:"):
+            return journal.get(brand, place[8:])["text"], place
+        if place != source_ref:
+            refuse("points to '%s' and does not say which words there are the take" % place)
+        return "", place
+    said = _passage(runs, words)
+    if not said:
+        refuse("gives a take that was not said in those words, in one unbroken passage and by a voice known to be theirs, in "
+               "'%s'" % place)
+    return said, place

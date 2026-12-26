@@ -297,7 +297,7 @@ class TestWhatARecordCanPutOnMissionControl(PageCase):
         winner = """winnersHTML({results: {window_posts: 9, median_views: 1, window_days: 60, winners: [
             {title: 't', network: 'x', views: 9, multiple: 9, published_at: '2026-12-01T10:00:00Z', url: %s}]}})"""
         day = """calDay = '2026-12-01'; calFor = scope + '|' + SNAP.generated.slice(0, 15);
-            calData = {start: '2026-12-01', days: 1, today: '2026-12-01', failed: [], could_not_read: [], posts: [{day: calDay,
+            calData = {month: '2026-12', waiting: [], ahead: [], start: '2026-12-01', days: 1, today: '2026-12-01', failed: [], could_not_read: [], posts: [{day: calDay,
               time: '2026-12-01T10:00:00Z', platform: 'x', status: 'posted', title: 't', client: SNAP.clients[0].key, url: %s}]};
             SCREENS.calendar()"""
         for place in (winner, day):

@@ -1125,7 +1125,7 @@ class TestPhaseHTheEndAndTheSmallItems(unittest.TestCase):
         from smf.onboarding_page import whats_next as W
         self.assertEqual([n for n, _ in W.paid_services(["make-clips"])], ["ElevenLabs"])
         self.assertEqual(W.paid_services(["write-posts"]), [])
-        self.assertIn("Tell me any cost before it runs.", W.STARTS[1][2])
+        self.assertIn("would cost before it runs, and wait for my yes.", W.STARTS[1][2])
         self.assertIn("Agree the script with me before anything is made.", W.IDEA_REQUEST)
 
     def test_the_catalogue_names_only_services_its_features_use(self):
@@ -1467,7 +1467,7 @@ class TestFiveSteps(unittest.TestCase):
             self.assertNotIn("V.chipKey()", page)
             self.assertNotIn("V.coverageTag(", page)
             self.assertIn("Make it better", page)
-        self.assertIn("of 5 steps done", steps)
+        self.assertIn("of 6 steps done", steps)                    # with the pillars, which nobody answers here
         self.assertIn("V.fiveRoute()", one)
         self.assertNotIn('id="found-drafts"', (STATIC / "v2-common.js").read_text(encoding="utf-8"))   # one main action
 

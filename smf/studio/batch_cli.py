@@ -250,8 +250,8 @@ def cmd_add(a, brand):
                 raise brands.BrandError("That post was changed while the new words were being checked. Nothing was saved. Run it again.")
             post.rev = now.rev + 1
             # Its day as it is now: planning may have given the old one to another post while these words were checked.
-            post.drip_day, post.scheduled_time_local, post.scheduled_time_iso = \
-                now.drip_day, now.scheduled_time_local, now.scheduled_time_iso
+            post.drip_day, post.scheduled_time_local, post.scheduled_time_iso, post.chosen_day = \
+                now.drip_day, now.scheduled_time_local, now.scheduled_time_iso, now.chosen_day
             lines = [_line(post, REPLACED, "new words in its place", prev=before_state(now, REPLACEABLE))]
             posts[posts.index(now)] = post
         elif pid in {p.id for p in posts}:
@@ -421,25 +421,29 @@ def _first_day(brand, text):
 
 
 def _already_booked(brand, path, staying):
-    """(taken, busy) for assign_drip_slots: the posts of this batch that stay where they are, what is approved or booked in
-    the brand's other batches, and every send in the posting record. A short or a long video holds only its own minute:
-    a feed that carries one every day still has room for a post."""
+    """(taken, busy) for assign_drip_slots: the posts of this batch that stay where they are, the brand's other batches,
+    whether a person has said yes to them yet or not, and every send in the posting record. A short or a long video holds
+    only its own minute: a feed that carries one every day still has room for a post."""
     from smf.posting.ledger import ACTIVE, Ledger
+    from smf.posting.send import local_time
     from smf.studio.review_cli import all_batches
     held = [(p, p.topic_id) for p in staying]
     for other in all_batches(brand):
         if os.path.abspath(other) == os.path.abspath(path):
             continue
         try:
-            held += [(p, "") for p in P.load_batch(other, brand.id)[0] if p.status in ("approved", "scheduled", "posted", "exported")]
+            held += [(p, "") for p in P.load_batch(other, brand.id)[0] if p.status not in P.NOT_GOING_OUT]
         except (OSError, ValueError, TypeError, AttributeError):
             pass                                                # damaged: what it had booked is still in the posting record
     taken, busy = [], []
     for p, topic in held:
-        if p.scheduled_time_local:
-            busy.append((p.identity, p.platform, p.scheduled_time_local))
+        when = local_time(p, brand)                             # on the brand's clock as it is set now
+        if when:
+            busy.append((p.identity, p.platform, when))
             if p.shape not in ("short-video", "long-video"):
-                taken.append((p.identity, p.platform, topic, p.scheduled_time_local))
+                taken.append((p.identity, p.platform, topic, when))
+            elif topic:
+                taken.append((p.identity, "", topic, when))         # its subject is taken that day, its account is not
     for op in Ledger(brand).all().values():
         if op.get("state") in ACTIVE and op.get("scheduled_time_iso"):
             when = datetime.fromisoformat(op["scheduled_time_iso"].replace("Z", "+00:00")).astimezone(ZoneInfo(brand.timezone))
@@ -454,14 +458,19 @@ def cmd_schedule(a, brand):
         if not posts:
             raise brands.BrandError("the batch '%s' is empty" % a.batch)
         in_flight = _in_flight(brand, path, posts)
-        idle = [p for p in posts if p.status in ("rejected", "regen_queued", "blocked") and p.id not in in_flight]    # not going out
+        idle = [p for p in posts if p.status in P.NOT_GOING_OUT and p.id not in in_flight]
         live = [p for p in posts if p not in idle]
-        movable = [p for p in live if p.status not in ("scheduled", "posted", "exported") and p.id not in in_flight]
+        open_ones = [p for p in live if p.status not in ("scheduled", "posted", "exported") and p.id not in in_flight]
+        chosen = [p for p in open_ones if p.chosen_day and not P.future_time_problem(p, 0)]
+        movable = [p for p in open_ones if p not in chosen]
+        lapsed = ["%s (%s)" % (p.id, p.scheduled_time_local) for p in movable if p.chosen_day]
         moving = {p.id for p in movable}
         taken, busy = _already_booked(brand, path, [p for p in live if p.id not in moving])
         cal = P.assign_drip_slots(movable, brand, start_date=start, days=a.days, taken=taken, busy=busy)
-        P.assert_drip(live)
+        P.assert_drip([p for p in live if p not in chosen])
         for p in movable:
+            p.chosen_day = False
+        for p in open_ones:
             if p.approved_at and not P.approval_is_current(p):
                 p.approved_at, p.approved_text_sha, p.status = "", "", "lint_pass"
         gone = {(p.identity, p.platform, p.scheduled_time_local[:10]) for p in movable}
@@ -474,9 +483,9 @@ def cmd_schedule(a, brand):
         waiting = [p.id for p in posts if p.status == "regen_queued"]
         unclear = [p.id for p in posts if p.id in in_flight and p.status not in ("scheduled", "posted", "exported", "rejected")]
         held = [p.id for p in idle if p.status == "blocked"]
-        return (cal, around, waiting, unclear, held), []
+        return (cal, around, waiting, unclear, held, ["%s (%s)" % (p.id, p.scheduled_time_local) for p in chosen], lapsed), []
 
-    cal, around, waiting, unclear, held = _change(brand, a.batch, work)
+    cal, around, waiting, unclear, held, chosen, lapsed = _change(brand, a.batch, work)
     from smf.posting import shorts
     shorts.follow_batch(brand, os.path.basename(_batch_path(brand, a.batch)))
     if unclear:
@@ -486,6 +495,12 @@ def cmd_schedule(a, brand):
         print("Not planned yet, because they are being remade: %s. Plan again once they are back." % ", ".join(waiting))
     if held:
         print("Not planned, because they are held back: %s. Their note says why." % ", ".join(held))
+    if chosen:
+        print("Left on the day that was chosen for them: %s. To move one: factory.py change-post --brand %s --post <id> --move-to <day>."
+              % (", ".join(chosen), brand.id))
+    if lapsed:
+        print("The day that was chosen for these has passed without them being booked, so they have a new one below. Tell the person: %s."
+              % ", ".join(lapsed))
     if not cal["calendar"]:
         print("There was no other post to plan.")
         return 0

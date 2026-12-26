@@ -23,6 +23,15 @@ they decide to. They are responsible for how they use it, including the rules of
 Confirm the brand by name. Ask for the link to the creator's page. Instagram, TikTok and YouTube
 Shorts work. For any other site, say it is not supported.
 
+**Look at what is already here.** `factory.py study cards --brand <id>` reads every video taken apart for this
+brand, in every study, and counts which layouts, story shapes and openings the winners share. It is free.
+Add `--topic "<words>"` or `--layout "<layout>"` to narrow it. Give the counts with how many videos were
+looked at and how many won. When it says there are too few to see a pattern, say that too.
+
+**Ask the library.** Read `playbooks/topics-and-pillars.md`. If `factory.py library list` shows sources, also
+run the search it gives for making a topic an idea. It is free. It tells you what to look for in a video,
+never what to say: a library is not a source, and its words never go into a script or a brand's folder.
+
 No creator in mind? Find one with the `research` skill: search their subject, and one or two
 neighbouring subjects, on YouTube, and look for channels whose videos beat their own normal.
 
@@ -77,6 +86,14 @@ wants. What matters most:
 - **`theirs` lists every claim, number, story, result, product and name that is this creator's.** The
   check on the new scripts depends on it, so be complete.
 - **`why_it_probably_worked` is your opinion,** and the page says so.
+- **Fill `topic`, `angle`, `sound` and `missed` for every video, in your own words.** They make it a card you
+  can find again from any study. `topic` is three to five words: "bread" is a category, "why sourdough comes
+  out flat" is a topic. `angle` is why this one and not the ten others. `sound` is what the sound does. You
+  cannot hear it from stills and words, so write only what they show and say what was not heard, or ask the person.
+- **Ask what each video missed.** What did it leave out? What would a viewer still be wondering? Put that in
+  `missed`. It is the question the person's own version can answer, and the answer comes from their material.
+
+**A card teaches the topic and the shape, never the words, the title or the examples.**
 
 If you have helper agents, give each a few videos, this section, and the paths of those videos'
 folders. If not, do them one at a time yourself.

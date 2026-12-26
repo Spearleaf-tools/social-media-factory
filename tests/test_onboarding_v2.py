@@ -8,6 +8,8 @@ are never drafted. An update merges list items by id and only removes one when t
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import sys
 import unittest
@@ -58,6 +60,10 @@ V2 = dict(json.loads(json.dumps(FULL)), **{
     "show": [ok(id="show-1", value="Before and after hop tests")],
     "deep": {
         "alternatives": ok(value=["A GP and a leaflet", "Rest and hope"]),
+        "goal_target": ok(number="20 new assessments", by="30 January"),
+        "needs_explaining": ok(value="Yes: most runners think rest is the cure"),
+        "customer_room": ok(value="About ten a month"),
+        "watches": ok(value=["A running podcast", " ", "Their club coach"]),
         "journey": ok(want="Every club in Bristol sends us runners", known_for="Fast returns", do="Weekly videos",
                       learn="Better filming"),
         "compliments": ok(value=["You explain it so it sticks"]),
@@ -255,6 +261,10 @@ class TestEveryAnswerReachesTheBrand(BrandCase):
         b, _ = self.build_brand(copy())
         d = brands.load(b.id).data
         self.assertEqual(d["audience"]["alternatives"], ["A GP and a leaflet", "Rest and hope"])
+        self.assertEqual((d["goal_target"], d["goal"]), ({"number": "20 new assessments", "by": "30 January"}, "leads"))
+        self.assertEqual(d["business"]["needs_explaining"], "Yes: most runners think rest is the cure")
+        self.assertEqual(d["business"]["customer_room"], "About ten a month")
+        self.assertEqual(d["audience"]["watches"], ["A running podcast", "Their club coach"])
         self.assertEqual((d["audience"]["type"], d["audience"]["where"]), ("retail", "both"))
         self.assertEqual(d["person"]["ambitions"], "A second clinic")
         self.assertEqual([s["kind"] for s in d["person"]["stories"]], ["failure", "origin"])
@@ -266,6 +276,37 @@ class TestEveryAnswerReachesTheBrand(BrandCase):
         self.assertEqual(d["baseline"]["instagram"]["followers"], 1200)
         self.assertEqual(d["visual"]["identity_line"], "Physio for runners")
         self.assertEqual(d["visual"]["extra_colors"], ["#F2B134"])
+
+    def test_a_brand_saved_before_the_newer_questions_is_left_as_it_was(self):
+        newer = ("goal_target", "needs_explaining", "customer_room", "watches")
+        before = copy()
+        for k in newer:
+            del before["deep"][k]
+        b, _ = self.build_brand(before)
+        d = brands.load(b.id).data
+        d["audience"]["acquisition"] = ["Word of mouth", {"id": "acq-1", "value": "Race day stalls", "source": "typed"}]
+        for how in (d["audience"]["acquisition"], "Word of mouth"):             # a list, or one line written by hand
+            self.assertEqual(brands.validate(dict(d, audience=dict(d["audience"], acquisition=how)))[0], [])
+        self.assertFalse([k for k in newer if k in d or k in d["business"] or k in d["audience"]])
+        # Answered later, on top of what the brand has: only the new settings arrive, and the goal stays.
+        late = {"deep": {"goal_target": ok(number="20 new assessments"), "customer_room": dict(ok(value="Ten"), status="skipped")}}
+        _name, answers, _notes, _voice = to_brand.build(self.intake(late), current=d)
+        self.assertEqual(answers, {"goal_target": {"number": "20 new assessments"}})
+        was = brands.load(b.id).data
+        self.assertEqual(brands.update(b.id, answers).data, dict(was, goal_target={"number": "20 new assessments"}))
+
+    def test_where_they_are_now_can_be_saved_from_the_chat(self):
+        from smf.onboarding_page import cli
+        before = copy()
+        del before["deep"]["baseline"]
+        b, _ = self.build_brand(before)
+        was = brands.load(b.id).data
+        now = {"instagram": {"followers": 1200, "typical_views": 400, "date": "2026-10-01"}}
+        chat, out = Path(self.tmp.name) / "chat-answers.json", Path(self.tmp.name) / "brand-answers.json"
+        S.write_json(str(chat), dict(S.blank_intake(), state="complete", answers={"deep": {"baseline": ok(platforms=now)}}))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli._brand_answers(str(out), str(chat), brand_id=b.id), 0)
+        self.assertEqual(brands.update(b.id, S.read_json(str(out))).data, dict(was, baseline=now))
 
     def test_proof_waits_for_the_proof_library_and_never_enters_the_settings(self):
         _name, answers, _notes, _voice = to_brand.build(self.intake(copy()))

@@ -82,12 +82,16 @@ the openings: do the words on screen, the first picture and the first spoken lin
   both. "Open every script with the finished result in the first picture" passes both.
 - **Neither:** say "keep going, and vary one thing on purpose next time", and name the thing.
 
+The test the numbers proposed is saved for the next plan by itself. A test of your own is only on the page, so say so
+in your report.
+
 Anything else you noticed goes under a heading "Also noticed, for a later batch". It does not
 become a second recommendation.
 
-When one script clearly won, the test is to make it again: same opening pattern, same kind of first
-picture, same format, same length, same kind of ending, new subject. Say which script, and suggest
-two or three.
+When one script clearly won, the test is to make it again: same topic, same opening pattern, same kind
+of first picture, same format, same length, same kind of ending, and a new example. Say which script,
+and give the two questions to ask first: did it bring the right people, and does the person want to be
+known for it?
 
 ## Step 4. Finish the audit page
 

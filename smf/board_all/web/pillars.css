@@ -1,0 +1,22 @@
+/* Pillars, under Plan: one plain table, every cell edited in place. Everything is inside #view-pillars, in the app's own colours. */
+.pl-scroll{overflow-x:auto}
+.pl{width:100%;min-width:820px;border-collapse:collapse}
+.pl th{text-align:left;font-size:13px;font-weight:600;color:var(--muted);padding:0 12px 9px;border-bottom:2px solid var(--ink);white-space:nowrap}
+.pl th:first-child{width:22%}.pl th:nth-child(2){width:52%}.pl th:nth-child(6),.pl th:nth-child(7){width:1%}
+.pl td{border-bottom:1px solid var(--line);padding:6px 4px;vertical-align:top}
+.pl .n{text-align:right}.pl td.n{padding:15px 12px 0;color:var(--muted)}.pl .c{text-align:center}
+.pl textarea{display:block;width:100%;resize:none;overflow:hidden;font:inherit;line-height:1.5;color:inherit;border:1px solid transparent;border-radius:6px;background:none;padding:8px}
+.pl td>textarea:hover{border-color:var(--line);background:var(--sand)}.pl textarea:focus{border-color:var(--cobalt);background:var(--paper)}
+.pl .pl-name{font-weight:700;font-size:16px}.pl .pl-topics{color:var(--ink2)}
+.pl th.r{padding-left:9px}
+.pl-reach{font:inherit;color:var(--ink2);border:1px solid transparent;border-radius:6px;background:none;height:40px;padding:0 4px;cursor:pointer}.pl-reach:hover{border-color:var(--line);background:var(--sand)}.pl-reach option{background:var(--paper);color:var(--ink)}
+#plMix{max-width:none;text-wrap:balance}
+.pl .linkbtn{padding:11px 8px;white-space:nowrap}
+.pl-star,.pl-x{border:0;background:none;border-radius:6px;width:38px;height:40px;display:inline-grid;place-items:center}.pl-star:hover,.pl-x:hover{background:var(--sand)}
+.pl-star svg{width:22px;height:22px;fill:none;stroke:var(--muted);stroke-width:1.6}.pl-star[aria-pressed=true] svg{fill:var(--gold);stroke:var(--orange)}
+.pl-x{color:var(--muted);font-size:18px}.pl-x:hover{color:var(--ink)}
+.pl-how td{background:var(--sand);padding:18px 14px 20px}.pl-how div{display:grid;grid-template-columns:1fr 1fr;gap:16px 20px}
+.pl-how label{display:block;font-weight:600;font-size:13.5px;margin-bottom:4px}.pl-how textarea{border-color:var(--muted);background:var(--paper);min-height:62px}.pl-how .note{grid-column:1/-1}
+#view-pillars .btnrow{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}#view-pillars .btn:disabled{opacity:.45;cursor:not-allowed}
+@media (max-width:700px){.pl-how div{grid-template-columns:1fr}}
+.pl-new{padding:0 8px 6px;font-size:13.5px;color:var(--muted)}.pl .pl-new .linkbtn{padding:4px 5px}

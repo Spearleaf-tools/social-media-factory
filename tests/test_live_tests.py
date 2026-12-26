@@ -79,7 +79,8 @@ class TheList(unittest.TestCase):
         jobs = [i for i in self.items if i["group"] == "jobs"]
         self.assertEqual(sorted(i["job"] for i in jobs), sorted(timers.JOBS))
         for i in jobs:
-            self.assertIn("Never in two places", i["steps"][0]["person"])
+            if not timers.JOBS[i["job"]].get("each"):           # one that every computer may hold has no second place
+                self.assertIn("Never in two places", i["steps"][0]["person"])
             self.assertIn(" off --confirm", i["undo"])
 
     def test_every_named_file_exists(self):

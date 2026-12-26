@@ -38,8 +38,8 @@ import time
 from smf.video import gate, overlays
 from smf.video import validate_cuts as VC
 from smf.video import variants as V
-from smf.video.common import (Transcript, VideoError, as_brand, decodes_cleanly, fmt_ts, has_audio, lcs, locate,
-                              probe_duration, probe_shape, read_json, stream_of, tokens_of, write_json_atomic)
+from smf.video.common import (CHANGED_MEANWHILE, LISTENING_AT_ONCE, Transcript, VideoError, as_brand, decodes_cleanly, file_stamp, fmt_ts, has_audio, lcs, locate,
+                              probe_duration, probe_shape, read_json, several, stream_of, tokens_of, write_json_atomic)
 
 REPORT_FILE = "verify-report.json"
 WORDS_NEEDED = 0.55            # share of the expected words that must be heard, in order
@@ -192,10 +192,21 @@ def verify(brand, recording, only=None, hear=None, say=None):
                              "nothing was verified. That is not a pass. Run: python factory.py doctor --deep")
         hear = VC.hear_with_model
 
+    # Whether each file is still the one that was made, plays to its end, and what is said in it: the slow part, a few at a time.
+    def open_up(made):
+        path = brand.path(*made["file"].split("/"))
+        if not os.path.isfile(path):
+            return None, "", False, None
+        stamp, sha = file_stamp(path), V.sha256_of(path)
+        plays = sha == made.get("sha256") and decodes_cleanly(path)
+        return stamp, sha, plays, hear(path) if plays else None
+
+    todo = [clip for clip in manifest["clips"] if wanted is None or clip["id"].upper() in wanted]
+    files = [(clip["id"], v["version"]) for clip in todo for v in clip["versions"] if (clip["id"], v["version"]) in logged]
+    opened = dict(zip(files, several(lambda key: open_up(logged[key]), files, LISTENING_AT_ONCE)))
+
     results = []
-    for clip in manifest["clips"]:
-        if wanted is not None and clip["id"].upper() not in wanted:
-            continue
+    for clip in todo:
         entry = clip["report_entry"]
         words, _kept_out = V.clip_words(entry, transcript, offset, policy)
         pieces = entry.get("pieces") or []
@@ -213,10 +224,14 @@ def verify(brand, recording, only=None, hear=None, say=None):
             row = {"clip": clip["id"], "version": v["version"], "file": made["file"], "problems": [], "looks": [],
                    "checks": {}}
             results.append(row)
-            if not os.path.isfile(path):
+            stamp, sha, plays, heard = opened[(clip["id"], v["version"])]
+            if stamp is None or not os.path.isfile(path):
                 row["problems"].append("the file is not where the record says it is")
                 continue
-            row["sha256"] = V.sha256_of(path)
+            row["sha256"] = sha
+            if stamp != file_stamp(path):
+                row["problems"].append(CHANGED_MEANWHILE)
+                continue
             if row["sha256"] != made.get("sha256"):
                 row["problems"].append("the file has changed since it was made, so the record of what is in it no "
                                        "longer holds. Make it again")
@@ -224,7 +239,7 @@ def verify(brand, recording, only=None, hear=None, say=None):
             if old:
                 row["problems"].append(old)
                 continue
-            if not decodes_cleanly(path):
+            if not plays:
                 row["problems"].append("it does not play all the way through")
                 continue
             shape, length = probe_shape(path), probe_duration(path)
@@ -239,7 +254,7 @@ def verify(brand, recording, only=None, hear=None, say=None):
             recipe = made["recipe"]
             head = recipe["trim_seconds"] if recipe["trim"] == "head" else 0.0
             expected = V.retimed(words, head, recipe["speed"], length)
-            problems, looks, facts = judge_words(expected, hear(path), length, off_turns)
+            problems, looks, facts = judge_words(expected, heard, length, off_turns)
             if not transcript.word_level and not facts["expected_words"]:
                 # Still a fail: nothing was checked. But there is no fault to hunt for, so say what to do.
                 problems = ["the words came from a subtitle file, which has no word times, so they cannot be checked "

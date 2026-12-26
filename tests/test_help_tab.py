@@ -111,7 +111,7 @@ class TestTheGuides(HelpCase):
     def test_each_guide_starts_with_a_way_back(self):
         for name in self.H.GUIDES:
             page = self.client.get("/help/" + name).get_data(as_text=True)
-            link = '<a href="../#help">Back to Mission Control</a>'
+            link = '<a href="../#help">Back to the Social Media Factory</a>'
             self.assertEqual(page.count(link), 1, name)
             self.assertLess(page.index(link), page.index('<header class="bar">'), name)
         self.assertEqual(urljoin("/help/playbook.html", "../#help"), "/#help")
@@ -251,8 +251,7 @@ class TestThePageDrawsIt(HelpCase):
         make, styles, skills, stuck = (self.draw(tab)["html"] for tab in ("make", "styles", "skills", "help"))
         view = lambda page, k: page.split('data-help-view="%s"' % k)[1].split("data-help-view=")[0]
         for page, k in ((make, "make"), (styles, "styles"), (skills, "skills")):
-            self.assertEqual(re.findall(r'<a href="#(\w+)" data-help-tab', view(page, k)), ["make", "styles", "skills"])
-            self.assertIn('<div class="eyebrow">Plan</div>', view(page, k))
+            self.assertEqual(re.findall(r'<a href="#(\w+)" data-help-tab', view(page, k)), ["make", "pillars", "styles", "skills"])
         self.assertEqual(sorted(re.findall(r'data-skill="([\w-]+)"', view(skills, "skills"))), sorted(p.parent.name for p in SKILLS.glob("*/SKILL.md")))
         answers = self.data()["answers"]
         for a in answers:
@@ -302,7 +301,7 @@ class TestThePageDrawsIt(HelpCase):
         page = self.draw("styles")["html"]
         looks = self.data()["looks"]
         self.assertEqual(page.count('<svg class="shot"'), 2 * len(looks))                # a drawing for each, small at the top and large beside its words
-        self.assertEqual(len(re.findall("(?:Read the example script|See the example questions), for a made-up bakery", page)), len(looks) + 1)      # and the blend
+        self.assertEqual(len(re.findall("(?:Read the example script|See the example talking points), for a made-up bakery", page)), len(looks) + 1)      # and the blend
         self.assertIn("<h3>Reaction videos</h3>", page)
         for x in STYLES["styles"] + [x for x in looks if x["group"] != "film"] + STYLES["jobs"]:
             self.assertIn(html.escape(x["for"]).replace("&#x27;", "&#39;"), page, x["name"])

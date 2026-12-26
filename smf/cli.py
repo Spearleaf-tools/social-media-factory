@@ -31,6 +31,8 @@ VERBS = {
     "bring-in": ("smf.studio.earlier", "cli_bring_in", "scripts, ideas and clips from another system, with their exact words (a preview, unless --confirm)"),
     "board": ("smf.studio.review_cli", "cli_board", "open the board: everything one brand is making, on one page"),
     "boards": ("smf.board_all.server", "cli_boards", "open one page for every brand on this computer, or keep it always on"),
+    "pillars": ("smf.board_all.pillars", "cli_pillars", "what a brand wants to be known for, and the topics inside each: show the table, --save, --suggest"),
+    "map": ("smf.board_all.map_view", "cli_map", "sort a brand's posts by what they are about, for the Topics map on the Explore page: --to-sort, --save"),
     "export": ("smf.studio.review_cli", "cli_export", "write approved posts to a ready-to-post folder"),
     "deliver": ("smf.addons.deliver", "cli_deliver", "copy approved work into a shared folder (Google Drive or similar): setup, preview, send, check"),
     "visuals": ("smf.studio.render_cli", "cli_visuals", "draw a post's pictures from a spec, or --demo for one of every format"),

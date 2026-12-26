@@ -19,18 +19,41 @@ it from them. That is the fastest way to better topics.
 ## 1. Read the brand
 
 `factory.py topics inputs --brand <id>` prints one page: the business, pillars, audience
-problems and real questions, what they teach, offers, verified facts, proof, and every topic they already
-had, week by week. Read it yourself. It labels every line with the pointer to use as `source_ref`. Never
-propose a topic from that last list again, unless they ask for it.
+problems and real questions, what they teach, how buyers buy, how much they can keep up, offers, verified
+facts, proof, and every topic they already had, week by week. Read it yourself. It labels every line a topic
+can come from with the pointer to use as `source_ref`. Never propose a topic from that last list again, unless
+they ask for it.
+
+**They ask to make a winner again?** Ask two things first, one at a time: did it bring the right people, and do they
+want to be known for it? Two yeses, and you add it in step 3 with `--repeats "<the earlier one>"`: a topic's id from that
+list, or a script as `<batch>/<number>`. Keep the topic and the shape and find a new example in their own material. If
+one made again wins too, change the topic or the shape, never both. It needs their yes like any other topic: tell them it is
+made again on purpose, and from what. Somebody else's winner is never a repeat: take its topic only.
+
+If the page opens with what the last review said to test (`last_review`), start there: tell them the test and which
+batch it came from, and ask whether this plan should carry it. It is their choice, and never a topic's source.
+
+**No pillars yet?** Do [pillars.md](pillars.md) first: you suggest one table, they correct it. If they would rather go on, go on.
+Pillars marked FOCUS come first, and what stands under a pillar (phrases to use, always, never) holds for every topic in it.
 
 If they bring their own topic ("write about our new class"), skip to step 3 with that topic.
 You still look in the inputs for the facts and proof that back it up.
 
 ## 2. Propose
 
+**Ask how before you propose what.** Read `playbooks/topics-and-pillars.md`. If `factory.py library list` shows
+sources, also run the search it gives for the step you are on, plus one in the words of this brand's own
+problem. Both are free. They tell you how to choose, never what to choose: a library is not a topic's source,
+and its words never go into a title or a brand's folder.
+
 Offer about ten topics as a short plain list: a working title, one line on why this audience
 cares, and which pillar it sits under. Spread them across the pillars. Favour real questions
-the audience asks: each one is a topic that already has demand.
+the audience asks: each one is a topic that already has demand. Put each one through the last check in
+the playbook (section 6) first, and leave out what fails. For a video, offer the idea (topic, format and
+angle), not only the topic, and say if nobody has checked the demand.
+
+If they have no pillars yet, say so and offer to find them first, with section 2 of the playbook and their
+own answers. They pick. Never save a pillar they have not said yes to.
 
 **Research comes first, and they can skip it.** Before proposing, read the `research` stage in
 `factory.py posting --brand <id> --json`. If it is not "done", offer it once, in one line: "Shall I

@@ -26,7 +26,7 @@ their numbers. Read `by-hand.md` in this folder for that.
    to another page or profile since it was linked is left out of all of this and named: ask whether that change is right.
 3. **Saves the numbers on this computer.** Schedulers only keep a short window of post results.
    Each run adds to a permanent local record inside the brand's folder. Nothing is ever rewritten.
-   It can do this every day by itself, off until they say yes: `channels.md`, "Saving the numbers every day".
+   It does this every morning by itself once an account is connected: `channels.md`, "The morning pull".
 4. **The summary.** Plain numbers per account: what went out, views, saves, shares, comments,
    the three most viewed and the three least viewed. Posts up less than two days when measured,
    and posts with no view count, are left out of the least viewed, and the summary says how many.
@@ -103,8 +103,8 @@ unclear" in the post skill's `change-a-post.md` first: they must look on the net
 After a few weeks there is enough to learn from. Look for what the best posts share (the
 subject, the shape, the first line, the kind of picture) and say it as **one** thing to try more
 of next week. Feed that into **plan-content**. For short-form video, the **write-scripts**
-skill's audit does this properly, one variable at a time.
+skill's audit does this properly, one variable at a time, and the test it proposes reaches the next plan by itself.
 
-This runs when they ask. The Factory can do two things every day by itself, each off until they say yes: save the
+This runs when they ask. The Factory does two things every morning by itself once an account is connected: save the
 numbers, and the channel check (both in `channels.md`). Neither writes a report. If they want one every morning, and
 the app you run in can schedule a task, offer one that says "check my results for <brand>". If it can't, say so.

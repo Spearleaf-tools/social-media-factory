@@ -41,7 +41,7 @@ html:root{--sans:"Instrument Sans",-apple-system,"Helvetica Neue",Arial,sans-ser
 <script>var look="light";try{if(localStorage.getItem("mc-theme")==="dark")look="dark"}catch(e){}document.documentElement.dataset.theme=look</script>
 """
 BAR = '<header class="bar">'                               # where both guides start
-BACK = '<p style="margin:0;padding:10px 20px"><a href="../#help">Back to Mission Control</a></p>\n'
+BACK = '<p style="margin:0;padding:10px 20px"><a href="../#help">Back to the Social Media Factory</a></p>\n'
 
 
 def guide(name):

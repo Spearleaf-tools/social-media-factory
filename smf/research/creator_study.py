@@ -85,7 +85,8 @@ def analyse(videos, now=None):
 
 
 def _row(v):
-    score = "%sx%s" % (v["outlier_score"], " (provisional)" if v["provisional"] else "")
+    score = "%sx%s%s" % (v["outlier_score"], ", strong" if v["strong"] else "",
+                         " (provisional)" if v["provisional"] else "")
     length = "%ds" % int(v["duration_sec"]) if v.get("duration_sec") else "-"
     return [score, store.fmt_int(v.get("views")), length, v["opening_line"] or "(no caption)",
             v["spoken_opening"] or "-", v.get("url") or "-"]
@@ -133,8 +134,9 @@ def render(brand, creators, platform, study):
 
     heads = ["Score", "Views", "Length", "Opening line of the caption", "First words spoken", "Link"]
     if s["strong"]:
-        lines += ["## The videos that beat their own normal", "", store.md_table(heads, [_row(v) for v in s["strong"]]),
-                  ""]
+        lines += ["## The videos that beat their own normal", "",
+                  "2x is worth a look. %gx or more is strong." % numbers.STRONG_AT, "",
+                  store.md_table(heads, [_row(v) for v in s["strong"]]), ""]
     if s["weak"]:
         lines += ["## The videos that fell short", "", store.md_table(heads, [_row(v) for v in s["weak"]]), ""]
     if s["common_hashtags"]:

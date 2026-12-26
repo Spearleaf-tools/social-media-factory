@@ -53,6 +53,7 @@ from datetime import datetime, timezone
 from smf import brands
 from smf.brands import BrandError
 from smf.posting.ledger import LEDGER_FILE, Ledger, LedgerError, Lock, standing
+from smf.studio import edits
 from smf.studio import posts as P
 from smf.studio.files import StudioError
 from smf.studio.lint import PLATFORM_CHAR_LIMITS, Rules
@@ -646,13 +647,18 @@ class BatchStore(object):
             post = loc.post
             self._check_rev(post, rev, loc)
             self._refuse_if_in_flight(post, loc, approving=(action == "approve"))
-            before = before_state(post)
+            before, words = before_state(post), P.publishable_text(post)
+            theirs = action == "edit" or action == "undo" and [e["action"] for e in undo_stack(read_history(loc.path), post_id)][-1:] == ["edit"]
             if fn(post, loc) is False:                       # nothing to do; leave the file alone
                 return self.describe(self.relint(post), loc.path, read_history(loc.path))
             self.relint(post)                                # what is saved is always freshly checked
             post.rev += 1
             self._save(loc)
             append_history(loc.path, self._entry(post, action, note, before))
+            if theirs:                                       # their own words, or taking those back; never the AI's rewrite
+                edits.record(self.brand, "post", "batch %s, post %s, for %s, %s speaking"
+                             % (os.path.splitext(os.path.basename(loc.path))[0], post.id, post.platform, post.identity),
+                             words, P.publishable_text(post))
             return self.describe(post, loc.path, read_history(loc.path))
 
     # the actions -----------------------------------------------------------------------------

@@ -15,7 +15,7 @@ CLOSABLE = ("welcome", "tour", "path", "plan")              # the only four with
 # What "I know my way around" takes away as well as those four. Any other name is always shown.
 KNOWN = CLOSABLE + ("tour-start", "mission-hint", "plan-note", "pipeline-note", "board-offer", "onboarding-lead", "summary-starters")
 SHRINKS = ("path", "summary-starters")                      # one line that opens on a press, never gone
-TABS = ("tab-pipeline", "tab-shoot", "tab-calendar", "tab-results", "tab-history")
+TABS = ("tab-pipeline", "tab-shoot", "tab-calendar", "tab-results", "tab-history", "tab-explore")
 # A block in one of these states is shown in full, whatever it is: it needs a yes, could not be looked at, or is a problem.
 ALWAYS = ("waiting", "unchecked", "wrong")
 

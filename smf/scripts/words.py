@@ -26,6 +26,7 @@ from smf.scripts import menu
 from smf.scripts import paths as P
 from smf.scripts import teleprompter as T
 from smf.scripts import validate as V
+from smf.studio import edits
 from smf.studio.files import as_brand
 
 NOTE_LIMIT = 1000
@@ -131,6 +132,14 @@ def _save(brand, data, entry, text):
     return _check(brand, data, entry, text)
 
 
+def _learn(brand, batch, entry, before, after):
+    """Keep the person's change for whoever writes next: the words said and the words on screen, not the directions."""
+    words = ["\n".join(x for _key, part in B.sections(B.parse(text)) for x in
+                       (part.say, "On screen: " + part.on_screen if part.on_screen else "") if B.is_filled(x))
+             for text in (before, after)]
+    edits.record(brand, "script", "batch %s, script %s, %s speaking" % (batch, entry["id"], entry.get("speaker")), *words)
+
+
 def _backup(brand, batch, entry):
     return P.file_in_batch(brand, batch, os.path.splitext(entry["script_file"])[0] + P.BEFORE_EDIT_SUFFIX)
 
@@ -147,7 +156,9 @@ def edit(brand, batch, script_id, changes, seen=None):
             return report_on(brand, data, entry, brief)
         P.write_text(_backup(brand, batch, entry), text)
         entry["edited"] = {"at": M._now(), "sha": B.text_sha(new)}
-        return _save(brand, data, entry, new)
+        report = _save(brand, data, entry, new)
+        _learn(brand, batch, entry, text, new)
+        return report
     return _act(brand, batch, script_id, seen, work)
 
 
@@ -165,7 +176,9 @@ def undo_edit(brand, batch, script_id, seen=None):
         before = P.read_text(_backup(brand, batch, entry), "The version of the script from before the change")
         entry.pop("edited")
         entry.pop("words_yes", None)
-        return _save(brand, data, entry, before)
+        report = _save(brand, data, entry, before)
+        _learn(brand, batch, entry, text, before)
+        return report
     return _act(brand, batch, script_id, seen, work)
 
 

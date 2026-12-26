@@ -106,7 +106,7 @@ class TestTheFirstSetupOpensMissionControl(SetupCase):
         command, how = self.start.call_args[0][0], self.start.call_args[1]
         self.assertEqual((command[0], command[2:]), (self.py, ["boards", "--no-browser"]))
         self.assertTrue(how.get("start_new_session") or how.get("creationflags"))
-        self.assertIn("Mission Control is open in the browser: " + door.URL, words)
+        self.assertIn("The Social Media Factory is open in the browser: " + door.URL, words)
         self.assertEqual(words.strip().splitlines()[-1], LAST)
 
     def test_a_second_run_opens_nothing(self):
@@ -205,7 +205,7 @@ class TestAnAutomatedSetupOpensNothing(SetupCase):
             words = self.setup_says("--no-open")
             self.setup_says()                                              # the first finished setup is over
         self.assertEqual(self.opened(), (0, 0))
-        self.assertNotIn("Mission Control", words)
+        self.assertNotIn("open in the browser", words)
         self.assertEqual(words.strip().splitlines()[-1], LAST)
 
     def test_every_setup_in_the_blank_computer_tests_says_so(self):

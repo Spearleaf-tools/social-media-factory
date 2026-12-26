@@ -287,6 +287,82 @@ class TestPlanningInputsComeFromTheBrand(WritingCase):
         self.assertGreaterEqual(len(got["gaps"]), 4)
 
 
+class TestPlanningReadsHowBuyersBuy(WritingCase):
+    def answered(self):
+        self.brand.data["customer_journey"] = "Tastes a loaf at the market\nJoins a class"
+        self.brand.data["capacity"] = {"hours_per_week": 3, "helpers": "one weekend helper", "posts_per_week": 4}
+        self.brand.data["goal_target"] = {"number": "20 class bookings", "by": "the end of March"}
+        self.brand.data["business"].update(needs_explaining="Most have never heard of a two-day dough", customer_room="Eight a month")
+        self.brand.data["audience"].update(alternatives=["", "Buy a supermarket loaf"], hangouts=["The Saturday market"],
+                                           acquisition=[{"id": "acq-1", "value": "Word of mouth"}], watches=["A flour mill's channel"])
+
+    def test_an_answer_typed_as_one_line_stays_one_line(self):
+        self.brand.data["audience"].update(acquisition="Word of mouth", hangouts="The Saturday market")
+        texts = [x["text"] for g in topics.buying(self.brand) for x in g["items"]]
+        self.assertEqual(sorted(texts), ["The Saturday market", "Word of mouth"])
+
+    def saved_review(self, batch, text):
+        folder = Path(self.brand.path("Studio", "scripts", batch))
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "manifest.json").write_text("{}", encoding="utf-8")
+        (folder / "audit.json").write_text(text if isinstance(text, str) else json.dumps(text), encoding="utf-8")
+        return folder / "audit.json"
+
+    def review(self, folder, made_at, test, **kw):
+        return self.saved_review(folder, dict({"brand": self.brand.id, "batch": folder, "made_at": made_at, "test": test,
+                                              "why": "It did 4 times the typical views."}, **kw))
+
+    def test_each_answer_is_on_the_page_once_and_the_rest_of_the_page_does_not_change(self):
+        before = topics.planning_brief(self.brand)
+        inputs = topics.planning_inputs(self.brand)
+        self.assertEqual((inputs["buying"], inputs["last_review"]), ([], None))
+        self.answered()
+        self.review("week 1", "2026-12-01 09:00:00", "Open with a question.")
+        after = topics.planning_brief(self.brand)
+        for words in ("customer_journey  Tastes a loaf at the market / Joins a class", "audience.alternatives[1]  Buy a supermarket loaf",
+                      "Most have never heard of a two-day dough", "Word of mouth", "The Saturday market", "A flour mill's channel",
+                      "3 hours a week", "4 posts a week", "one weekend helper", "20 class bookings (by: the end of March)", "Eight a month"):
+            self.assertEqual(after.count(words), 1, words)
+        start, end = after.index("## What the last review said"), after.index("## The business")
+        rest = after[:start] + after[end:]
+        start, end = rest.index("## How buyers buy"), rest.index("## Offers")
+        self.assertEqual(rest[:start] + rest[end:], before)
+
+    def test_the_journey_and_what_they_would_do_instead_can_be_a_topics_source(self):
+        for ref in ("customer_journey", "audience.alternatives[1]"):
+            self.assertFalse(topics.resolve_source_ref(self.brand, ref)["ok"], ref)
+        self.answered()
+        self.assertFalse(topics.resolve_source_ref(self.brand, "audience.alternatives[0]")["ok"])       # left blank
+        self.assertIn("Joins a class", topics.resolve_source_ref(self.brand, "customer_journey")["detail"])
+        self.assertEqual(topics.resolve_source_ref(self.brand, "audience.alternatives[1]")["detail"], "Buy a supermarket loaf")
+
+    def test_the_page_opens_with_the_newest_review(self):
+        self.review("week 1", "2026-12-09 09:00:00", "Open with a question.")
+        self.review("week 2", "2026-12-02 09:00:00", "Film the hands.")
+        self.assertEqual(topics.planning_inputs(self.brand)["last_review"]["batch"], "week 1")
+        page = topics.planning_brief(self.brand)
+        self.assertIn("The batch 'week 1', reviewed 2026-12-09: Open with a question.", page)
+        self.assertNotIn("Film the hands.", page)
+        self.assertLess(page.index("Open with a question."), page.index("## Pillars"))
+        self.review("week 3", "2026-12-10 09:00:00", "")
+        self.assertIn("The batch 'week 3', reviewed 2026-12-10: no test was proposed.", topics.planning_brief(self.brand))
+
+    def test_a_damaged_review_or_another_brands_is_said_and_never_used_or_deleted(self):
+        self.review("week 1", "2026-12-01 09:00:00", "Open with a question.")
+        bad = [self.saved_review("bad 1", "{ nope"), self.saved_review("bad 2", "[]"), self.saved_review("bad 3", {"brand": self.brand.id}),
+               self.review("bad 4", "soon", "x"), self.review("bad 5", "2026-12-20 09:00:00", ["x"]),
+               self.review("bad 6", "2026-12-20 09:00:00", "Post more scans.", brand="stride-physio"),
+               self.review("bad 7", "2026-12-20 09:00:00", "Post more scans.", batch="week 1"),
+               self.saved_review("bad 8", "[" * 200000)]
+        kept = [p.read_bytes() for p in bad]
+        page = topics.planning_brief(self.brand)
+        self.assertIn("Open with a question.", page)
+        self.assertNotIn("Post more scans.", page)
+        for n in range(1, 9):
+            self.assertIn("The saved review of the batch 'bad %d' is damaged" % n, page)
+        self.assertEqual([p.read_bytes() for p in bad], kept)
+
+
 class TestTopicDecisions(WritingCase):
     def test_round_trip_and_unique_ids(self):
         a = topics.new_topic("Why a loaf comes out flat", source_ref="audience.questions_they_ask[1]")

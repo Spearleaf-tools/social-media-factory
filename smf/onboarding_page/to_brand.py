@@ -321,7 +321,7 @@ def _version_two(a, answers, notes, current, removable):
 
     teach = _dict(a.get("teach"))
     for src, dst in (("myths", "myths"), ("mistakes", "mistakes"), ("steps", "steps_to_result")):
-        got = _items(teach.get(src), ("value",), removable)
+        got = _items(teach.get(src), ("value", "owner_view") if src == "myths" else ("value",), removable)
         if got:
             answers[dst] = got
 
@@ -601,6 +601,14 @@ def _deep(deep, answers, removable):
     c = _confirmed(deep.get("alternatives"))
     if c and "value" in c:
         answers.setdefault("audience", {})["alternatives"] = _clean(c["value"])
+    for part, group in (("watches", "audience"), ("needs_explaining", "business"), ("customer_room", "business")):
+        c = _confirmed(deep.get(part))
+        if c and "value" in c:
+            answers.setdefault(group, {})[part] = _clean(c["value"])
+    c = _confirmed(deep.get("goal_target"))
+    got = _fields(c, ("number", "by")) if c else {}
+    if got:
+        answers["goal_target"] = got                # beside `goal`, which only its own question sets
     c = _confirmed(deep.get("person"))
     if c:
         answers.setdefault("person", {}).update(

@@ -12,7 +12,7 @@
   {"id": "scripts", "screen": "scripts", "early": false, "at": ["#rvApprove", "#main .later", "#main .hero h1"], "title": "Your yes goes here",
    "text": "You read each script on this screen, change any word, and approve it or send it back. Posts have a page like this too. Nothing goes out without your yes.", "video": ""},
   {"id": "calendar", "screen": "calendar", "early": false, "open_day": true, "at": [".copen"], "title": "Click a day to open it",
-   "text": "What went out or is booked that day opens right under it, with the caption for each network. Click the day again to close it.", "video": ""},
+   "text": "What went out or is booked that day opens right under it. You can also put an approved post on a day still to come. Click the day again to close it.", "video": ""},
   {"id": "help", "screen": "home", "early": true, "at": ["#appnav a[href=\"#help\"]"], "title": "Stuck? Come here",
    "text": "Help has answers to common questions, the guides, and this tour whenever you want it again.", "video": ""}
 ]

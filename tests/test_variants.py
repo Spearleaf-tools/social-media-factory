@@ -431,6 +431,13 @@ class TestAClipOnHold(VariantCase):
         self.assertIsNone(O.compose(self.look, "fullbleed", self.scratch, disclaimer=DISCLAIMER, duration=5.0).disclaimer)
 
     @draws
+    def test_the_colours_are_done_while_the_picture_is_small(self):
+        grade = V.GRADE["warm"]
+        for have, first in (((588, 1048), grade), ((2160, 3840), "scale=1080:1920:flags=lanczos")):
+            steps = V._sized({"grade": "warm"}, have, (1080, 1920))
+            self.assertEqual((steps[0], sorted(steps)), (first, sorted(["scale=1080:1920:flags=lanczos", "setsar=1", grade])))
+        self.assertEqual(V._sized({"grade": "none"}, (588, 1048), (1080, 1920)), ["scale=1080:1920:flags=lanczos", "setsar=1"])
+
     def test_no_command_is_built_when_the_band_or_the_preview_stamp_has_gone_missing(self):
         made = O.compose(self.look, "fullbleed", self.scratch, disclaimer=DISCLAIMER, need_disclaimer=True, duration=6.0)
         job = {"recipe": V.effective(V.RECIPES[0]), "crop": {"x": 0, "y": 0, "w": 404, "h": 720}, "overlays": made, "fps": 25.0,

@@ -14,6 +14,9 @@ may never have opened a terminal.
 - Lead with what it means for them, in plain words. Never paste raw tool output, a stack trace or a
   file path at them. Say where a file is the way they would find it ("the Output folder inside your
   brand's folder"), and only when they need it.
+- **One name for everything they see: the Social Media Factory.** "Mission Control" is the inside name for its
+  visual side: the pages in the browser that `factory.py boards` opens. These instructions use it. To the
+  person, say "the Social Media Factory" or "the page". If they say "Mission Control", they mean those pages.
 - One question at a time, in the chat, with a sensible default so "yes" is always a complete answer.
 - When something fails, say what happened and what you are doing about it in one or two sentences.
   Then fix it.
@@ -68,6 +71,7 @@ For a new person, `start` opens the welcome (Mission Control's home page) first.
 | Tell the Social Media Factory about their brand | `.claude/skills/onboard-brand/SKILL.md` |
 | "Is this backed up?", save a client's work, put a brand on another computer | `.claude/skills/save-brand/SKILL.md` |
 | Decide what to post about | `.claude/skills/plan-content/SKILL.md` |
+| Their pillars (a topical map): what they want to be known for | `.claude/skills/plan-content/pillars.md` |
 | Talking points for a podcast, a talk or a video | `.claude/skills/talking-points/SKILL.md` |
 | Research what is working | `.claude/skills/research/SKILL.md` |
 | Posts for their platforms | `.claude/skills/write-posts/SKILL.md` |
@@ -84,6 +88,7 @@ For a new person, `start` opens the welcome (Mission Control's home page) first.
 | A short video that answers one question, in a voice made with AI, with nobody filmed | `.claude/skills/answer-video/SKILL.md` |
 | Look everything over and approve it, or check it is allowed to go out | `.claude/skills/review/SKILL.md` |
 | See all their brands on one page, or keep that page always on | `.claude/skills/review/all-brands.md` |
+| See everything a brand has posted (Explore: Topics and Going out), or sort its posts by subject | `.claude/skills/review/content-map.md` |
 | Schedule it, or save a ready-to-post folder | `.claude/skills/post/SKILL.md` |
 | Put finished work in a shared folder (Google Drive or similar) | `.claude/skills/deliver-to-drive/SKILL.md` |
 | The same first comment on every post, or on posts already scheduled | `.claude/skills/post/SKILL.md`, then its `first-comment.md` |
@@ -91,6 +96,7 @@ For a new person, `start` opens the welcome (Mission Control's home page) first.
 | An Instagram comment-to-DM funnel | `.claude/skills/dm-funnel/SKILL.md` |
 | Study one creator's page and film their own version of the shape | `.claude/skills/study-creator/SKILL.md` |
 | Did it go out, how did it do, which posts bring visits and leads | `.claude/skills/check-results/SKILL.md` |
+| A coach to talk to: feedback on a plan, pillars, results or an offer, and a way forward when they are stuck | `.claude/skills/coach/SKILL.md` |
 
 **The order content is made in:** research, writing, editing the words, recording (or making the
 pictures), editing the video (or finishing the pictures), the compliance check, publishing, results.

@@ -30,7 +30,7 @@ HANDS = """
     const own = get && await get(url); if (own) return {ok: !own.error, status: own.error ? 409 : 200, json: async () => own};
     const id = url.startsWith('api/item') && new URLSearchParams(url.split('?')[1]).get('id');
     return id ? {ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(items[id]))}
-      : asked(url.replace('?refresh=1', '')).then(r => ({...r, json: async () => { const j = JSON.parse(JSON.stringify(await r.json())); if (news) news(j, url); return j; }})); };
+      : asked(url.replace(/\\?refresh=.*$/, '')).then(r => ({...r, json: async () => { const j = JSON.parse(JSON.stringify(await r.json())); if (news) news(j, url); return j; }})); };
   const press = async (el, more) => { if (!el) throw new Error('that button is not on the page');
     let on = true; for (const f of document.heard.click) if (on) f({target: el, detail: 1, preventDefault() {}, stopImmediatePropagation() { on = false; }, ...more});
     await wait(); await wait(); await wait(); };
@@ -216,7 +216,7 @@ class TestNothingTypedIsLost(PressCase):
 
 
 class TestWhoseItIsAndWhetherItWorked(PressCase):
-    DAYS = """const days = (words, client) => ({start: '2030-01-06', days: 28, today: '2030-01-10', failed: [], failed_checked: null, could_not_read: [],
+    DAYS = """const days = (words, client) => ({start: '2029-12-30', days: 35, today: '2030-01-10', failed: [], failed_checked: null, could_not_read: [],
         posts: words ? [{client, day: '2030-01-12', time: '2030-01-12T10:00:00-05:00', platform: 'instagram', title: words, status: 'scheduled', says: 'Booked', caption: words, piece: 'x', brand: ''}] : []});
       const shown = () => $('#main').textContent; """
 
@@ -308,17 +308,50 @@ class TestWhoseItIsAndWhetherItWorked(PressCase):
         self.batch(self.bakery, [self.post(self.bakery, "h", text="Put me up.", status="exported", approved=False, when="2099-01-12T15:00:00Z")], "h.json")
         got = self.page(self.DAYS + """const one = (status, at, title) => ({...days(title, '%s').posts[0], status, at, time: '2099-01-12T10:00:00-05:00', day: '2099-01-12', says: status, piece: title});
           let posts = [one('by-hand', '10:00', 'Put me up'), one('posted', '', 'Went up')];
-          get = url => url.startsWith('api/calendar') && {...days('', ''), start: '2099-01-11', today: '2099-01-12', posts};
-          await open('#calendar', '%s'); const alone = $('#main h1').textContent, what = $('.ckey').textContent, cell = $('.cday.has').textContent;
-          posts = [...posts, one('scheduled', '09:00', 'Booked')]; calFor = null; render(); await wait(5); const both = $('#main h1').textContent;
+          get = url => url.startsWith('api/calendar') && {...days('', ''), start: '2098-12-28', month: '2099-01', today: '2099-01-12', posts};
+          await open('#calendar', '%s'); const alone = $('#main .sub').textContent, what = $('.ckey').textContent, cell = $('.cday.has').textContent;
+          posts = [...posts, one('scheduled', '09:00', 'Booked')]; calFor = null; render(); await wait(5); const both = $('#main .sub').textContent;
           await open('#pipeline', '%s'); return {alone, key: what, cell, both, card: document.querySelectorAll('.card2').map(c => c.textContent).filter(t => t.includes('by hand')).length};"""
                         % (BAKERY, BAKERY, BAKERY))
-        self.assertTrue(got["alone"].startswith("1 to post by hand from now to"), got["alone"])
-        self.assertTrue(got["both"].startswith("1 post booked and 1 to post by hand from now to"), got["both"])
+        self.assertEqual(got["alone"], "1 to post by hand · 1 went out")
+        self.assertEqual(got["both"], "1 booked · 1 to post by hand · 1 went out")
         self.assertIn("For you to post by hand", got["key"])
         self.assertIn("Went upInstagram", got["cell"].replace(" ", "").replace("Wentup", "Went up"))          # no "12:00 AM"
         self.assertNotIn("12:00 AM", got["cell"])
         self.assertEqual(got["card"], 1)
+
+    def test_a_day_saved_for_one_brand_never_draws_its_posts_under_another(self):
+        got = self.page(self.DAYS + """const own = who => ({...days(who + ' only', who), month: '2030-01', waiting: [{...days(who + ' only', who).posts[0], id: 'x', rev: 0, batch: 'w.json', day: ''}]});
+          let slow = false; get = async url => { if (!url.startsWith('api/calendar')) return null; if (slow) await wait(40); return own(url.includes('%s') ? '%s' : 'stride-physio'); };
+          await open('#calendar', '%s'); await press($('.cday[data-day="2030-01-15"]')); const click = press($('.copen [data-give]'));
+          slow = true; await go('#home'); setScope('stride-physio'); await click; await wait(9); await go('#calendar'); await wait(3); const early = shown(); await wait(60); return [early, shown()];"""
+                        % (BAKERY, BAKERY, BAKERY), {"api/day": {"id": "ev9", "when": "2030-01-15 09:00", "check": []}})
+        self.assertNotIn(BAKERY + " only", got[0])
+        self.assertIn("stride-physio only", got[1])
+
+    def test_a_page_newer_than_the_running_app_says_to_open_it_again(self):
+        got = self.page(self.DAYS + """get = url => url.startsWith('api/calendar') && days('Rye', '%s'); await open('#calendar', '%s'); return [shown(), !!$('[data-month]')];""" % (BAKERY, BAKERY))
+        self.assertIn("open it again to see the other months", got[0])
+        self.assertFalse(got[1])
+
+    def test_a_month_is_opened_and_an_approved_post_is_given_a_day(self):
+        got = self.page(self.DAYS + """const months = [], one = id => ({...days(id, '%s').posts[0], id, rev: 3, batch: 'w.json', status: 'planned', says: 'Approved, not booked yet'});
+          get = url => { if (!url.startsWith('api/calendar')) return null; months.push(new URLSearchParams(url.split('?')[1]).get('month'));
+            return {...days('', ''), start: '2098-12-28', month: '2099-01', today: '2099-01-12', ahead: [{month: '2099-03', posts: 4}],
+              posts: [{...one('Buns'), day: '2099-01-20', time: '2099-01-20T10:00:00-05:00', at: '10:00'}], waiting: [{...one('Rye'), day: ''}, {...one('Buns'), day: '2099-01-20'}]}; };
+          await open('#calendar', '%s'); const sub = $('#main .sub').textContent, ahead = $('#ahead').textContent;
+          await press($('.cday[data-day="2099-01-20"]')); const there = $('.copen').textContent, say = $('.copen [data-say]').dataset.say;
+          await press(document.querySelectorAll('.copen [data-give]').find(b => !('timed' in b.dataset))); await wait(9);
+          await press($('#ahead [data-month="2099-03"]')); const coming = $('#main h1').textContent + ' ' + $('#main .sub').textContent; await wait(5);
+          return {coming, sub, ahead, there, say, asked: months, sent: sent.filter(([url]) => url === 'api/day').map(([, b]) => b), said: said()};""" % (BAKERY, BAKERY), {"api/day": {"id": "ev9", "when": "2099-01-20 09:00", "check": []}})
+        self.assertEqual(got["coming"], "March 2099 Loading…")                  # a press is answered at once
+        self.assertEqual(got["sub"], "1 approved, not booked yet")
+        self.assertIn("March 4", got["ahead"].replace("\u00a0", " "))
+        for words in ("Rye", "Put it on this day", "Change the time", "nothing goes out until"):
+            self.assertIn(words, got["there"])
+        self.assertIn("book the approved posts planned for Tuesday, January 20", got["say"])
+        self.assertEqual(got["sent"], [{"client": BAKERY, "batch": "w.json", "id": "Rye", "rev": 3, "day": "2099-01-20", "at": ""}])
+        self.assertEqual((got["asked"][0], got["asked"][-1]), ("", "2099-03"))
 
     SHEET = """const kept = {}; localStorage.getItem = k => k in kept ? kept[k] : null; localStorage.setItem = (k, v) => { kept[k] = v; };
       clientOf('%s').sheet = {day: '2099-01-12', ids: ['earlier:old-7', 'earlier:old-2']}; shootMode = 'plan'; const plan = () => planIds().join(' '); """ % BAKERY

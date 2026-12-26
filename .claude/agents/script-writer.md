@@ -18,10 +18,16 @@ finish, a person can film it without editing anything.
 5. **The pitch row** a person approved: the subject, what is seen first, the words on screen at the
    start, the angle, the opening and picture patterns, and where in the brand's material it comes from.
 6. **The person's own phrases** on this subject, word for word, each with where it was said.
-7. **The model:** the path of a script this person has already read and approved in this batch.
+7. **Their take** and the rest of what you write from: a note at the top of the starter file (in a batch
+   from before this, there is none).
+8. **The model:** the path of a script this person has already read and approved in this batch.
 
 If any of the first four is missing, stop and say which. Never guess a brand or a batch. If the
 phrases are missing, find them in step 1. If the model is missing, say so in your report.
+
+**If the note is there and their take says NOT ANSWERED YET, stop and report it.** Never write a take for them. When it
+says their words are in a place instead, find them there: `factory.py scripts phrases --brand <brand id> --about "<the subject>"`.
+Any other line that says NOT ANSWERED YET goes in your report. Do not guess it.
 
 ## Rules you do not bend
 
@@ -56,9 +62,13 @@ in every video, word for word):
    hook test, the open loop, the beats, the last-line rule and the long-line flag are stated there and nowhere else.
 2. Your starter file. If its `Format:` is already filled in, that is how the person chose to film the
    script and lay it out: `factory.py scripts menu --brand <brand id>` says what each choice means.
+   The note at the top holds their take, the videos to learn from (their shape, never their words), the one thing this
+   script tests, and facts that beat what a viewer expects, each with its source.
 3. The person's own phrases. If you were not given any, run
    `factory.py scripts phrases --brand <brand id> --about "<the subject and everyday words for it>"`.
    If it finds nothing, stop and report that: they need to talk about the subject first.
+   Run it even if you were given the phrases: it ends with what they changed in earlier drafts. Write the way the "After"
+   side reads, and take no fact from it.
 4. The approved script you were given as the model. Match how it talks, not what it says.
 5. The brand's voice: `Brand/voice-samples.md`, then `Brand/brand-voice.md` and
    `Brand/audience.md` inside the brand's folder. The script has to sound like the samples read aloud.
@@ -74,6 +84,8 @@ Fill in the starter file. Keep every label exactly as it is, one line per field:
 `Styles:` line. Text without a label is left out of the checks
 and the teleprompter, and the checker will say so. Replace every `TODO`.
 
+- **Their take leads.** The script argues what they believe, not what everybody says about the subject. The one thing
+  being tested shows in the script, and nothing else is tried out beside it.
 - **The one idea:** one sentence. If you need two, the script is two scripts: write the first.
 - **The opening:** write the promise first, then the spoken line from their own phrase, then the
   picture, then the words on screen. All three make the same promise and each one names its subject. The picture shows
@@ -141,6 +153,7 @@ to supply.
 - Whether it needs the brand's disclaimer and a named sign-off (regulated brands).
 - The spoken word count against the planned length.
 - Which words are the person's own, and where each was said.
+- Every line of the note that said NOT ANSWERED YET.
 - The opening's one subject and one question, the open loop and the line that pays it off, and why the
   last line works, as you stated them.
 - Anything you need from the person.

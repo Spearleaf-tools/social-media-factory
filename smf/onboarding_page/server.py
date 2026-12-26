@@ -573,6 +573,14 @@ def answer_confirms(answer):
     return False
 
 
+def has_pillars(brand_id):
+    """Step 6 is done once the brand really has its pillars. A table that is only suggested does not count."""
+    try:
+        return bool(brand_id and brands.load(brand_id).data.get("pillars"))
+    except brands.BrandError:
+        return False
+
+
 def view(session, intake):
     """Everything the page needs, and nothing else (no file paths, no code)."""
     now = time.time()
@@ -585,6 +593,7 @@ def view(session, intake):
            "for_chat": intake.get("for_chat") or [], "typing": intake.get("typing") or {}, "typing_rev": intake.get("typing_rev") or {},
            "brand_changed": bool(intake.get("brand_changed")), "reopened": bool(intake.get("brand")),
            "via": intake.get("finished_via"), "consented": bool((intake.get("consent") or {}).get("recording")),
+           "pillars_saved": has_pillars((session.get("result") or {}).get("brand") or intake.get("brand") or intake.get("kept_as")),
            "result": None, "handoff": None, "build": whats_next.BUILD_REQUEST.format(brand=S.setup_name(intake) or "my new brand")}
     if out["state"] == "complete":
         picked = session.get("picked_up")

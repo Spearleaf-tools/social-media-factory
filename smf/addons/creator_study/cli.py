@@ -6,6 +6,7 @@
     look      words with times and sheets of stills for the best ones (free, on this computer)
     check     are the notes on every video finished, and are their times real
     formula   what repeats, counted, and the shape to borrow
+    cards     every video studied for this brand, in every study: what keeps winning, counted
     batch     start a normal script batch with that shape attached
     compare   check each new script against everything of the creator's
     clear     delete the downloaded videos and stills
@@ -18,7 +19,7 @@ import argparse
 import os
 
 from smf import brands, keys
-from smf.addons.creator_study import handover, pattern, study
+from smf.addons.creator_study import cards, handover, pattern, study
 from smf.research import store
 from smf.research.apify import ApifyError
 from smf.research.creator_study import JOBS
@@ -99,6 +100,11 @@ def do_formula(brand, a):
     return 0
 
 
+def do_cards(brand, a):
+    print(cards.page(brand, a.topic, a.layout))
+    return 0
+
+
 def do_batch(brand, a):
     return handover.hand_over(brand, a.study, a.name, a.mix, a.usual)
 
@@ -160,6 +166,11 @@ def cli_study(args):
     p.add_argument("--file", default="", help="with --video: a copy of it already on this computer")
     step("check", "are the notes on every video finished and possible", do_check)
     step("formula", "what repeats, counted, and the shape to borrow", do_formula)
+    p = step("cards", "every video studied for this brand, in every study: which layouts, story shapes and openings keep "
+             "winning, counted", do_cards, needs_study=False)
+    p.add_argument("--topic", default="", help="only videos whose topic has these words")
+    p.add_argument("--layout", default="", choices=cards.LAYOUTS, metavar="LAYOUT",
+                   help="only this layout: %s" % ", ".join(cards.LAYOUTS))
     p = step("batch", "start a normal script batch with the shape attached", do_batch)
     p.add_argument("--name", required=True, help="a name for the batch")
     mix = p.add_mutually_exclusive_group(required=True)
